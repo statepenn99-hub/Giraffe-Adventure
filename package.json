@@ -1,0 +1,26 @@
+{
+  "name": "giraffe-adventure",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Accessible 2D side-view stuffed-animal physics adventure built with Phaser 4 and Box2D v3.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "phaser": "^4.0.0",
+    "phaser-box2d": "latest",
+    "tweakpane": "^4.0.5",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9"
+  }
+}

@@ -1,0 +1,6796 @@
+import Phaser from 'phaser';
+import { SynthSfx } from '../audio/synthSfx.ts';
+import {
+  createDefaultTuningConfig,
+  FLOOR_Y,
+  getRoomPreset,
+  validateAllPresets,
+  WALL_THICKNESS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from '../config/defaults.ts';
+import {
+  CONSUMABLE_BY_ID,
+  CONSUMABLE_CATALOG,
+  createEmptyConsumables,
+  createInitialUpgrades,
+  createStarterConsumables,
+  MAX_HP_BONUS_PER_LEVEL,
+  UPGRADE_BY_ID,
+} from '../config/powerUps.ts';
+import { generateRandomizedRoomPreset } from '../config/roomGenerator.ts';
+import { COLLISION_CATEGORY, COLLISION_MASK } from '../physics/collisionLayers.ts';
+import {
+  PhysicsWorld,
+  type PhysicsBodyMeta,
+  type PhysicsContactEvent,
+} from '../physics/physicsWorld.ts';
+import {
+  applyLinearBounceDecay,
+  computeLaunchVelocity,
+  computeVelocityScaledImpact,
+  sampleTrajectoryPoints,
+} from '../physics/trajectory.ts';
+import {
+  DEFAULT_ARC_VALUE,
+  DEFAULT_POWER_VALUE,
+  type ActiveTurnModifiers,
+  type AimControlMode,
+  type CompanionAimPlan,
+  type CompanionConfig,
+  type CompanionId,
+  type CompanionSnapshot,
+  type ConsumableInventory,
+  type ConsumableItemId,
+  type FanState,
+  type GameCommandBridge,
+  type GameSnapshot,
+  type GameTuningConfig,
+  type InventorySnapshot,
+  type LastTurnMemory,
+  type LaunchDelayMode,
+  type MaterialConfig,
+  type MaterialType,
+  type PersistentUpgradeId,
+  type PersistentUpgradesState,
+  type PlanningStep,
+  type PowerUpType,
+  type RoomPresetDef,
+  type RoomPresetId,
+  type RoomPropDef,
+  type TargetInfo,
+  type TurnPhase,
+  type Vec2,
+} from '../types/game.ts';
+import {
+  addConsumableItem,
+  applyDamage,
+  applyFanAcceleration,
+  applyPersistentUpgrade,
+  buildYoloPlan,
+  canUseCompanionSpecial,
+  choosePowerUpEffect,
+  clampAimValue,
+  classifyHairballHit,
+  classifyLitterBitHit,
+  computeBffKittenNextX,
+  computeKittenNextX,
+  computeLevelBossHp,
+  computePersistentStatMultipliers,
+  computePoisonedStatMultiplier,
+  computeReviveHp,
+  consumeInventoryItem,
+  countTotalConsumables,
+  cycleFanState,
+  evaluateBattleOutcome,
+  findTargetsInShockRadius,
+  getCounterMoveLabel,
+  getFanSpeedMultiplier,
+  getHealthBarColor,
+  getNextPlanningStep,
+  getPrevPlanningStep,
+  pickLitterBoxEffect,
+  pickRandomPowerUpDrop,
+  shouldShatterProp,
+  shouldTriggerSuperStink,
+  stepAimValue,
+  toggleCompanionQueue,
+} from './rules.ts';
+
+const DEPTH_BG = 0;
+const DEPTH_EFFECTS_BACK = 10;
+const DEPTH_ENTITIES = 20;
+const DEPTH_TARGET_RING = 35;
+const DEPTH_EFFECTS_FRONT = 45;
+const DEPTH_FLOATING_TEXT = 60;
+
+const LAUNCH_ORIGIN_OFFSET_X = 42;
+const LAUNCH_ORIGIN_OFFSET_Y = -24;
+const NO_DELAY_SECOND_LAUNCH_GAP_SEC = 0.25;
+const SUPER_STINK_RESTITUTION = 0.95;
+const SUPER_STINK_GRAVITY_SCALE = 0.25;
+const SUPER_STINK_SPEED_FLOOR_RATIO = 0.82;
+const SUPER_STINK_HIT_COOLDOWN_SEC = 0.28;
+const SUPER_STINK_EXIT_DAMPING = 0.45;
+const BOUNCE_DECAY_COOLDOWN_SEC = 0.045;
+const DAMAGE_HIT_COOLDOWN_SEC = 0.14;
+const ROOM_SHATTER_GRACE_SEC = 1.1;
+const HAIRBALL_WINDUP_SEC = 0.25;
+const HAIRBALL_LIFETIME_SEC = 3.2;
+const HAIRBALL_RADIUS_PX = 16;
+const HAIRBALL_GRAVITY_SCALE = 0.16;
+const KITTEN_WIDTH_PX = 42;
+const KITTEN_HEIGHT_PX = 40;
+const KITTEN_HOP_DURATION_SEC = 0.68;
+const KITTEN_HOP_ARC_HEIGHT_PX = 62;
+const ENEMY_TURN_MIN_SEC = 0.7;
+const ENEMY_TURN_WATCHDOG_SEC = 4.6;
+const SNAPSHOT_POLL_INTERVAL_SEC = 0.15;
+const MAX_EVENT_LOG_ENTRIES = 8;
+const PROP_ENEMY_HIT_MIN_SPEED_MPS = 1.8;
+const STINKY_STATIC_VX_RETENTION = 0.35;
+const STINKY_STATIC_VY_WALL_RETENTION = 0.2;
+const SHRAPNEL_SIZE_PX = 12;
+const POWERUP_RADIUS_PX = 20;
+const DRAG_AIM_THRESHOLD_PX = 8;
+const DRAG_AIM_SENSITIVITY = 0.24;
+const FAN_BOOST_COOLDOWN_SEC = 0.18;
+const SWITCH_TOGGLE_COOLDOWN_SEC = 0.35;
+const FAN_SLOW_SPIN_RAD_PER_SEC = 7.5;
+const FAN_FAST_SPIN_RAD_PER_SEC = 23.0;
+const FAN_MIN_REFLECT_SPEED_PX = 260;
+const PROGRESS_STORAGE_KEY = 'giraffe_adventure_progress_v1';
+const REVIVE_KIT_FALLBACK_HEAL = 30;
+const WEAK_ENEMIES_SCALE = 0.5;
+const BRICK_BOOM_COUNT = 18;
+const BRICK_BOOM_BASE_DAMAGE = 8;
+const BRICK_BOOM_WIDTH_PX = 18;
+const BRICK_BOOM_HEIGHT_PX = 12;
+const BRICK_BOOM_LIFETIME_SEC = 3.2;
+const BRICK_BOOM_TOWER_OFFSET_X = 88;
+const BRICK_BOOM_COLORS = [
+  0xef4444,
+  0xfacc15,
+  0x3b82f6,
+  0x22c55e,
+  0xf97316,
+  0xa855f7,
+] as const;
+const BFF_POUNCE_BASE_DAMAGE = 22;
+const BFF_HIGH_FIVE_HEAL = 12;
+const LITTER_BOX_SPAWN_KITTEN_COUNT = 3;
+const LITTER_BIT_SIZE_PX = 10;
+const LITTER_BIT_LIFETIME_SEC = 3.0;
+
+interface SavedProgress {
+  levelNumber: number;
+  upgrades: PersistentUpgradesState;
+  consumables: ConsumableInventory;
+}
+
+function createEmptyTurnModifiers(): ActiveTurnModifiers {
+  return {
+    cozyShieldActive: false,
+    doubleDamageActive: false,
+    enemiesWeakenedActive: false,
+  };
+}
+
+function isPersistentUpgradeId(
+  value: PowerUpType | undefined,
+): value is PersistentUpgradeId {
+  return (
+    value === 'damage_boost' ||
+    value === 'velocity_boost' ||
+    value === 'max_hp_boost'
+  );
+}
+
+function isConsumableItemId(
+  value: PowerUpType | undefined,
+): value is ConsumableItemId {
+  return (
+    value === 'cozy_shield' ||
+    value === 'double_damage' ||
+    value === 'revive_kit' ||
+    value === 'freeze_enemies' ||
+    value === 'weak_enemies' ||
+    value === 'stinky_brick_boom' ||
+    value === 'pinky_bff'
+  );
+}
+
+function loadSavedProgress(): SavedProgress {
+  const fallback: SavedProgress = {
+    levelNumber: 1,
+    upgrades: createInitialUpgrades(),
+    consumables: createStarterConsumables(),
+  };
+
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return fallback;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+    if (!raw) {
+      return fallback;
+    }
+    const parsed = JSON.parse(raw) as Partial<SavedProgress>;
+    const levelNumber =
+      typeof parsed.levelNumber === 'number' &&
+      Number.isFinite(parsed.levelNumber) &&
+      parsed.levelNumber >= 1
+        ? Math.floor(parsed.levelNumber)
+        : 1;
+
+    const u = parsed.upgrades;
+    const upgrades: PersistentUpgradesState = {
+      damageLevel:
+        typeof u?.damageLevel === 'number' && Number.isFinite(u.damageLevel)
+          ? Math.max(0, Math.floor(u.damageLevel))
+          : 0,
+      velocityLevel:
+        typeof u?.velocityLevel === 'number' && Number.isFinite(u.velocityLevel)
+          ? Math.max(0, Math.floor(u.velocityLevel))
+          : 0,
+      maxHpLevel:
+        typeof u?.maxHpLevel === 'number' && Number.isFinite(u.maxHpLevel)
+          ? Math.max(0, Math.floor(u.maxHpLevel))
+          : 0,
+    };
+
+    const starter = createStarterConsumables();
+    const c = parsed.consumables;
+    const consumables: ConsumableInventory = createEmptyConsumables();
+    for (const item of CONSUMABLE_CATALOG) {
+      const savedCount = c?.[item.id];
+      consumables[item.id] =
+        typeof savedCount === 'number' && Number.isFinite(savedCount)
+          ? Math.max(0, Math.floor(savedCount))
+          : starter[item.id];
+    }
+
+    return { levelNumber, upgrades, consumables };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveProgressToStorage(progress: SavedProgress): void {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progress));
+  } catch {
+    // Ignore storage quota or private-mode errors gracefully
+  }
+}
+
+function clearProgressFromStorage(): void {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(PROGRESS_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+function buildInventorySnapshot(
+  levelNumber: number,
+  upgrades: PersistentUpgradesState,
+  consumables: ConsumableInventory,
+  activeModifiers: ActiveTurnModifiers,
+): InventorySnapshot {
+  const stats = computePersistentStatMultipliers(upgrades);
+  return {
+    levelNumber,
+    upgrades: { ...upgrades },
+    consumables: { ...consumables },
+    activeModifiers: { ...activeModifiers },
+    totalConsumables: countTotalConsumables(consumables),
+    damageBonusPct: stats.damageBonusPct,
+    velocityBonusPct: stats.velocityBonusPct,
+    maxHpBonus: stats.maxHpBonus,
+  };
+}
+
+interface HpBarVisual {
+  container: Phaser.GameObjects.Container;
+  bg: Phaser.GameObjects.Graphics;
+  fill: Phaser.GameObjects.Graphics;
+  width: number;
+  height: number;
+}
+
+interface CompanionRuntime {
+  id: CompanionId;
+  hp: number;
+  maxHp: number;
+  sittingOut: boolean;
+  poisonTurnsLeft: number;
+  poisonedThisTurn: boolean;
+  activeOnField: boolean;
+  hoppingBack: boolean;
+  targetId: string | null;
+  arcValue: number;
+  powerValue: number;
+  restPos: Vec2;
+  container: Phaser.GameObjects.Container;
+  poisonGlow: Phaser.GameObjects.Graphics;
+  bodyGraphics: Phaser.GameObjects.Graphics;
+  hpBar: HpBarVisual;
+  statusTag: Phaser.GameObjects.Text;
+  poisonBadge: Phaser.GameObjects.Text;
+  hopStart: Vec2;
+  hopProgress: number;
+  lastBounceAtSec: number;
+  lastHitEnemyAtSec: Map<string, number>;
+}
+
+interface PropRuntime {
+  def: RoomPropDef;
+  material: MaterialConfig;
+  container: Phaser.GameObjects.Container;
+  shattered: boolean;
+  lastBounceAtSec: number;
+  lastHitEnemyAtSec: Map<string, number>;
+}
+
+interface KittenRuntime {
+  id: string;
+  label: string;
+  hp: number;
+  maxHp: number;
+  stunnedTurns: number;
+  justSpawned: boolean;
+  removed: boolean;
+  isBff: boolean;
+  befriending: boolean;
+  highFivedThisTurn: boolean;
+  container: Phaser.GameObjects.Container;
+  bodyGraphics: Phaser.GameObjects.Graphics;
+  hpBar: HpBarVisual;
+  stunText: Phaser.GameObjects.Text;
+  bffBadge: Phaser.GameObjects.Text;
+  hopping: boolean;
+  hopStartX: number;
+  hopTargetX: number;
+  hopBaseY: number;
+  hopProgress: number;
+  hopReachesGiraffe: boolean;
+  hopReachesBoss: boolean;
+}
+
+interface ShrapnelRuntime {
+  id: string;
+  damage: number;
+  lifeLeft: number;
+  container: Phaser.GameObjects.Container;
+  sourceLabel?: string;
+}
+
+interface LitterBitRuntime {
+  id: string;
+  lifeLeft: number;
+  container: Phaser.GameObjects.Container;
+}
+
+interface PowerUpRuntime {
+  id: string;
+  requestedType: PowerUpType | undefined;
+  container: Phaser.GameObjects.Container;
+  collected: boolean;
+}
+
+interface HairballRuntime {
+  id: string;
+  lifeLeft: number;
+  container: Phaser.GameObjects.Container;
+  destroyed: boolean;
+}
+
+interface TrailPoint {
+  x: number;
+  y: number;
+  life: number;
+  color: number;
+}
+
+interface KickedKittenVisual {
+  container: Phaser.GameObjects.Container;
+  vx: number;
+  vy: number;
+  spinRadPerSec: number;
+  lifeLeft: number;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(Math.max(val, min), max);
+}
+
+function mergeTuning(
+  base: GameTuningConfig,
+  patch: Partial<GameTuningConfig>,
+): GameTuningConfig {
+  const nextMaterials: Record<MaterialType, MaterialConfig> = {
+    ...base.materials,
+  };
+  if (patch.materials) {
+    for (const key of Object.keys(patch.materials) as MaterialType[]) {
+      const matPatch = patch.materials[key];
+      if (matPatch) {
+        nextMaterials[key] = { ...base.materials[key], ...matPatch };
+      }
+    }
+  }
+
+  return {
+    ...base,
+    ...patch,
+    stinky: patch.stinky ? { ...base.stinky, ...patch.stinky } : { ...base.stinky },
+    pinky: patch.pinky ? { ...base.pinky, ...patch.pinky } : { ...base.pinky },
+    materials: nextMaterials,
+  };
+}
+
+function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
+  const preset = getRoomPreset(tuning.roomPreset);
+  const saved = loadSavedProgress();
+  const stats = computePersistentStatMultipliers(saved.upgrades);
+  const giraffeMaxHp = tuning.giraffeMaxHp + stats.maxHpBonus;
+  const stinkyMaxHp = tuning.stinky.maxHp + stats.maxHpBonus;
+  const pinkyMaxHp = tuning.pinky.maxHp + stats.maxHpBonus;
+  const bossMaxHp = computeLevelBossHp(tuning.drClawMaxHp, saved.levelNumber);
+
+  const targets: TargetInfo[] = [
+    {
+      id: 'dr_claw',
+      label: 'Dr. Claw',
+      icon: '😼',
+      kind: 'boss',
+      x: preset.drClawPos.x,
+      y: preset.drClawPos.y,
+      hp: bossMaxHp,
+      maxHp: bossMaxHp,
+      stunnedTurns: 0,
+    },
+    {
+      id: 'wall_switch',
+      label: 'Wall Switch',
+      icon: '🔌',
+      kind: 'switch',
+      x: preset.wallSwitch.x,
+      y: preset.wallSwitch.y,
+    },
+    {
+      id: 'ceiling_fan',
+      label: 'Ceiling Fan',
+      icon: '🌀',
+      kind: 'fan',
+      x: preset.ceilingFan.x,
+      y: preset.ceilingFan.y,
+    },
+    {
+      id: 'litter_box',
+      label: 'Litter Box',
+      icon: '🚽',
+      kind: 'litter_box',
+      x: preset.litterBox.x,
+      y: preset.litterBox.y,
+    },
+    ...preset.props.map((prop) => {
+      const mat = tuning.materials[prop.material];
+      return {
+        id: prop.id,
+        label: prop.label,
+        icon: mat.icon,
+        kind: 'prop' as const,
+        x: prop.x,
+        y: prop.y,
+        material: prop.material,
+      };
+    }),
+  ];
+
+  const companions: CompanionSnapshot[] = [
+    {
+      id: 'stinky',
+      name: tuning.stinky.name,
+      icon: tuning.stinky.icon,
+      cssColor: tuning.stinky.cssColor,
+      hp: stinkyMaxHp,
+      maxHp: stinkyMaxHp,
+      sittingOut: false,
+      poisonTurnsLeft: 0,
+      activeOnField: false,
+      hoppingBack: false,
+      queuedIndex: -1,
+      targetId: 'dr_claw',
+      arcValue: DEFAULT_ARC_VALUE,
+      powerValue: DEFAULT_POWER_VALUE,
+    },
+    {
+      id: 'pinky',
+      name: tuning.pinky.name,
+      icon: tuning.pinky.icon,
+      cssColor: tuning.pinky.cssColor,
+      hp: pinkyMaxHp,
+      maxHp: pinkyMaxHp,
+      sittingOut: false,
+      poisonTurnsLeft: 0,
+      activeOnField: false,
+      hoppingBack: false,
+      queuedIndex: -1,
+      targetId: 'dr_claw',
+      arcValue: DEFAULT_ARC_VALUE,
+      powerValue: DEFAULT_POWER_VALUE,
+    },
+  ];
+
+  return {
+    phase: 'player_setup',
+    planningStep: 'pick_toys',
+    turnNumber: 1,
+    statusBanner: 'Step 1: Pick 1 or 2 toys to launch!',
+    statusIcon: '🦒',
+    giraffeHp: giraffeMaxHp,
+    giraffeMaxHp,
+    drClawHp: bossMaxHp,
+    drClawMaxHp: bossMaxHp,
+    drClawStunnedTurns: 0,
+    kittenCount: 0,
+    enemyKittenCount: 0,
+    bffKittenCount: 0,
+    companions,
+    launchQueue: [],
+    activeAimCompanion: null,
+    delayMode: 'auto',
+    aimControlMode: tuning.aimControlMode,
+    arcValue: DEFAULT_ARC_VALUE,
+    powerValue: DEFAULT_POWER_VALUE,
+    selectedTargetId: 'dr_claw',
+    targets,
+    canLaunch: false,
+    waitingManualSecondLaunch: false,
+    manualSecondCompanionId: null,
+    canRepeatLastTurn: false,
+    superStinkTimeLeft: 0,
+    fanState: 'off',
+    inventory: buildInventorySnapshot(
+      saved.levelNumber,
+      saved.upgrades,
+      saved.consumables,
+      createEmptyTurnModifiers(),
+    ),
+    activeBodyCount: preset.props.length,
+    fps: 60,
+    roomPreset: tuning.roomPreset,
+    eventLog: ['Welcome to Giraffe Adventure! Pick Stinky or Pinky to begin!'],
+  };
+}
+
+export class GiraffeGameController implements GameCommandBridge {
+  private readonly listeners = new Set<(snapshot: GameSnapshot) => void>();
+  private scene: BedroomScene | null = null;
+  private tuning: GameTuningConfig;
+  private snapshot: GameSnapshot;
+
+  constructor(initialTuning?: GameTuningConfig) {
+    validateAllPresets();
+    this.tuning = initialTuning
+      ? structuredClone(initialTuning)
+      : createDefaultTuningConfig();
+    this.snapshot = buildInitialSnapshot(this.tuning);
+  }
+
+  public attachScene(scene: BedroomScene): void {
+    this.scene = scene;
+  }
+
+  public detachScene(scene: BedroomScene): void {
+    if (this.scene === scene) {
+      this.scene = null;
+    }
+  }
+
+  public publishSnapshot(snapshot: GameSnapshot): void {
+    this.snapshot = snapshot;
+    for (const listener of this.listeners) {
+      listener(snapshot);
+    }
+  }
+
+  public syncTuningFromScene(tuning: GameTuningConfig): void {
+    this.tuning = structuredClone(tuning);
+  }
+
+  public subscribe(listener: (snapshot: GameSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.snapshot);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public getSnapshot(): GameSnapshot {
+    return this.snapshot;
+  }
+
+  public toggleCompanionInQueue(id: CompanionId): void {
+    this.scene?.toggleCompanionInQueue(id);
+  }
+
+  public setActiveAimCompanion(id: CompanionId): void {
+    this.scene?.setActiveAimCompanion(id);
+  }
+
+  public nextPlanningStep(): void {
+    this.scene?.nextPlanningStep();
+  }
+
+  public prevPlanningStep(): void {
+    this.scene?.prevPlanningStep();
+  }
+
+  public setPlanningStep(step: PlanningStep): void {
+    this.scene?.setPlanningStep(step);
+  }
+
+  public selectTarget(targetId: string): void {
+    this.scene?.selectTarget(targetId);
+  }
+
+  public cycleTarget(delta: 1 | -1): void {
+    this.scene?.cycleTarget(delta);
+  }
+
+  public setArcValue(value: number, companionId?: CompanionId): void {
+    this.scene?.setArcValue(value, companionId);
+  }
+
+  public setPowerValue(value: number, companionId?: CompanionId): void {
+    this.scene?.setPowerValue(value, companionId);
+  }
+
+  public nudgeAim(
+    deltaArc: number,
+    deltaPower: number,
+    companionId?: CompanionId,
+  ): void {
+    this.scene?.nudgeAim(deltaArc, deltaPower, companionId);
+  }
+
+  public setDelayMode(mode: LaunchDelayMode): void {
+    this.scene?.setDelayMode(mode);
+  }
+
+  public clearQueue(): void {
+    this.scene?.clearQueue();
+  }
+
+  public launch(): void {
+    this.scene?.launch();
+  }
+
+  public launchManualNext(): void {
+    this.scene?.launchManualNext();
+  }
+
+  public repeatLastTurn(): void {
+    this.scene?.repeatLastTurn();
+  }
+
+  public yoloLaunch(): void {
+    this.scene?.yoloLaunch();
+  }
+
+  public resetRoom(): void {
+    this.scene?.resetRoom();
+  }
+
+  public restartBattle(): void {
+    this.scene?.restartBattle();
+  }
+
+  public nextLevel(): void {
+    this.scene?.nextLevel();
+  }
+
+  public applyPreset(presetId: RoomPresetId): void {
+    if (this.scene) {
+      this.scene.applyPreset(presetId);
+    } else {
+      this.tuning = { ...this.tuning, roomPreset: presetId };
+      this.publishSnapshot(buildInitialSnapshot(this.tuning));
+    }
+  }
+
+  public setFanState(state: FanState): void {
+    if (this.scene) {
+      this.scene.setFanState(state);
+    } else {
+      this.publishSnapshot({ ...this.snapshot, fanState: state });
+    }
+  }
+
+  public useConsumable(id: ConsumableItemId): void {
+    this.scene?.useConsumable(id);
+  }
+
+  public grantTestInventory(): void {
+    this.scene?.grantTestInventory();
+  }
+
+  public resetProgress(): void {
+    this.scene?.resetProgress();
+  }
+
+  public updateTuning(patch: Partial<GameTuningConfig>): void {
+    if (this.scene) {
+      this.scene.updateTuning(patch);
+    } else {
+      this.tuning = mergeTuning(this.tuning, patch);
+      this.publishSnapshot(buildInitialSnapshot(this.tuning));
+    }
+  }
+
+  public getTuning(): GameTuningConfig {
+    return structuredClone(this.tuning);
+  }
+}
+
+export class BedroomScene extends Phaser.Scene {
+  public readonly bridge: GiraffeGameController;
+  public readonly sfx: SynthSfx;
+
+  private tuning: GameTuningConfig;
+  private preset: RoomPresetDef;
+  private physicsWorld: PhysicsWorld | null = null;
+
+  private phase: TurnPhase = 'player_setup';
+  private planningStep: PlanningStep = 'pick_toys';
+  private turnNumber = 1;
+  private statusBanner = 'Step 1: Pick 1 or 2 toys to launch!';
+  private statusIcon = '🦒';
+  private eventLog: string[] = [];
+
+  private giraffeHp = 100;
+  private drClawHp = 120;
+  private drClawStunnedTurns = 0;
+
+  private launchQueue: CompanionId[] = [];
+  private activeAimCompanion: CompanionId | null = null;
+  private delayMode: LaunchDelayMode = 'auto';
+  private fallbackSelectedTargetId: string | null = 'dr_claw';
+  private lastTurnMemory: LastTurnMemory | null = null;
+
+  private pendingLaunchOrder: CompanionId[] = [];
+  private pendingLaunchIndex = 0;
+  private secondLaunchCountdown = 0;
+  private waitingManualSecondLaunch = false;
+
+  private superStinkTimeLeft = 0;
+  private fanState: FanState = 'off';
+  private fanSpinAngle = 0;
+  private lastSwitchToggleAtSec = -10;
+  private readonly lastFanBoostAtSec = new Map<string, number>();
+  private readonly fanBoostByBodyId = new Map<string, number>();
+
+  private levelNumber = 1;
+  private upgrades: PersistentUpgradesState = createInitialUpgrades();
+  private consumables: ConsumableInventory = createStarterConsumables();
+  private activeModifiers: ActiveTurnModifiers = createEmptyTurnModifiers();
+
+  private settleHoldElapsed = 0;
+  private settleWatchdogElapsed = 0;
+  private enemyTurnElapsed = 0;
+  private hairballWindupLeft = 0;
+  private hairballPendingFire = false;
+  private roomElapsedSec = 0;
+  private sceneElapsedSec = 0;
+  private snapshotEmitCooldown = 0;
+  private nextEntitySeq = 1;
+
+  private bgGraphics: Phaser.GameObjects.Graphics | null = null;
+  private trajectoryGraphics: Phaser.GameObjects.Graphics | null = null;
+  private targetRingGraphics: Phaser.GameObjects.Graphics | null = null;
+  private trailGraphics: Phaser.GameObjects.Graphics | null = null;
+
+  private giraffeContainer: Phaser.GameObjects.Container | null = null;
+  private giraffeHpBar: HpBarVisual | null = null;
+  private drClawContainer: Phaser.GameObjects.Container | null = null;
+  private drClawHpBar: HpBarVisual | null = null;
+  private drClawStunBadge: Phaser.GameObjects.Text | null = null;
+
+  private fanContainer: Phaser.GameObjects.Container | null = null;
+  private fanAuraGraphics: Phaser.GameObjects.Graphics | null = null;
+  private fanBladesGraphics: Phaser.GameObjects.Graphics | null = null;
+  private fanLabelText: Phaser.GameObjects.Text | null = null;
+  private switchContainer: Phaser.GameObjects.Container | null = null;
+  private switchGraphics: Phaser.GameObjects.Graphics | null = null;
+  private litterBoxContainer: Phaser.GameObjects.Container | null = null;
+  private litterBoxStinkGraphics: Phaser.GameObjects.Graphics | null = null;
+
+  private readonly companions = new Map<CompanionId, CompanionRuntime>();
+  private readonly props = new Map<string, PropRuntime>();
+  private readonly kittens = new Map<string, KittenRuntime>();
+  private readonly shrapnel = new Map<string, ShrapnelRuntime>();
+  private readonly litterBits = new Map<string, LitterBitRuntime>();
+  private readonly litterBoxTriggeredThisTurn = new Set<CompanionId>();
+  private readonly powerUps = new Map<string, PowerUpRuntime>();
+  private activeHairball: HairballRuntime | null = null;
+  private readonly stinkTrails: TrailPoint[] = [];
+  private readonly kickedKittens: KickedKittenVisual[] = [];
+
+  private dragAimActive = false;
+  private didDragAim = false;
+  private dragAimCompanionId: CompanionId | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragStartArc = DEFAULT_ARC_VALUE;
+  private dragStartPower = DEFAULT_POWER_VALUE;
+
+  constructor(bridge?: GiraffeGameController, sfx?: SynthSfx) {
+    super({ key: 'BedroomScene' });
+    this.bridge = bridge ?? new GiraffeGameController();
+    this.sfx = sfx ?? new SynthSfx();
+    this.tuning = this.bridge.getTuning();
+    this.preset = getRoomPreset(this.tuning.roomPreset);
+
+    const saved = loadSavedProgress();
+    this.levelNumber = saved.levelNumber;
+    this.upgrades = saved.upgrades;
+    this.consumables = saved.consumables;
+  }
+
+  public create(): void {
+    this.bridge.attachScene(this);
+
+    this.bgGraphics = this.add.graphics().setDepth(DEPTH_BG);
+    this.trailGraphics = this.add.graphics().setDepth(DEPTH_EFFECTS_BACK);
+    this.trajectoryGraphics = this.add.graphics().setDepth(DEPTH_EFFECTS_BACK + 1);
+    this.targetRingGraphics = this.add.graphics().setDepth(DEPTH_TARGET_RING);
+
+    this.setupDragAimInput();
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.teardownWorld();
+      this.bridge.detachScene(this);
+    });
+    this.events.once(Phaser.Scenes.Events.DESTROY, () => {
+      this.teardownWorld();
+      this.bridge.detachScene(this);
+    });
+
+    this.rebuildBattle(true);
+  }
+
+  public override update(_time: number, deltaMs: number): void {
+    const dt = clamp(deltaMs / 1000, 0, 0.05);
+    this.sceneElapsedSec += dt;
+    this.roomElapsedSec += dt;
+
+    if (this.physicsWorld) {
+      const contacts = this.physicsWorld.step(dt);
+      this.handleContactEvents(contacts);
+    }
+
+    this.syncVisualsFromPhysics();
+    this.updateShrapnel(dt);
+    this.updateLitterBits(dt);
+    this.updateStinkTrails(dt);
+    this.updateKickedKittens(dt);
+    this.updateFanAnimation(dt);
+    this.updateLitterBoxStinkVisuals();
+
+    switch (this.phase) {
+      case 'player_setup':
+        this.updateIdleAnimations();
+        break;
+      case 'player_launching':
+        this.updateLaunchingPhase(dt);
+        break;
+      case 'super_stink':
+        this.updateSuperStinkPhase(dt);
+        break;
+      case 'settling':
+        this.updateSettlingPhase(dt);
+        break;
+      case 'enemy_turn':
+        this.updateEnemyTurnPhase(dt);
+        break;
+      case 'victory':
+      case 'defeat':
+        this.updateIdleAnimations();
+        break;
+    }
+
+    this.drawAimOverlays();
+
+    this.snapshotEmitCooldown -= dt;
+    if (this.snapshotEmitCooldown <= 0) {
+      this.snapshotEmitCooldown = SNAPSHOT_POLL_INTERVAL_SEC;
+      this.emitSnapshot();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Command Bridge Methods
+  // ---------------------------------------------------------------------------
+
+  public toggleCompanionInQueue(id: CompanionId): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+    const comp = this.companions.get(id);
+    if (!comp) {
+      return;
+    }
+
+    const nextQueue = toggleCompanionQueue(this.launchQueue, id, comp.sittingOut);
+    const wasInQueue = this.launchQueue.includes(id);
+    const nowInQueue = nextQueue.includes(id);
+    this.launchQueue = nextQueue;
+
+    if (!wasInQueue && nowInQueue) {
+      this.ensureCompanionHasValidTarget(comp);
+      if (this.planningStep === 'pick_toys') {
+        this.activeAimCompanion = this.launchQueue[0] ?? null;
+      }
+    } else if (wasInQueue && !nowInQueue) {
+      if (this.launchQueue.length === 0) {
+        this.planningStep = 'pick_toys';
+        this.activeAimCompanion = null;
+      } else if (
+        (this.planningStep === 'aim_toy_2' ||
+          this.planningStep === 'launch_timing') &&
+        this.launchQueue.length < 2
+      ) {
+        this.planningStep = 'aim_toy_1';
+        this.activeAimCompanion = this.launchQueue[0] ?? null;
+      } else if (this.activeAimCompanion === id) {
+        this.activeAimCompanion = this.launchQueue[0] ?? null;
+      }
+    }
+
+    this.updateSetupBanner();
+    this.emitSnapshot();
+  }
+
+  public setActiveAimCompanion(id: CompanionId): void {
+    if (!this.canAdjustAim()) {
+      return;
+    }
+    if (!this.launchQueue.includes(id)) {
+      return;
+    }
+    this.activeAimCompanion = id;
+    if (this.phase === 'player_setup') {
+      if (id === this.launchQueue[0]) {
+        this.planningStep = 'aim_toy_1';
+      } else if (id === this.launchQueue[1]) {
+        this.planningStep = 'aim_toy_2';
+      }
+    }
+    const comp = this.companions.get(id);
+    if (comp) {
+      this.ensureCompanionHasValidTarget(comp);
+    }
+    this.updateSetupBanner();
+    this.emitSnapshot();
+  }
+
+  public nextPlanningStep(): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+    const next = getNextPlanningStep(this.planningStep, this.launchQueue.length);
+    if (next === 'launch') {
+      this.launch();
+      return;
+    }
+    this.applyPlanningStep(next);
+    this.emitSnapshot();
+  }
+
+  public prevPlanningStep(): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+    const prev = getPrevPlanningStep(this.planningStep, this.launchQueue.length);
+    this.applyPlanningStep(prev);
+    this.emitSnapshot();
+  }
+
+  public setPlanningStep(step: PlanningStep): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+    let targetStep: PlanningStep = step;
+    if (this.launchQueue.length === 0) {
+      targetStep = 'pick_toys';
+    } else if (
+      this.launchQueue.length < 2 &&
+      (targetStep === 'aim_toy_2' || targetStep === 'launch_timing')
+    ) {
+      targetStep = 'aim_toy_1';
+    }
+    this.applyPlanningStep(targetStep);
+    this.emitSnapshot();
+  }
+
+  private applyPlanningStep(step: PlanningStep): void {
+    this.planningStep = step;
+    if (step === 'pick_toys') {
+      this.activeAimCompanion = this.launchQueue[0] ?? null;
+    } else if (step === 'aim_toy_1') {
+      this.activeAimCompanion = this.launchQueue[0] ?? null;
+      const comp = this.activeAimCompanion
+        ? this.companions.get(this.activeAimCompanion)
+        : undefined;
+      if (comp) {
+        this.ensureCompanionHasValidTarget(comp);
+      }
+    } else if (step === 'aim_toy_2') {
+      this.activeAimCompanion = this.launchQueue[1] ?? null;
+      const comp = this.activeAimCompanion
+        ? this.companions.get(this.activeAimCompanion)
+        : undefined;
+      if (comp) {
+        this.ensureCompanionHasValidTarget(comp);
+      }
+    } else if (step === 'launch_timing') {
+      for (const id of this.launchQueue) {
+        const comp = this.companions.get(id);
+        if (comp) {
+          this.ensureCompanionHasValidTarget(comp);
+        }
+      }
+      this.activeAimCompanion = this.launchQueue[0] ?? null;
+    }
+    this.updateSetupBanner();
+  }
+
+  public selectTarget(targetId: string): void {
+    if (!this.canAdjustAim()) {
+      return;
+    }
+    const targets = this.collectTargets();
+    const chosen = targets.find((t) => t.id === targetId);
+    if (!chosen) {
+      return;
+    }
+
+    const aimCompId = this.getEffectiveAimCompanionId();
+    if (aimCompId && chosen.kind === 'companion' && chosen.id === aimCompId) {
+      return;
+    }
+
+    this.fallbackSelectedTargetId = chosen.id;
+    if (aimCompId) {
+      const comp = this.companions.get(aimCompId);
+      if (comp) {
+        comp.targetId = chosen.id;
+      }
+    }
+
+    this.updateSetupBanner();
+    this.emitSnapshot();
+  }
+
+  public cycleTarget(delta: 1 | -1): void {
+    if (!this.canAdjustAim()) {
+      return;
+    }
+    const targets = this.collectTargets();
+    if (targets.length === 0) {
+      return;
+    }
+    const currentId = this.getSelectedTargetId();
+    const currentIdx = targets.findIndex((t) => t.id === currentId);
+    const nextIdx =
+      currentIdx < 0
+        ? 0
+        : (currentIdx + delta + targets.length) % targets.length;
+    this.selectTarget(targets[nextIdx].id);
+  }
+
+  public setArcValue(value: number, companionId?: CompanionId): void {
+    if (!this.canAdjustAim()) {
+      return;
+    }
+    const targetCompId =
+      companionId ??
+      this.getEffectiveAimCompanionId() ??
+      this.launchQueue[0] ??
+      null;
+    if (!targetCompId) {
+      return;
+    }
+    const comp = this.companions.get(targetCompId);
+    if (!comp) {
+      return;
+    }
+    const clamped = clampAimValue(value);
+    if (comp.arcValue !== clamped) {
+      comp.arcValue = clamped;
+      this.drawAimOverlays();
+      this.emitSnapshot();
+    }
+  }
+
+  public setPowerValue(value: number, companionId?: CompanionId): void {
+    if (!this.canAdjustAim()) {
+      return;
+    }
+    const targetCompId =
+      companionId ??
+      this.getEffectiveAimCompanionId() ??
+      this.launchQueue[0] ??
+      null;
+    if (!targetCompId) {
+      return;
+    }
+    const comp = this.companions.get(targetCompId);
+    if (!comp) {
+      return;
+    }
+    const clamped = clampAimValue(value);
+    if (comp.powerValue !== clamped) {
+      comp.powerValue = clamped;
+      this.drawAimOverlays();
+      this.emitSnapshot();
+    }
+  }
+
+  public nudgeAim(
+    deltaArc: number,
+    deltaPower: number,
+    companionId?: CompanionId,
+  ): void {
+    if (!this.canAdjustAim()) {
+      return;
+    }
+    const targetCompId =
+      companionId ??
+      this.getEffectiveAimCompanionId() ??
+      this.launchQueue[0] ??
+      null;
+    if (!targetCompId) {
+      return;
+    }
+    const comp = this.companions.get(targetCompId);
+    if (!comp) {
+      return;
+    }
+
+    let changed = false;
+    if (deltaArc !== 0 && this.tuning.aimControlMode !== 'strength') {
+      const nextArc = stepAimValue(comp.arcValue, deltaArc);
+      if (nextArc !== comp.arcValue) {
+        comp.arcValue = nextArc;
+        changed = true;
+      }
+    }
+    if (deltaPower !== 0 && this.tuning.aimControlMode !== 'arc') {
+      const nextPower = stepAimValue(comp.powerValue, deltaPower);
+      if (nextPower !== comp.powerValue) {
+        comp.powerValue = nextPower;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this.drawAimOverlays();
+      this.emitSnapshot();
+    }
+  }
+
+  public setDelayMode(mode: LaunchDelayMode): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+    this.delayMode = mode;
+    this.emitSnapshot();
+  }
+
+  public clearQueue(): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+    this.launchQueue = [];
+    this.activeAimCompanion = null;
+    this.planningStep = 'pick_toys';
+    this.updateSetupBanner();
+    this.emitSnapshot();
+  }
+
+  public launch(): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+    const validQueue = this.launchQueue.filter((id) => {
+      const comp = this.companions.get(id);
+      return comp !== undefined && !comp.sittingOut;
+    });
+    if (validQueue.length === 0) {
+      return;
+    }
+
+    const rememberedAims: Partial<Record<CompanionId, CompanionAimPlan>> = {};
+    for (const id of validQueue) {
+      const comp = this.companions.get(id);
+      if (comp) {
+        this.ensureCompanionHasValidTarget(comp);
+        rememberedAims[id] = {
+          targetId: comp.targetId,
+          arcValue: comp.arcValue,
+          powerValue: comp.powerValue,
+        };
+      }
+    }
+
+    this.lastTurnMemory = {
+      queue: [...validQueue],
+      aims: rememberedAims,
+      delayMode: this.delayMode,
+    };
+
+    this.pendingLaunchOrder = [...validQueue];
+    this.pendingLaunchIndex = 0;
+    this.waitingManualSecondLaunch = false;
+    this.secondLaunchCountdown = 0;
+    this.phase = 'player_launching';
+
+    this.fireNextQueuedCompanion();
+    this.emitSnapshot();
+  }
+
+  public launchManualNext(): void {
+    if (this.phase !== 'player_launching' || !this.waitingManualSecondLaunch) {
+      return;
+    }
+    this.waitingManualSecondLaunch = false;
+    this.fireNextQueuedCompanion();
+    this.emitSnapshot();
+  }
+
+  public repeatLastTurn(): void {
+    if (this.phase !== 'player_setup' || !this.lastTurnMemory) {
+      return;
+    }
+
+    const availableQueue = this.lastTurnMemory.queue.filter((id) => {
+      const comp = this.companions.get(id);
+      return comp !== undefined && !comp.sittingOut;
+    });
+    if (availableQueue.length === 0) {
+      return;
+    }
+
+    this.delayMode = this.lastTurnMemory.delayMode;
+    this.launchQueue = [...availableQueue];
+    this.activeAimCompanion = availableQueue[0] ?? null;
+
+    const targets = this.collectTargets();
+    const targetIds = new Set(targets.map((t) => t.id));
+    const defaultTarget = targets[0]?.id ?? 'dr_claw';
+
+    for (const id of availableQueue) {
+      const comp = this.companions.get(id);
+      if (!comp) {
+        continue;
+      }
+      const prevAim = this.lastTurnMemory.aims[id];
+      comp.targetId =
+        prevAim?.targetId && targetIds.has(prevAim.targetId)
+          ? prevAim.targetId
+          : defaultTarget;
+      comp.arcValue = prevAim?.arcValue ?? DEFAULT_ARC_VALUE;
+      comp.powerValue = prevAim?.powerValue ?? DEFAULT_POWER_VALUE;
+    }
+
+    this.pushLog('🔁 Repeating last turn!');
+    this.launch();
+  }
+
+  public yoloLaunch(): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+
+    const available: CompanionId[] = [];
+    for (const id of ['stinky', 'pinky'] as const) {
+      const comp = this.companions.get(id);
+      if (comp && !comp.sittingOut) {
+        available.push(id);
+      }
+    }
+    if (available.length === 0) {
+      return;
+    }
+
+    const plan = buildYoloPlan(available, this.collectTargets());
+    if (plan.queue.length === 0) {
+      return;
+    }
+
+    this.launchQueue = [...plan.queue];
+    this.activeAimCompanion = plan.queue[0] ?? null;
+    this.delayMode = plan.delayMode;
+
+    for (const id of plan.queue) {
+      const comp = this.companions.get(id);
+      const aim = plan.aims[id];
+      if (comp && aim) {
+        comp.targetId = aim.targetId;
+        comp.arcValue = clampAimValue(aim.arcValue);
+        comp.powerValue = clampAimValue(aim.powerValue);
+      }
+    }
+
+    this.pushLog('🎲 YOLO LAUNCH!');
+    this.spawnFloatingText(
+      this.preset.giraffePos.x + 24,
+      this.preset.giraffePos.y - 76,
+      '🎲 YOLO!',
+      '#f59e0b',
+    );
+    this.launch();
+  }
+
+  public resetRoom(): void {
+    this.rebuildBattle(false);
+  }
+
+  public restartBattle(): void {
+    this.rebuildBattle(true);
+  }
+
+  public nextLevel(): void {
+    this.levelNumber += 1;
+
+    const reward = pickRandomPowerUpDrop();
+    let rewardIcon = '🎁';
+    let rewardHeadline = `LEVEL ${this.levelNumber}!`;
+    let rewardAccent = 0xca8a04;
+    let rewardGlow = 0xfef08a;
+
+    if (isPersistentUpgradeId(reward)) {
+      const meta = UPGRADE_BY_ID[reward];
+      this.upgrades = applyPersistentUpgrade(this.upgrades, reward);
+      rewardIcon = meta.icon;
+      rewardHeadline = `LVL ${this.levelNumber} REWARD: ${meta.name.toUpperCase()}!`;
+      rewardAccent = meta.accentHex;
+      rewardGlow = meta.glowHex;
+    } else {
+      const meta = CONSUMABLE_BY_ID[reward];
+      this.consumables = addConsumableItem(this.consumables, reward, 1);
+      rewardIcon = meta.icon;
+      rewardHeadline = `LVL ${this.levelNumber} GIFT: +1 ${meta.name.toUpperCase()}!`;
+      rewardAccent = meta.accentHex;
+      rewardGlow = meta.glowHex;
+    }
+
+    this.persistProgress();
+    this.rebuildBattle(true);
+    this.sfx.playPowerUp();
+    this.spawnPowerUpFloatAndPuff(
+      WORLD_WIDTH * 0.5,
+      WORLD_HEIGHT * 0.5,
+      rewardIcon,
+      rewardHeadline,
+      rewardAccent,
+      rewardGlow,
+    );
+    this.pushLog(`🌟 Advanced to Level ${this.levelNumber}! (${rewardHeadline})`);
+    this.emitSnapshot();
+  }
+
+  public applyPreset(presetId: RoomPresetId): void {
+    this.tuning = { ...this.tuning, roomPreset: presetId };
+    this.bridge.syncTuningFromScene(this.tuning);
+    this.rebuildBattle(true);
+  }
+
+  public setFanState(state: FanState): void {
+    this.fanState = state;
+    this.redrawFanVisuals();
+    this.redrawSwitchVisuals();
+    this.emitSnapshot();
+  }
+
+  public useConsumable(id: ConsumableItemId): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+
+    // Prevent duplicate activation when the turn modifier is already active
+    if (
+      (id === 'cozy_shield' && this.activeModifiers.cozyShieldActive) ||
+      (id === 'double_damage' && this.activeModifiers.doubleDamageActive) ||
+      (id === 'weak_enemies' && this.activeModifiers.enemiesWeakenedActive)
+    ) {
+      return;
+    }
+
+    const stinkySittingOut = this.companions.get('stinky')?.sittingOut ?? true;
+    const pinkySittingOut = this.companions.get('pinky')?.sittingOut ?? true;
+    const eligibility = canUseCompanionSpecial(
+      id,
+      stinkySittingOut,
+      pinkySittingOut,
+      this.countEnemyKittens(),
+    );
+    if (!eligibility.allowed) {
+      return;
+    }
+
+    const { next, consumed } = consumeInventoryItem(this.consumables, id);
+    if (!consumed) {
+      return;
+    }
+
+    this.consumables = next;
+    this.persistProgress();
+
+    const meta = CONSUMABLE_BY_ID[id];
+    const giraffePos = this.preset.giraffePos;
+    const clawPos = this.preset.drClawPos;
+    this.sfx.playPowerUp();
+
+    switch (id) {
+      case 'cozy_shield':
+        this.activeModifiers.cozyShieldActive = true;
+        this.spawnBurstRing(giraffePos.x, giraffePos.y, 72, meta.glowHex, meta.accentHex);
+        this.spawnPowerUpFloatAndPuff(
+          giraffePos.x,
+          giraffePos.y - 30,
+          meta.icon,
+          'COZY SHIELD READY!',
+          meta.accentHex,
+          meta.glowHex,
+        );
+        this.pushLog('🛡️ Cozy Shield active! Next enemy hit will be blocked!');
+        break;
+
+      case 'double_damage':
+        this.activeModifiers.doubleDamageActive = true;
+        this.spawnBurstRing(giraffePos.x, giraffePos.y, 72, meta.glowHex, meta.accentHex);
+        this.spawnPowerUpFloatAndPuff(
+          giraffePos.x,
+          giraffePos.y - 30,
+          meta.icon,
+          '2X DAMAGE THIS TURN!',
+          meta.accentHex,
+          meta.glowHex,
+        );
+        this.pushLog('🔥 Super Juice active! Toys deal 2× damage this turn!');
+        break;
+
+      case 'revive_kit': {
+        const compStates = Array.from(this.companions.values()).map((c) => ({
+          id: c.id,
+          hp: c.hp,
+          maxHp: c.maxHp,
+          sittingOut: c.sittingOut,
+        }));
+        const decision = choosePowerUpEffect(
+          'revive',
+          compStates,
+          this.giraffeHp,
+          this.getEffectiveGiraffeMaxHp(),
+        );
+
+        if (
+          decision.type === 'revive' &&
+          decision.targetId &&
+          decision.targetId !== 'giraffe'
+        ) {
+          const comp = this.companions.get(decision.targetId);
+          if (comp) {
+            const cfg = this.getCompanionConfig(comp.id);
+            const revivedHp = computeReviveHp(
+              comp.maxHp,
+              this.tuning.powerUpReviveHpRatio,
+            );
+            this.reviveCompanion(
+              comp,
+              revivedHp,
+              `🩹 Magic Patch revived ${cfg.name} (+${revivedHp} HP)!`,
+            );
+            this.spawnPowerUpFloatAndPuff(
+              comp.restPos.x,
+              comp.restPos.y - 20,
+              meta.icon,
+              `${cfg.icon} ${cfg.name.toUpperCase()} REVIVED!`,
+              meta.accentHex,
+              meta.glowHex,
+            );
+          }
+        } else if (decision.targetId === 'giraffe') {
+          const maxHp = this.getEffectiveGiraffeMaxHp();
+          const prev = this.giraffeHp;
+          this.giraffeHp = Math.min(maxHp, this.giraffeHp + REVIVE_KIT_FALLBACK_HEAL);
+          const gained = this.giraffeHp - prev;
+          this.updateGiraffeHpBar();
+          this.spawnPowerUpFloatAndPuff(
+            giraffePos.x,
+            giraffePos.y - 24,
+            meta.icon,
+            gained > 0 ? `🦒 +${gained} HP!` : '🦒 FULL HP!',
+            meta.accentHex,
+            meta.glowHex,
+          );
+          this.pushLog(`🩹 Magic Patch healed Giraffe (+${gained} HP)!`);
+        } else if (decision.targetId) {
+          const comp = this.companions.get(decision.targetId);
+          if (comp) {
+            const cfg = this.getCompanionConfig(comp.id);
+            const prev = comp.hp;
+            comp.hp = Math.min(comp.maxHp, comp.hp + REVIVE_KIT_FALLBACK_HEAL);
+            const gained = comp.hp - prev;
+            this.updateHpBar(comp.hpBar, comp.hp, comp.maxHp, cfg.colorHex);
+            this.spawnPowerUpFloatAndPuff(
+              comp.container.x,
+              comp.container.y - 24,
+              meta.icon,
+              gained > 0 ? `${cfg.icon} +${gained} HP!` : `${cfg.icon} FULL HP!`,
+              meta.accentHex,
+              meta.glowHex,
+            );
+            this.pushLog(`🩹 Magic Patch healed ${cfg.name} (+${gained} HP)!`);
+          }
+        }
+        break;
+      }
+
+      case 'freeze_enemies':
+        this.drClawStunnedTurns += 1;
+        this.drClawStunBadge?.setVisible(true);
+        if (this.drClawContainer) {
+          this.spawnBurstRing(
+            this.drClawContainer.x,
+            this.drClawContainer.y,
+            78,
+            meta.glowHex,
+            meta.accentHex,
+          );
+        }
+        for (const kitten of this.kittens.values()) {
+          if (!kitten.removed && !kitten.isBff) {
+            kitten.stunnedTurns += 1;
+            kitten.stunText.setVisible(true);
+            this.spawnBurstRing(
+              kitten.container.x,
+              kitten.container.y,
+              46,
+              meta.glowHex,
+              meta.accentHex,
+            );
+          }
+        }
+        this.spawnPowerUpFloatAndPuff(
+          clawPos.x,
+          clawPos.y - 40,
+          meta.icon,
+          'ENEMIES FROZEN!',
+          meta.accentHex,
+          meta.glowHex,
+        );
+        this.pushLog('❄️ Freeze Ray froze Dr. Claw & all kittens!');
+        break;
+
+      case 'weak_enemies':
+        this.activeModifiers.enemiesWeakenedActive = true;
+        this.spawnBurstRing(clawPos.x, clawPos.y, 78, meta.glowHex, meta.accentHex);
+        this.spawnPowerUpFloatAndPuff(
+          clawPos.x,
+          clawPos.y - 40,
+          meta.icon,
+          'ENEMIES WEAKENED!',
+          meta.accentHex,
+          meta.glowHex,
+        );
+        this.pushLog('🌿 Catnip Cloud weakened enemies for the next turn!');
+        break;
+
+      case 'stinky_brick_boom':
+        this.triggerStinkyBrickBoom();
+        break;
+
+      case 'pinky_bff':
+        this.triggerPinkyBff();
+        break;
+    }
+
+    this.emitSnapshot();
+  }
+
+  private triggerStinkyBrickBoom(): void {
+    const stinky = this.companions.get('stinky');
+    if (!stinky || stinky.sittingOut) {
+      return;
+    }
+
+    const towerX = clamp(
+      stinky.restPos.x + BRICK_BOOM_TOWER_OFFSET_X,
+      180,
+      WORLD_WIDTH - 240,
+    );
+    const towerBaseY = FLOOR_Y - 4;
+
+    this.spawnPowerUpFloatAndPuff(
+      towerX,
+      towerBaseY - 70,
+      '🧱',
+      "🐊 STINKY'S BRICK BOOM!",
+      0x16a34a,
+      0xbbf7d0,
+    );
+    this.pushLog("🧱 Stinky built a Snap-Brick Tower for TAIL WHIP!!");
+
+    // 1. Pop up a colorful stacked Snap-Brick Tower in front of Stinky
+    const towerContainer = this.add
+      .container(towerX, towerBaseY)
+      .setDepth(DEPTH_ENTITIES + 3)
+      .setScale(1, 0.05);
+
+    const towerG = this.add.graphics();
+    const rowCount = 7;
+    const brickH = 16;
+    for (let row = 0; row < rowCount; row += 1) {
+      const color = BRICK_BOOM_COLORS[row % BRICK_BOOM_COLORS.length];
+      const brickW = row < 2 ? 54 : row < 5 ? 44 : 34;
+      const topY = -(row + 1) * brickH;
+      towerG.fillStyle(color, 1);
+      towerG.lineStyle(2, 0x0f172a, 0.85);
+      towerG.fillRoundedRect(-brickW * 0.5, topY, brickW, brickH - 1, 3);
+      towerG.strokeRoundedRect(-brickW * 0.5, topY, brickW, brickH - 1, 3);
+      // Plastic studs on top of each brick
+      const studCount = Math.max(2, Math.floor(brickW / 14));
+      for (let s = 0; s < studCount; s += 1) {
+        const sx =
+          -brickW * 0.5 + 8 + (s / Math.max(1, studCount - 1)) * (brickW - 16);
+        towerG.fillStyle(color, 1);
+        towerG.fillRoundedRect(sx - 3, topY - 4, 6, 4, 2);
+        towerG.strokeRoundedRect(sx - 3, topY - 4, 6, 4, 2);
+      }
+    }
+    towerContainer.add(towerG);
+
+    this.tweens.add({
+      targets: towerContainer,
+      scaleY: 1,
+      duration: 220,
+      ease: 'Back.easeOut',
+    });
+
+    // 2. Stinky Tail Whip lunge & 360-degree spin animation
+    const lungeX = towerX - 30;
+    this.tweens.add({
+      targets: stinky.container,
+      x: lungeX,
+      y: stinky.restPos.y - 16,
+      angle: 360,
+      duration: 260,
+      ease: 'Cubic.easeInOut',
+      onComplete: () => {
+        if (!stinky.container.scene) {
+          return;
+        }
+        stinky.container.setRotation(0);
+        if (!stinky.activeOnField) {
+          this.tweens.add({
+            targets: stinky.container,
+            x: stinky.restPos.x,
+            y: stinky.restPos.y,
+            duration: 240,
+            ease: 'Back.easeOut',
+          });
+        }
+      },
+    });
+
+    // 3. Tail Whip impact & Brick Explosion right as Stinky hits the tower
+    this.time.delayedCall(220, () => {
+      if (towerContainer.scene) {
+        towerContainer.destroy(true);
+      }
+      if (!this.physicsWorld) {
+        return;
+      }
+
+      // Glowing green tail-whip arc flash
+      const whipArc = this.add
+        .graphics()
+        .setPosition(towerX - 18, towerBaseY - 42)
+        .setDepth(DEPTH_EFFECTS_FRONT);
+      whipArc.lineStyle(10, 0x22c55e, 0.95);
+      whipArc.beginPath();
+      whipArc.arc(0, 0, 52, -Math.PI * 0.65, Math.PI * 0.45, false);
+      whipArc.strokePath();
+      whipArc.lineStyle(4, 0xbbf7d0, 1);
+      whipArc.beginPath();
+      whipArc.arc(0, 0, 44, -Math.PI * 0.55, Math.PI * 0.35, false);
+      whipArc.strokePath();
+      this.tweens.add({
+        targets: whipArc,
+        scaleX: 1.5,
+        scaleY: 1.5,
+        alpha: 0,
+        duration: 300,
+        ease: 'Cubic.easeOut',
+        onComplete: () => whipArc.destroy(),
+      });
+
+      this.sfx.playCounterMove();
+      this.sfx.playShatter();
+      this.spawnBurstRing(towerX, towerBaseY - 44, 96, 0x22c55e, 0xfacc15);
+      this.spawnFloatingText(
+        towerX,
+        towerBaseY - 96,
+        '🐊 TAIL WHIP!!',
+        '#16a34a',
+        26,
+      );
+
+      const stats = this.getStatMultipliers();
+      const brickDamage = Math.max(
+        1,
+        Math.round(
+          BRICK_BOOM_BASE_DAMAGE *
+            stats.damageMultiplier *
+            (this.activeModifiers.doubleDamageActive ? 2 : 1),
+        ),
+      );
+
+      for (let i = 0; i < BRICK_BOOM_COUNT; i += 1) {
+        const t = i / Math.max(1, BRICK_BOOM_COUNT - 1);
+        const angleDeg = -12 - t * 46 + ((i % 3) - 1) * 3.5;
+        const angleRad = (angleDeg * Math.PI) / 180;
+        const speed = 560 + ((i * 137) % 621);
+        const color = BRICK_BOOM_COLORS[i % BRICK_BOOM_COLORS.length];
+        const bx = towerX + ((i % 3) - 1) * 14;
+        const by = towerBaseY - 22 - (i % 6) * 16;
+
+        this.spawnSnapBrick(
+          bx,
+          by,
+          Math.cos(angleRad) * speed,
+          Math.sin(angleRad) * speed,
+          color,
+          brickDamage,
+        );
+      }
+
+      this.pushLog(`🧱 ${BRICK_BOOM_COUNT} Snap-Bricks exploded across the bedroom!`);
+      this.emitSnapshot();
+    });
+  }
+
+  private spawnSnapBrick(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    colorHex: number,
+    damage: number,
+  ): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    const id = `brick_${this.nextEntitySeq++}`;
+    pw.createDynamicBox(
+      { id, kind: 'shrapnel', isStatic: false, tag: 'snap_brick' },
+      x,
+      y,
+      BRICK_BOOM_WIDTH_PX,
+      BRICK_BOOM_HEIGHT_PX,
+      {
+        density: 0.45,
+        friction: 0.35,
+        restitution: 0.52,
+        linearDamping: 0.05,
+        isBullet: true,
+        categoryBits: COLLISION_CATEGORY.SHRAPNEL,
+        maskBits: COLLISION_MASK.SHRAPNEL,
+      },
+    );
+    pw.setBodyVelocityScreen(id, vx, vy);
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES + 2);
+    const g = this.add.graphics();
+    const hw = BRICK_BOOM_WIDTH_PX * 0.5;
+    const hh = BRICK_BOOM_HEIGHT_PX * 0.5;
+    g.fillStyle(colorHex, 1);
+    g.lineStyle(1.8, 0x0f172a, 0.9);
+    g.fillRoundedRect(-hw, -hh, BRICK_BOOM_WIDTH_PX, BRICK_BOOM_HEIGHT_PX, 3);
+    g.strokeRoundedRect(-hw, -hh, BRICK_BOOM_WIDTH_PX, BRICK_BOOM_HEIGHT_PX, 3);
+    // 3 little studded knobs on top
+    for (const sx of [-5, 0, 5]) {
+      g.fillStyle(colorHex, 1);
+      g.fillRect(sx - 1.5, -hh - 3, 3, 3);
+    }
+    container.add(g);
+
+    this.shrapnel.set(id, {
+      id,
+      damage,
+      lifeLeft: BRICK_BOOM_LIFETIME_SEC,
+      container,
+      sourceLabel: '🧱 Snap-Brick',
+    });
+  }
+
+  private triggerPinkyBff(): void {
+    const pinky = this.companions.get('pinky');
+    if (!pinky || pinky.sittingOut) {
+      return;
+    }
+
+    // Pick the closest enemy kitten to Pinky
+    let closest: KittenRuntime | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const kitten of this.kittens.values()) {
+      if (kitten.removed || kitten.isBff) {
+        continue;
+      }
+      const d = Math.hypot(
+        kitten.container.x - pinky.restPos.x,
+        kitten.container.y - pinky.restPos.y,
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        closest = kitten;
+      }
+    }
+
+    if (!closest) {
+      return;
+    }
+
+    const bffKitten = closest;
+    bffKitten.isBff = true;
+    bffKitten.befriending = true;
+    bffKitten.highFivedThisTurn = false;
+    bffKitten.stunnedTurns = 0;
+    bffKitten.stunText.setVisible(false);
+    bffKitten.label = 'BFF Kitten';
+    bffKitten.container.disableInteractive();
+    this.physicsWorld?.destroyBody(bffKitten.id);
+
+    this.ensureDefaultTargetSelected();
+
+    this.spawnPowerUpFloatAndPuff(
+      pinky.restPos.x + 60,
+      pinky.restPos.y - 40,
+      '💖',
+      '🐷 PINKY MADE A BFF!',
+      0xec4899,
+      0xfbcfe8,
+    );
+    this.pushLog('💖 Pinky called over a kitten to become BFFs!');
+
+    // Step 1 (420ms): Kitten trots happily right over to Pinky
+    const meetX = pinky.restPos.x + 56;
+    const meetY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 4;
+    this.tweens.add({
+      targets: bffKitten.container,
+      x: meetX,
+      y: meetY - 26,
+      duration: 210,
+      ease: 'Sine.easeOut',
+      onComplete: () => {
+        if (!bffKitten.container.scene || bffKitten.removed) {
+          return;
+        }
+        this.tweens.add({
+          targets: bffKitten.container,
+          y: meetY,
+          duration: 210,
+          ease: 'Bounce.easeOut',
+          onComplete: () => {
+            if (!bffKitten.container.scene || bffKitten.removed) {
+              return;
+            }
+            // Step 2 (360ms): The Butt Sniff!
+            this.spawnFloatingText(
+              pinky.restPos.x + 36,
+              meetY - 52,
+              '👃 *SNIFF SNIFF!*',
+              '#ec4899',
+              20,
+            );
+            for (const [idx, heart] of (['💕', '💖', '✨'] as const).entries()) {
+              this.spawnFloatingText(
+                meetX + (idx - 1) * 26,
+                meetY - 26 - idx * 8,
+                heart,
+                '#ec4899',
+                22,
+              );
+            }
+
+            if (!pinky.activeOnField) {
+              this.tweens.add({
+                targets: pinky.container,
+                x: pinky.restPos.x + 28,
+                y: pinky.restPos.y - 6,
+                duration: 160,
+                yoyo: true,
+                ease: 'Sine.easeInOut',
+              });
+            }
+
+            // Step 3 (350ms later): BFF Outfit Transformation & Box2D recreate!
+            this.time.delayedCall(360, () => {
+              if (!bffKitten.container.scene || bffKitten.removed) {
+                return;
+              }
+              const finalX = pinky.restPos.x + 76;
+              const finalY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 4;
+              bffKitten.hp = bffKitten.maxHp;
+              bffKitten.befriending = false;
+              this.drawKittenShape(bffKitten.bodyGraphics, true);
+              bffKitten.bffBadge.setVisible(true);
+              this.updateHpBar(
+                bffKitten.hpBar,
+                bffKitten.hp,
+                bffKitten.maxHp,
+                0xec4899,
+              );
+              bffKitten.container.setPosition(finalX, finalY);
+
+              this.physicsWorld?.createDynamicBox(
+                { id: bffKitten.id, kind: 'kitten', isStatic: false, tag: 'bff' },
+                finalX,
+                finalY,
+                KITTEN_WIDTH_PX,
+                KITTEN_HEIGHT_PX,
+                {
+                  density: 0.7,
+                  friction: 0.75,
+                  restitution: 0.12,
+                  linearDamping: 0.35,
+                  fixedRotation: true,
+                  categoryBits: COLLISION_CATEGORY.KITTEN,
+                  maskBits: COLLISION_MASK.KITTEN,
+                },
+              );
+
+              this.sfx.playPowerUp();
+              this.spawnBurstRing(finalX, finalY, 64, 0xfbcfe8, 0xec4899);
+              this.spawnFloatingText(finalX, finalY - 56, '💖 NEW BFF!', '#ec4899', 22);
+              this.pushLog('💖 BFF Kitten joined your team! Ready to high-five & pounce!');
+              this.emitSnapshot();
+            });
+          },
+        });
+      },
+    });
+  }
+
+  public grantTestInventory(): void {
+    this.upgrades = applyPersistentUpgrade(this.upgrades, 'damage_boost');
+    this.upgrades = applyPersistentUpgrade(this.upgrades, 'velocity_boost');
+    this.upgrades = applyPersistentUpgrade(this.upgrades, 'max_hp_boost');
+
+    for (const item of CONSUMABLE_CATALOG) {
+      this.consumables = addConsumableItem(this.consumables, item.id, 2);
+    }
+
+    this.persistProgress();
+    this.applyMaxHpBonusIncrease(MAX_HP_BONUS_PER_LEVEL);
+
+    this.sfx.playPowerUp();
+    this.spawnPowerUpFloatAndPuff(
+      WORLD_WIDTH * 0.5,
+      WORLD_HEIGHT * 0.5,
+      '🎁',
+      'SANDBOX TEST PACK +UPGRADES!',
+      0xca8a04,
+      0xfef08a,
+    );
+    this.pushLog('🎁 Granted +1 to all Upgrades & +2 of all Backpack items!');
+    this.emitSnapshot();
+  }
+
+  public resetProgress(): void {
+    this.levelNumber = 1;
+    this.upgrades = createInitialUpgrades();
+    this.consumables = createStarterConsumables();
+    this.activeModifiers = createEmptyTurnModifiers();
+    clearProgressFromStorage();
+    this.rebuildBattle(true);
+    this.pushLog('🔄 Progress reset to Level 1!');
+    this.emitSnapshot();
+  }
+
+  public updateTuning(patch: Partial<GameTuningConfig>): void {
+    const prevPreset = this.tuning.roomPreset;
+    const prevGravity = this.tuning.gravityY;
+    const prevGiraffeMax = this.tuning.giraffeMaxHp;
+    const prevClawMax = this.tuning.drClawMaxHp;
+
+    this.tuning = mergeTuning(this.tuning, patch);
+    this.bridge.syncTuningFromScene(this.tuning);
+
+    if (this.tuning.roomPreset !== prevPreset) {
+      this.rebuildBattle(true);
+      return;
+    }
+
+    if (this.physicsWorld && this.tuning.gravityY !== prevGravity) {
+      this.physicsWorld.setGravity(this.tuning.gravityY);
+    }
+
+    if (this.tuning.giraffeMaxHp !== prevGiraffeMax) {
+      this.giraffeHp = clamp(this.giraffeHp, 0, this.getEffectiveGiraffeMaxHp());
+      this.updateGiraffeHpBar();
+    }
+    if (this.tuning.drClawMaxHp !== prevClawMax) {
+      this.drClawHp = clamp(this.drClawHp, 0, this.getEffectiveDrClawMaxHp());
+      this.updateDrClawHpBar();
+    }
+
+    for (const id of ['stinky', 'pinky'] as const) {
+      const comp = this.companions.get(id);
+      const cfg = this.getCompanionConfig(id);
+      if (comp) {
+        comp.maxHp = this.getEffectiveCompanionMaxHp(id);
+        comp.hp = clamp(comp.hp, 0, comp.maxHp);
+        this.updateHpBar(comp.hpBar, comp.hp, comp.maxHp, cfg.colorHex);
+      }
+    }
+
+    for (const prop of this.props.values()) {
+      prop.material = this.tuning.materials[prop.def.material];
+    }
+
+    this.redrawFanVisuals();
+    this.emitSnapshot();
+  }
+
+  // ---------------------------------------------------------------------------
+  // World Build / Teardown
+  // ---------------------------------------------------------------------------
+
+  private teardownWorld(): void {
+    this.time?.removeAllEvents();
+    this.tweens?.killAll();
+
+    if (this.physicsWorld) {
+      this.physicsWorld.destroy();
+      this.physicsWorld = null;
+    }
+
+    this.giraffeContainer?.destroy(true);
+    this.giraffeContainer = null;
+    this.giraffeHpBar = null;
+
+    this.drClawContainer?.destroy(true);
+    this.drClawContainer = null;
+    this.drClawHpBar = null;
+    this.drClawStunBadge = null;
+
+    this.fanContainer?.destroy(true);
+    this.fanContainer = null;
+    this.fanAuraGraphics = null;
+    this.fanBladesGraphics = null;
+    this.fanLabelText = null;
+
+    this.switchContainer?.destroy(true);
+    this.switchContainer = null;
+    this.switchGraphics = null;
+
+    this.litterBoxContainer?.destroy(true);
+    this.litterBoxContainer = null;
+    this.litterBoxStinkGraphics = null;
+
+    this.lastFanBoostAtSec.clear();
+    this.fanBoostByBodyId.clear();
+    this.litterBoxTriggeredThisTurn.clear();
+
+    for (const comp of this.companions.values()) {
+      comp.container.destroy(true);
+    }
+    this.companions.clear();
+
+    for (const prop of this.props.values()) {
+      prop.container.destroy(true);
+    }
+    this.props.clear();
+
+    for (const kitten of this.kittens.values()) {
+      kitten.container.destroy(true);
+    }
+    this.kittens.clear();
+
+    for (const shard of this.shrapnel.values()) {
+      shard.container.destroy(true);
+    }
+    this.shrapnel.clear();
+
+    for (const bit of this.litterBits.values()) {
+      bit.container.destroy(true);
+    }
+    this.litterBits.clear();
+
+    for (const pu of this.powerUps.values()) {
+      pu.container.destroy(true);
+    }
+    this.powerUps.clear();
+
+    if (this.activeHairball) {
+      this.activeHairball.container.destroy(true);
+      this.activeHairball = null;
+    }
+
+    this.stinkTrails.length = 0;
+    for (const kicked of this.kickedKittens) {
+      kicked.container.destroy(true);
+    }
+    this.kickedKittens.length = 0;
+    this.dragAimActive = false;
+    this.didDragAim = false;
+    this.dragAimCompanionId = null;
+    this.trailGraphics?.clear();
+    this.trajectoryGraphics?.clear();
+    this.targetRingGraphics?.clear();
+  }
+
+  private rebuildBattle(fullReset: boolean): void {
+    const effectiveGiraffeMax = this.getEffectiveGiraffeMaxHp();
+    const effectiveClawMax = this.getEffectiveDrClawMaxHp();
+    const effectiveStinkyMax = this.getEffectiveCompanionMaxHp('stinky');
+    const effectivePinkyMax = this.getEffectiveCompanionMaxHp('pinky');
+
+    const preservedGiraffeHp = fullReset ? effectiveGiraffeMax : this.giraffeHp;
+    const preservedClawHp = fullReset ? effectiveClawMax : this.drClawHp;
+    const preservedCompHp: Record<
+      CompanionId,
+      { hp: number; sittingOut: boolean; poisonTurnsLeft: number }
+    > = {
+      stinky: {
+        hp: fullReset
+          ? effectiveStinkyMax
+          : (this.companions.get('stinky')?.hp ?? effectiveStinkyMax),
+        sittingOut: fullReset ? false : (this.companions.get('stinky')?.sittingOut ?? false),
+        poisonTurnsLeft: fullReset
+          ? 0
+          : (this.companions.get('stinky')?.poisonTurnsLeft ?? 0),
+      },
+      pinky: {
+        hp: fullReset
+          ? effectivePinkyMax
+          : (this.companions.get('pinky')?.hp ?? effectivePinkyMax),
+        sittingOut: fullReset ? false : (this.companions.get('pinky')?.sittingOut ?? false),
+        poisonTurnsLeft: fullReset
+          ? 0
+          : (this.companions.get('pinky')?.poisonTurnsLeft ?? 0),
+      },
+    };
+
+    this.teardownWorld();
+
+    this.preset = this.tuning.randomizeRoomLayout
+      ? generateRandomizedRoomPreset(this.tuning.roomPreset)
+      : getRoomPreset(this.tuning.roomPreset);
+    this.physicsWorld = new PhysicsWorld(
+      this.tuning.gravityY,
+      this.tuning.pixelsPerMeter,
+    );
+
+    this.phase = 'player_setup';
+    this.planningStep = 'pick_toys';
+    this.fanState = 'off';
+    this.fanSpinAngle = 0;
+    this.lastSwitchToggleAtSec = -10;
+    this.roomElapsedSec = 0;
+    this.settleHoldElapsed = 0;
+    this.settleWatchdogElapsed = 0;
+    this.enemyTurnElapsed = 0;
+    this.superStinkTimeLeft = 0;
+    this.pendingLaunchOrder = [];
+    this.pendingLaunchIndex = 0;
+    this.secondLaunchCountdown = 0;
+    this.waitingManualSecondLaunch = false;
+    this.hairballPendingFire = false;
+    this.hairballWindupLeft = 0;
+    this.launchQueue = [];
+    this.activeAimCompanion = null;
+    this.fallbackSelectedTargetId = 'dr_claw';
+
+    if (fullReset) {
+      this.turnNumber = 1;
+      this.drClawStunnedTurns = 0;
+      this.lastTurnMemory = null;
+      this.activeModifiers = createEmptyTurnModifiers();
+      this.eventLog = [];
+      this.pushLog(`🏠 Level ${this.levelNumber} — ${this.preset.name}!`);
+    } else {
+      this.pushLog('🧹 Reset bedroom props!');
+    }
+
+    this.giraffeHp = clamp(preservedGiraffeHp, 1, effectiveGiraffeMax);
+    this.drClawHp = clamp(preservedClawHp, 1, effectiveClawMax);
+
+    this.drawBedroomBackground();
+    this.createRoomBoundsAndShelves();
+    this.createCeilingFanAndSwitch();
+    this.createLitterBox();
+    this.createGiraffe();
+    this.createDrClaw();
+    this.createCompanions(preservedCompHp);
+    this.createRoomProps();
+
+    this.ensureDefaultTargetSelected();
+    this.updateSetupBanner();
+    this.emitSnapshot();
+  }
+
+  private drawBedroomBackground(): void {
+    const g = this.bgGraphics;
+    if (!g) {
+      return;
+    }
+    g.clear();
+
+    // Soft pastel bedroom wall bands
+    g.fillStyle(0xdff2ff, 1);
+    g.fillRect(0, 0, WORLD_WIDTH, FLOOR_Y);
+
+    g.fillStyle(0xcce9ff, 0.55);
+    g.fillRect(0, 0, WORLD_WIDTH, 180);
+
+    // Cheerful sunlit bedroom window on back wall
+    g.fillStyle(0xffffff, 0.9);
+    g.fillRoundedRect(240, 86, 210, 150, 14);
+    g.fillStyle(0x93d5ff, 0.9);
+    g.fillRoundedRect(252, 98, 186, 126, 8);
+    // Sun & clouds
+    g.fillStyle(0xfef08a, 1);
+    g.fillCircle(400, 132, 22);
+    g.fillStyle(0xffffff, 0.95);
+    g.fillCircle(298, 148, 18);
+    g.fillCircle(318, 142, 22);
+    g.fillCircle(338, 150, 16);
+    // Window crossbars
+    g.lineStyle(6, 0xffffff, 1);
+    g.lineBetween(345, 98, 345, 224);
+    g.lineBetween(252, 161, 438, 161);
+
+    // Subtle striped wallpaper accents
+    g.fillStyle(0xffffff, 0.18);
+    for (let x = 60; x < WORLD_WIDTH; x += 96) {
+      g.fillRect(x, 0, 26, FLOOR_Y - 14);
+    }
+
+    // Wall baseboard
+    g.fillStyle(0xf8fafc, 1);
+    g.fillRect(0, FLOOR_Y - 16, WORLD_WIDTH, 16);
+    g.lineStyle(2, 0xcbd5e1, 1);
+    g.lineBetween(0, FLOOR_Y - 16, WORLD_WIDTH, FLOOR_Y - 16);
+
+    // Hardwood floor below FLOOR_Y
+    g.fillStyle(0xd6a676, 1);
+    g.fillRect(0, FLOOR_Y, WORLD_WIDTH, WORLD_HEIGHT - FLOOR_Y);
+    g.lineStyle(3, 0x9c6c3e, 1);
+    g.lineBetween(0, FLOOR_Y, WORLD_WIDTH, FLOOR_Y);
+
+    // Cozy colorful kids bedroom rug strip along floor
+    g.fillStyle(0xfef3c7, 1);
+    g.fillRoundedRect(90, FLOOR_Y + 6, WORLD_WIDTH - 180, 34, 14);
+    g.lineStyle(3, 0xf59e0b, 0.85);
+    g.strokeRoundedRect(90, FLOOR_Y + 6, WORLD_WIDTH - 180, 34, 14);
+
+    // Side bedroom wall trim
+    g.fillStyle(0x94a3b8, 0.35);
+    g.fillRect(0, 0, 14, WORLD_HEIGHT);
+    g.fillRect(WORLD_WIDTH - 14, 0, 14, WORLD_HEIGHT);
+
+    // Wooden shelves from active preset
+    for (const shelf of this.preset.shelves) {
+      const left = shelf.x - shelf.width * 0.5;
+      const top = shelf.y - shelf.height * 0.5;
+
+      // Brackets
+      g.fillStyle(0x6b4423, 1);
+      g.fillRect(left + 16, top + shelf.height, 10, 18);
+      g.fillRect(left + shelf.width - 26, top + shelf.height, 10, 18);
+
+      // Shelf plank
+      g.fillStyle(0xa46c3b, 1);
+      g.fillRoundedRect(left, top, shelf.width, shelf.height, 6);
+      g.lineStyle(3, 0x6b4423, 1);
+      g.strokeRoundedRect(left, top, shelf.width, shelf.height, 6);
+    }
+
+    // Faint dashed electrical conduit wire from Wall Switch along ceiling to Ceiling Fan
+    const fan = this.preset.ceilingFan;
+    const sw = this.preset.wallSwitch;
+    const wireY = 18;
+    const drawDashedSegment = (x1: number, y1: number, x2: number, y2: number): void => {
+      const dist = Math.hypot(x2 - x1, y2 - y1);
+      const dashLen = 10;
+      const gapLen = 8;
+      const steps = Math.max(1, Math.floor(dist / (dashLen + gapLen)));
+      g.lineStyle(3, 0x64748b, 0.45);
+      for (let i = 0; i <= steps; i += 1) {
+        const t0 = Math.min(1, (i * (dashLen + gapLen)) / Math.max(1, dist));
+        const t1 = Math.min(1, (i * (dashLen + gapLen) + dashLen) / Math.max(1, dist));
+        g.lineBetween(
+          Phaser.Math.Linear(x1, x2, t0),
+          Phaser.Math.Linear(y1, y2, t0),
+          Phaser.Math.Linear(x1, x2, t1),
+          Phaser.Math.Linear(y1, y2, t1),
+        );
+      }
+    };
+    drawDashedSegment(sw.x, sw.y - sw.height * 0.5, sw.x, wireY);
+    drawDashedSegment(sw.x, wireY, fan.x, wireY);
+    drawDashedSegment(fan.x, wireY, fan.x, fan.y - fan.height * 0.5);
+
+    // Solid ceiling fan downrod mount
+    g.fillStyle(0x475569, 1);
+    g.fillRect(fan.x - 5, 0, 10, Math.max(16, fan.y - fan.height * 0.5));
+    g.fillStyle(0x334155, 1);
+    g.fillRoundedRect(fan.x - 18, 0, 36, 12, 4);
+  }
+
+  private createRoomBoundsAndShelves(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    const wallOpts = {
+      friction: 0.75,
+      restitution: 0.15,
+      categoryBits: COLLISION_CATEGORY.WALL,
+      maskBits: COLLISION_MASK.WALL,
+    };
+
+    // Floor
+    pw.createStaticBox(
+      { id: 'wall_floor', kind: 'wall', isStatic: true, tag: 'floor' },
+      WORLD_WIDTH * 0.5,
+      FLOOR_Y + WALL_THICKNESS * 0.5,
+      WORLD_WIDTH + WALL_THICKNESS * 2,
+      WALL_THICKNESS,
+      wallOpts,
+    );
+    // Ceiling
+    pw.createStaticBox(
+      { id: 'wall_ceiling', kind: 'wall', isStatic: true, tag: 'ceiling' },
+      WORLD_WIDTH * 0.5,
+      -WALL_THICKNESS * 0.5,
+      WORLD_WIDTH + WALL_THICKNESS * 2,
+      WALL_THICKNESS,
+      wallOpts,
+    );
+    // Left wall
+    pw.createStaticBox(
+      { id: 'wall_left', kind: 'wall', isStatic: true, tag: 'left' },
+      -WALL_THICKNESS * 0.5 + 12,
+      WORLD_HEIGHT * 0.5,
+      WALL_THICKNESS,
+      WORLD_HEIGHT + WALL_THICKNESS * 2,
+      wallOpts,
+    );
+    // Right wall
+    pw.createStaticBox(
+      { id: 'wall_right', kind: 'wall', isStatic: true, tag: 'right' },
+      WORLD_WIDTH + WALL_THICKNESS * 0.5 - 12,
+      WORLD_HEIGHT * 0.5,
+      WALL_THICKNESS,
+      WORLD_HEIGHT + WALL_THICKNESS * 2,
+      wallOpts,
+    );
+
+    // Shelves
+    this.preset.shelves.forEach((shelf, idx) => {
+      pw.createStaticBox(
+        { id: `shelf_${idx + 1}`, kind: 'wall', isStatic: true, tag: 'shelf' },
+        shelf.x,
+        shelf.y,
+        shelf.width,
+        shelf.height,
+        wallOpts,
+      );
+    });
+  }
+
+  private createCeilingFanAndSwitch(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    // 1. Ceiling Fan static Box2D collider & Phaser container
+    const fan = this.preset.ceilingFan;
+    pw.createStaticBox(
+      { id: 'ceiling_fan', kind: 'fan', isStatic: true, tag: 'ceiling_fan' },
+      fan.x,
+      fan.y,
+      fan.width,
+      fan.height,
+      {
+        friction: 0.2,
+        restitution: 0.55,
+        categoryBits: COLLISION_CATEGORY.WALL,
+        maskBits: COLLISION_MASK.WALL,
+      },
+    );
+
+    const fanContainer = this.add
+      .container(fan.x, fan.y)
+      .setDepth(DEPTH_ENTITIES + 1);
+    const fanAuraGraphics = this.add.graphics();
+    const fanBladesGraphics = this.add.graphics();
+    const fanLabelText = this.add
+      .text(0, fan.height * 0.5 + 14, '🌀 Fan: OFF', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#f8fafc',
+        backgroundColor: '#475569',
+        padding: { x: 6, y: 2 },
+      })
+      .setOrigin(0.5);
+
+    fanContainer.add([fanAuraGraphics, fanBladesGraphics, fanLabelText]);
+    fanContainer.setSize(fan.width + 18, fan.height + 36);
+    fanContainer.setInteractive({ useHandCursor: true });
+    fanContainer.on('pointerup', () => {
+      if (!this.didDragAim) {
+        this.selectTarget('ceiling_fan');
+      }
+    });
+
+    this.fanContainer = fanContainer;
+    this.fanAuraGraphics = fanAuraGraphics;
+    this.fanBladesGraphics = fanBladesGraphics;
+    this.fanLabelText = fanLabelText;
+
+    // 2. Wall Switch static Box2D collider & Phaser container
+    const sw = this.preset.wallSwitch;
+    pw.createStaticBox(
+      { id: 'wall_switch', kind: 'switch', isStatic: true, tag: 'wall_switch' },
+      sw.x,
+      sw.y,
+      sw.width,
+      sw.height,
+      {
+        friction: 0.4,
+        restitution: 0.35,
+        categoryBits: COLLISION_CATEGORY.WALL,
+        maskBits: COLLISION_MASK.WALL,
+      },
+    );
+
+    const switchContainer = this.add
+      .container(sw.x, sw.y)
+      .setDepth(DEPTH_ENTITIES + 1);
+    const switchGraphics = this.add.graphics();
+    const switchLabel = this.add
+      .text(0, sw.height * 0.5 + 14, '🔌 Switch', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#0f172a',
+        backgroundColor: '#f1f5f9',
+        padding: { x: 5, y: 2 },
+      })
+      .setOrigin(0.5);
+
+    switchContainer.add([switchGraphics, switchLabel]);
+    switchContainer.setSize(sw.width + 20, sw.height + 24);
+    switchContainer.setInteractive({ useHandCursor: true });
+    switchContainer.on('pointerup', () => {
+      if (!this.didDragAim) {
+        this.selectTarget('wall_switch');
+      }
+    });
+
+    this.switchContainer = switchContainer;
+    this.switchGraphics = switchGraphics;
+
+    this.redrawFanVisuals();
+    this.redrawSwitchVisuals();
+  }
+
+  private updateFanAnimation(dt: number): void {
+    if (!this.fanBladesGraphics || !this.fanAuraGraphics) {
+      return;
+    }
+
+    if (this.fanState === 'slow') {
+      this.fanSpinAngle += FAN_SLOW_SPIN_RAD_PER_SEC * dt;
+      this.redrawFanVisuals();
+    } else if (this.fanState === 'fast') {
+      this.fanSpinAngle += FAN_FAST_SPIN_RAD_PER_SEC * dt;
+      this.redrawFanVisuals();
+    }
+  }
+
+  private redrawFanVisuals(): void {
+    const bladesG = this.fanBladesGraphics;
+    const auraG = this.fanAuraGraphics;
+    const label = this.fanLabelText;
+    if (!bladesG || !auraG || !label) {
+      return;
+    }
+
+    const fan = this.preset.ceilingFan;
+    const halfW = fan.width * 0.5;
+    const isSlow = this.fanState === 'slow';
+    const isFast = this.fanState === 'fast';
+
+    auraG.clear();
+    bladesG.clear();
+
+    // Soft glow & animated wind streaks when spinning
+    if (isSlow || isFast) {
+      const glowColor = isFast ? 0xfacc15 : 0x38bdf8;
+      const windColor = isFast ? 0x22d3ee : 0x7dd3fc;
+      const pulse = 0.2 + Math.sin(this.sceneElapsedSec * (isFast ? 14 : 6)) * 0.08;
+      auraG.fillStyle(glowColor, pulse);
+      auraG.fillEllipse(0, 2, fan.width + 26, fan.height + 22);
+
+      const streakCount = isFast ? 5 : 3;
+      auraG.lineStyle(isFast ? 3 : 2, windColor, isFast ? 0.78 : 0.55);
+      for (let i = 0; i < streakCount; i += 1) {
+        const sx =
+          -halfW * 0.65 + (i / Math.max(1, streakCount - 1)) * (halfW * 1.3);
+        const phase = (this.sceneElapsedSec * (isFast ? 5.5 : 2.5) + i * 0.37) % 1;
+        const sy = fan.height * 0.5 + 4 + phase * (isFast ? 34 : 22);
+        const len = isFast ? 18 : 11;
+        auraG.lineBetween(sx, sy, sx + (isFast ? 4 : 2), sy + len);
+      }
+    }
+
+    // Side-view spinning blades (oscillating horizontal span gives clear 3D spin illusion)
+    const bladeCos = Math.cos(this.fanSpinAngle);
+    const bladeSin = Math.sin(this.fanSpinAngle);
+    const primarySpan = Math.max(18, Math.abs(bladeCos) * (halfW - 8));
+    const secondarySpan = Math.max(12, Math.abs(bladeSin) * (halfW - 18));
+
+    const bladeFill = isFast ? 0xfde047 : isSlow ? 0x7dd3fc : 0xcbd5e1;
+    const bladeStroke = isFast ? 0xa16207 : isSlow ? 0x0284c7 : 0x475569;
+
+    // Back pair of blades (subtle depth)
+    bladesG.fillStyle(bladeStroke, 0.45);
+    bladesG.fillRoundedRect(-secondarySpan, -5, secondarySpan * 2, 10, 5);
+
+    // Front spinning blades
+    bladesG.fillStyle(bladeFill, 1);
+    bladesG.lineStyle(2.5, bladeStroke, 1);
+    bladesG.fillRoundedRect(-primarySpan, -6, primarySpan * 2, 12, 6);
+    bladesG.strokeRoundedRect(-primarySpan, -6, primarySpan * 2, 12, 6);
+
+    // Center motor housing
+    bladesG.fillStyle(isFast ? 0xf59e0b : isSlow ? 0x0ea5e9 : 0x64748b, 1);
+    bladesG.lineStyle(3, 0x1e293b, 1);
+    bladesG.fillRoundedRect(-22, -12, 44, 24, 10);
+    bladesG.strokeRoundedRect(-22, -12, 44, 24, 10);
+
+    // Center accent cap
+    bladesG.fillStyle(0xffffff, 0.85);
+    bladesG.fillCircle(0, 0, 5);
+
+    const slowMult = getFanSpeedMultiplier(
+      'slow',
+      this.tuning.fanSlowMultiplier,
+      this.tuning.fanFastMultiplier,
+    );
+    const fastMult = getFanSpeedMultiplier(
+      'fast',
+      this.tuning.fanSlowMultiplier,
+      this.tuning.fanFastMultiplier,
+    );
+    const fmt = (m: number) => (Number.isInteger(m) ? `${m}×` : `${m.toFixed(1)}×`);
+
+    if (isFast) {
+      label.setText(`🌪️ Fan: ${fmt(fastMult)}`);
+      label.setStyle({ backgroundColor: '#d97706', color: '#ffffff' });
+    } else if (isSlow) {
+      label.setText(`🌀 Fan: ${fmt(slowMult)}`);
+      label.setStyle({ backgroundColor: '#0284c7', color: '#ffffff' });
+    } else {
+      label.setText('🌀 Fan: OFF');
+      label.setStyle({ backgroundColor: '#475569', color: '#f8fafc' });
+    }
+  }
+
+  private redrawSwitchVisuals(): void {
+    const g = this.switchGraphics;
+    if (!g) {
+      return;
+    }
+
+    const sw = this.preset.wallSwitch;
+    const hw = sw.width * 0.5;
+    const hh = sw.height * 0.5;
+    const isSlow = this.fanState === 'slow';
+    const isFast = this.fanState === 'fast';
+
+    g.clear();
+
+    // Wall switch plate
+    g.fillStyle(0xf8fafc, 1);
+    g.lineStyle(3, 0x334155, 1);
+    g.fillRoundedRect(-hw, -hh, sw.width, sw.height, 8);
+    g.strokeRoundedRect(-hw, -hh, sw.width, sw.height, 8);
+
+    // Status LED at top of plate
+    const ledColor = isFast ? 0xf59e0b : isSlow ? 0x06b6d4 : 0x94a3b8;
+    if (isSlow || isFast) {
+      g.fillStyle(ledColor, 0.35);
+      g.fillCircle(0, -hh + 11, 8);
+    }
+    g.fillStyle(ledColor, 1);
+    g.fillCircle(0, -hh + 11, 4.5);
+
+    // Switch slot
+    g.fillStyle(0x1e293b, 1);
+    g.fillRoundedRect(-5, -6, 10, 26, 4);
+
+    // Toggle lever position (down = OFF, mid = SLOW, up = FAST)
+    const leverTipY = isFast ? -12 : isSlow ? 3 : 18;
+    const leverColor = isFast ? 0xf59e0b : isSlow ? 0x0ea5e9 : 0x64748b;
+    g.lineStyle(5, leverColor, 1);
+    g.lineBetween(0, 7, -10, leverTipY);
+    g.fillStyle(leverColor, 1);
+    g.fillCircle(-10, leverTipY, 5);
+  }
+
+  private createLitterBox(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    const box = this.preset.litterBox;
+    pw.createStaticBox(
+      { id: 'litter_box', kind: 'litter_box', isStatic: true, tag: 'litter_box' },
+      box.x,
+      box.y,
+      box.width,
+      box.height,
+      {
+        friction: 0.9,
+        restitution: 0.12,
+        categoryBits: COLLISION_CATEGORY.WALL,
+        maskBits: COLLISION_MASK.WALL,
+      },
+    );
+
+    const container = this.add
+      .container(box.x, box.y)
+      .setDepth(DEPTH_ENTITIES + 1);
+
+    const stinkG = this.add.graphics();
+    const trayG = this.add.graphics();
+    const hw = box.width * 0.5;
+    const hh = box.height * 0.5;
+
+    // Sandy cat litter interior fill
+    trayG.fillStyle(0xd6c7a1, 1);
+    trayG.fillRoundedRect(-hw + 4, -hh + 2, box.width - 8, box.height - 6, 5);
+    // Tiny speckled litter grains
+    const speckles = [
+      [-28, -4, 0x9ca3af],
+      [-16, 2, 0x78716c],
+      [-4, -6, 0xb49f73],
+      [8, 1, 0x78716c],
+      [20, -5, 0x9ca3af],
+      [30, 3, 0xb49f73],
+      [-22, 6, 0xe7dec6],
+      [14, 6, 0xe7dec6],
+      [0, 3, 0x92400e],
+    ] as const;
+    for (const [sx, sy, color] of speckles) {
+      trayG.fillStyle(color, 0.9);
+      trayG.fillCircle(sx, sy, 2.5);
+    }
+
+    // Teal/slate plastic pan sides & rim
+    trayG.fillStyle(0x0f766e, 1);
+    trayG.fillRoundedRect(-hw, 2, box.width, hh - 2, 5);
+    trayG.fillStyle(0x14b8a6, 1);
+    trayG.fillRoundedRect(-hw - 3, -hh, box.width + 6, 8, 4);
+    trayG.lineStyle(3, 0x1e293b, 1);
+    trayG.strokeRoundedRect(-hw, -hh, box.width, box.height, 6);
+
+    const label = this.add
+      .text(0, hh + 12, '🚽 Litter Box', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#fef3c7',
+        backgroundColor: '#0f766e',
+        padding: { x: 5, y: 1 },
+      })
+      .setOrigin(0.5);
+
+    container.add([stinkG, trayG, label]);
+    container.setSize(box.width + 16, box.height + 24);
+    container.setInteractive({ useHandCursor: true });
+    container.on('pointerup', () => {
+      if (!this.didDragAim) {
+        this.selectTarget('litter_box');
+      }
+    });
+
+    this.litterBoxContainer = container;
+    this.litterBoxStinkGraphics = stinkG;
+    this.updateLitterBoxStinkVisuals();
+  }
+
+  private updateLitterBoxStinkVisuals(): void {
+    const g = this.litterBoxStinkGraphics;
+    if (!g) {
+      return;
+    }
+    const hh = this.preset.litterBox.height * 0.5;
+    g.clear();
+    g.lineStyle(2.5, 0x84cc16, 0.72);
+    const t = this.sceneElapsedSec * 3.2;
+    for (const baseX of [-24, 0, 24]) {
+      const rise = ((t + (baseX + 30) * 0.04) % 1) * 10;
+      const startY = -hh - 4 - rise;
+      const w1 = Math.sin(t + baseX) * 5;
+      const w2 = Math.cos(t + baseX) * 5;
+      g.lineBetween(baseX, startY, baseX + w1, startY - 9);
+      g.lineBetween(baseX + w1, startY - 9, baseX - w2, startY - 18);
+    }
+  }
+
+  private createHpBar(width: number, yOffset: number): HpBarVisual {
+    const height = 9;
+    const container = this.add.container(0, yOffset);
+    const bg = this.add.graphics();
+    const fill = this.add.graphics();
+    container.add([bg, fill]);
+
+    bg.fillStyle(0x0f172a, 0.78);
+    bg.fillRoundedRect(-width * 0.5 - 2, -height * 0.5 - 2, width + 4, height + 4, 5);
+
+    const bar: HpBarVisual = { container, bg, fill, width, height };
+    this.updateHpBar(bar, 1, 1, 0x22c55e);
+    return bar;
+  }
+
+  private updateHpBar(
+    bar: HpBarVisual,
+    hp: number,
+    maxHp: number,
+    _colorHex?: number,
+  ): void {
+    const ratio = maxHp > 0 ? clamp(hp / maxHp, 0, 1) : 0;
+    const fillColor = getHealthBarColor(hp, maxHp).hex;
+    bar.fill.clear();
+    if (ratio > 0) {
+      bar.fill.fillStyle(fillColor, 1);
+      bar.fill.fillRoundedRect(
+        -bar.width * 0.5,
+        -bar.height * 0.5,
+        Math.max(4, bar.width * ratio),
+        bar.height,
+        4,
+      );
+    }
+  }
+
+  private createGiraffe(): void {
+    const { x, y } = this.preset.giraffePos;
+    this.physicsWorld?.createStaticBox(
+      { id: 'giraffe', kind: 'giraffe', isStatic: true },
+      x,
+      y,
+      78,
+      144,
+      {
+        friction: 0.6,
+        restitution: 0.1,
+        categoryBits: COLLISION_CATEGORY.GIRAFFE,
+        maskBits: COLLISION_MASK.GIRAFFE,
+      },
+    );
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES);
+    const g = this.add.graphics();
+    // Soft plush giraffe greybox silhouette
+    g.fillStyle(0xfbbf24, 1);
+    g.fillRoundedRect(-36, -66, 72, 134, 22);
+    g.lineStyle(4, 0xb45309, 1);
+    g.strokeRoundedRect(-36, -66, 72, 134, 22);
+    // Giraffe spots
+    g.fillStyle(0xd97706, 0.75);
+    g.fillCircle(-14, -22, 9);
+    g.fillCircle(16, 4, 11);
+    g.fillCircle(-10, 32, 10);
+    g.fillCircle(14, -36, 7);
+
+    const icon = this.add
+      .text(0, -16, '🦒', { fontSize: '46px' })
+      .setOrigin(0.5);
+    const label = this.add
+      .text(0, 42, 'GIRAFFE', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#451a03',
+        backgroundColor: '#fef3c7',
+        padding: { x: 5, y: 2 },
+      })
+      .setOrigin(0.5);
+
+    const hpBar = this.createHpBar(78, -82);
+    container.add([g, icon, label, hpBar.container]);
+
+    this.giraffeContainer = container;
+    this.giraffeHpBar = hpBar;
+    this.updateGiraffeHpBar();
+  }
+
+  private createDrClaw(): void {
+    const { x, y } = this.preset.drClawPos;
+    const width = 94;
+    const height = 128;
+
+    this.physicsWorld?.createStaticBox(
+      { id: 'dr_claw', kind: 'boss', isStatic: true },
+      x,
+      y,
+      width,
+      height,
+      {
+        friction: 0.5,
+        restitution: 0.25,
+        categoryBits: COLLISION_CATEGORY.BOSS,
+        maskBits: COLLISION_MASK.BOSS,
+      },
+    );
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES);
+    const g = this.add.graphics();
+    // Villain plush boss silhouette
+    g.fillStyle(0x7c3aed, 1);
+    g.fillRoundedRect(-46, -62, 92, 124, 24);
+    g.lineStyle(4, 0x3b0764, 1);
+    g.strokeRoundedRect(-46, -62, 92, 124, 24);
+    // Villain ears
+    g.fillStyle(0x5b21b6, 1);
+    g.fillTriangle(-36, -54, -18, -80, -6, -58);
+    g.fillTriangle(36, -54, 18, -80, 6, -58);
+
+    const icon = this.add
+      .text(0, -12, '😼', { fontSize: '48px' })
+      .setOrigin(0.5);
+    const label = this.add
+      .text(0, 40, 'DR. CLAW', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '#4c1d95',
+        padding: { x: 6, y: 2 },
+      })
+      .setOrigin(0.5);
+
+    const hpBar = this.createHpBar(96, -84);
+    const stunBadge = this.add
+      .text(0, -104, '⚡ STUNNED!', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '14px',
+        fontStyle: 'bold',
+        color: '#fef08a',
+        stroke: '#713f12',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5)
+      .setVisible(this.drClawStunnedTurns > 0);
+
+    container.add([g, icon, label, hpBar.container, stunBadge]);
+    container.setSize(width + 16, height + 16);
+    container.setInteractive({ useHandCursor: true });
+    container.on('pointerup', () => {
+      if (!this.didDragAim) {
+        this.selectTarget('dr_claw');
+      }
+    });
+
+    this.drClawContainer = container;
+    this.drClawHpBar = hpBar;
+    this.drClawStunBadge = stunBadge;
+    this.updateDrClawHpBar();
+  }
+
+  private createCompanions(
+    preserved: Record<
+      CompanionId,
+      { hp: number; sittingOut: boolean; poisonTurnsLeft: number }
+    >,
+  ): void {
+    const restPositions: Record<CompanionId, Vec2> = {
+      stinky: {
+        x: Math.max(58, this.preset.giraffePos.x - 62),
+        y: FLOOR_Y - this.tuning.stinky.heightPx * 0.5 - 4,
+      },
+      pinky: {
+        x: this.preset.giraffePos.x + 68,
+        y: FLOOR_Y - this.tuning.pinky.heightPx * 0.5 - 4,
+      },
+    };
+
+    for (const id of ['stinky', 'pinky'] as const) {
+      const cfg = this.getCompanionConfig(id);
+      const restPos = restPositions[id];
+      const state = preserved[id];
+
+      const container = this.add
+        .container(restPos.x, restPos.y)
+        .setDepth(DEPTH_ENTITIES + 2);
+      const poisonGlow = this.add.graphics();
+      const bodyGraphics = this.add.graphics();
+      this.drawCompanionShape(bodyGraphics, cfg, state.sittingOut);
+
+      const icon = this.add
+        .text(0, cfg.shape === 'box' ? -4 : -2, cfg.icon, {
+          fontSize: cfg.shape === 'box' ? '28px' : '26px',
+        })
+        .setOrigin(0.5);
+
+      const nameText = this.add
+        .text(0, cfg.heightPx * 0.5 + 10, cfg.name.toUpperCase(), {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#ffffff',
+          backgroundColor: cfg.cssColor,
+          padding: { x: 4, y: 1 },
+        })
+        .setOrigin(0.5);
+
+      const hpBar = this.createHpBar(
+        Math.max(48, cfg.widthPx * 0.72),
+        -cfg.heightPx * 0.5 - 14,
+      );
+      const effectiveMaxHp = this.getEffectiveCompanionMaxHp(id);
+      this.updateHpBar(hpBar, state.hp, effectiveMaxHp, cfg.colorHex);
+
+      const statusTag = this.add
+        .text(0, -cfg.heightPx * 0.5 - 28, '💤 SITTING OUT', {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#e2e8f0',
+          backgroundColor: '#334155',
+          padding: { x: 4, y: 1 },
+        })
+        .setOrigin(0.5)
+        .setVisible(state.sittingOut);
+
+      const poisonBadge = this.add
+        .text(
+          0,
+          -cfg.heightPx * 0.5 - 30,
+          `🤢 Poison (${state.poisonTurnsLeft})`,
+          {
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+            fontSize: '11px',
+            fontStyle: 'bold',
+            color: '#ecfccb',
+            backgroundColor: '#4d7c0f',
+            padding: { x: 5, y: 1 },
+          },
+        )
+        .setOrigin(0.5)
+        .setVisible(state.poisonTurnsLeft > 0 && !state.sittingOut);
+
+      container.add([
+        poisonGlow,
+        bodyGraphics,
+        icon,
+        nameText,
+        hpBar.container,
+        statusTag,
+        poisonBadge,
+      ]);
+      container.setSize(cfg.widthPx + 14, cfg.heightPx + 14);
+      container.setInteractive({ useHandCursor: true });
+      container.on('pointerup', () => {
+        if (this.didDragAim) {
+          return;
+        }
+        const runtime = this.companions.get(id);
+        if (!runtime) {
+          return;
+        }
+        if (runtime.activeOnField && this.canAdjustAim()) {
+          this.selectTarget(id);
+        } else if (this.phase === 'player_setup') {
+          this.toggleCompanionInQueue(id);
+        }
+      });
+
+      container.setAlpha(state.sittingOut ? 0.55 : 1);
+
+      const runtime: CompanionRuntime = {
+        id,
+        hp: clamp(state.hp, 0, effectiveMaxHp),
+        maxHp: effectiveMaxHp,
+        sittingOut: state.sittingOut,
+        poisonTurnsLeft: state.poisonTurnsLeft,
+        poisonedThisTurn: false,
+        activeOnField: false,
+        hoppingBack: false,
+        targetId: 'dr_claw',
+        arcValue: DEFAULT_ARC_VALUE,
+        powerValue: DEFAULT_POWER_VALUE,
+        restPos,
+        container,
+        poisonGlow,
+        bodyGraphics,
+        hpBar,
+        statusTag,
+        poisonBadge,
+        hopStart: { ...restPos },
+        hopProgress: 0,
+        lastBounceAtSec: -10,
+        lastHitEnemyAtSec: new Map(),
+      };
+
+      this.companions.set(id, runtime);
+      this.updateCompanionPoisonVisuals(runtime);
+    }
+  }
+
+  private updateCompanionPoisonVisuals(comp: CompanionRuntime): void {
+    const cfg = this.getCompanionConfig(comp.id);
+    comp.poisonGlow.clear();
+
+    if (comp.poisonTurnsLeft > 0 && !comp.sittingOut) {
+      const rx = cfg.widthPx * 0.5 + 8;
+      const ry = cfg.heightPx * 0.5 + 8;
+      comp.poisonGlow.fillStyle(0x84cc16, 0.28);
+      comp.poisonGlow.fillEllipse(0, 0, rx * 2, ry * 2);
+      comp.poisonGlow.lineStyle(3, 0xa855f7, 0.78);
+      comp.poisonGlow.strokeEllipse(0, 0, rx * 2, ry * 2);
+      comp.poisonBadge.setText(`🤢 Poison (${comp.poisonTurnsLeft})`);
+      comp.poisonBadge.setVisible(true);
+    } else {
+      comp.poisonBadge.setVisible(false);
+    }
+  }
+
+  private drawCompanionShape(
+    g: Phaser.GameObjects.Graphics,
+    cfg: CompanionConfig,
+    sittingOut: boolean,
+  ): void {
+    g.clear();
+    const fill = sittingOut ? 0x94a3b8 : cfg.colorHex;
+    const stroke = sittingOut ? 0x475569 : 0x0f172a;
+    g.fillStyle(fill, 1);
+    g.lineStyle(3, stroke, 1);
+
+    if (cfg.shape === 'circle') {
+      const r = cfg.widthPx * 0.5;
+      g.fillCircle(0, 0, r);
+      g.strokeCircle(0, 0, r);
+    } else {
+      g.fillRoundedRect(
+        -cfg.widthPx * 0.5,
+        -cfg.heightPx * 0.5,
+        cfg.widthPx,
+        cfg.heightPx,
+        14,
+      );
+      g.strokeRoundedRect(
+        -cfg.widthPx * 0.5,
+        -cfg.heightPx * 0.5,
+        cfg.widthPx,
+        cfg.heightPx,
+        14,
+      );
+    }
+  }
+
+  private createRoomProps(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    for (const def of this.preset.props) {
+      const mat = this.tuning.materials[def.material];
+      const meta: PhysicsBodyMeta = {
+        id: def.id,
+        kind: 'prop',
+        isStatic: false,
+        tag: def.material,
+      };
+      const bodyOpts = {
+        density: mat.density,
+        friction: mat.friction,
+        restitution: mat.restitution,
+        linearDamping: mat.linearDamping,
+        angularDamping: mat.angularDamping,
+        isBullet: def.material === 'rubber',
+        categoryBits: COLLISION_CATEGORY.PROP,
+        maskBits: COLLISION_MASK.PROP,
+      };
+
+      if (mat.shape === 'circle') {
+        pw.createDynamicCircle(meta, def.x, def.y, def.width * 0.5, bodyOpts);
+      } else {
+        pw.createDynamicBox(meta, def.x, def.y, def.width, def.height, bodyOpts);
+      }
+
+      const container = this.add
+        .container(def.x, def.y)
+        .setDepth(DEPTH_ENTITIES);
+      const isGiftDrop =
+        def.material === 'breakable' &&
+        (isPersistentUpgradeId(def.powerUpDrop) ||
+          isConsumableItemId(def.powerUpDrop));
+      const g = this.add.graphics();
+      g.fillStyle(isGiftDrop ? 0xfef08a : mat.colorHex, 1);
+      g.lineStyle(3, isGiftDrop ? 0xca8a04 : mat.strokeHex, 1);
+
+      if (mat.shape === 'circle') {
+        const r = def.width * 0.5;
+        g.fillCircle(0, 0, r);
+        g.strokeCircle(0, 0, r);
+        // Gloss highlight
+        g.fillStyle(0xffffff, 0.35);
+        g.fillCircle(-r * 0.3, -r * 0.3, r * 0.25);
+      } else {
+        g.fillRoundedRect(
+          -def.width * 0.5,
+          -def.height * 0.5,
+          def.width,
+          def.height,
+          def.material === 'pillow' ? 16 : 8,
+        );
+        g.strokeRoundedRect(
+          -def.width * 0.5,
+          -def.height * 0.5,
+          def.width,
+          def.height,
+          def.material === 'pillow' ? 16 : 8,
+        );
+      }
+
+      const iconSize = Math.min(def.width, def.height) >= 48 ? '24px' : '18px';
+      const icon = this.add
+        .text(0, 0, isGiftDrop ? '🎁' : mat.icon, { fontSize: iconSize })
+        .setOrigin(0.5);
+
+      const children: Phaser.GameObjects.GameObject[] = [g, icon];
+
+      if (def.material === 'lamp' || def.material === 'breakable') {
+        let tagText = '❤️';
+        if (def.material === 'lamp') {
+          tagText = '⚡';
+        } else if (def.powerUpDrop === 'revive') {
+          tagText = '✨';
+        } else if (isPersistentUpgradeId(def.powerUpDrop)) {
+          tagText = UPGRADE_BY_ID[def.powerUpDrop].icon;
+        } else if (isConsumableItemId(def.powerUpDrop)) {
+          tagText = CONSUMABLE_BY_ID[def.powerUpDrop].icon;
+        }
+        const badge = this.add
+          .text(def.width * 0.36, -def.height * 0.36, tagText, {
+            fontSize: '14px',
+          })
+          .setOrigin(0.5);
+        children.push(badge);
+      }
+
+      container.add(children);
+      container.setSize(Math.max(36, def.width + 8), Math.max(36, def.height + 8));
+      container.setInteractive({ useHandCursor: true });
+      container.on('pointerup', () => {
+        if (!this.didDragAim) {
+          this.selectTarget(def.id);
+        }
+      });
+
+      this.props.set(def.id, {
+        def,
+        material: mat,
+        container,
+        shattered: false,
+        lastBounceAtSec: -10,
+        lastHitEnemyAtSec: new Map(),
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Launch & Turn State Machine
+  // ---------------------------------------------------------------------------
+
+  private fireNextQueuedCompanion(): void {
+    const id = this.pendingLaunchOrder[this.pendingLaunchIndex];
+    this.pendingLaunchIndex += 1;
+
+    if (!id) {
+      this.enterSettlingPhase();
+      return;
+    }
+
+    const comp = this.companions.get(id);
+    if (!comp || comp.sittingOut) {
+      this.advanceLaunchQueueState();
+      return;
+    }
+
+    this.launchCompanionBody(comp);
+    this.advanceLaunchQueueState();
+  }
+
+  private advanceLaunchQueueState(): void {
+    if (this.pendingLaunchIndex >= this.pendingLaunchOrder.length) {
+      this.waitingManualSecondLaunch = false;
+      this.enterSettlingPhase();
+      return;
+    }
+
+    const nextId = this.pendingLaunchOrder[this.pendingLaunchIndex];
+    this.activeAimCompanion = nextId;
+    const nextComp = this.companions.get(nextId);
+    if (nextComp) {
+      this.ensureCompanionHasValidTarget(nextComp);
+    }
+
+    if (this.delayMode === 'manual') {
+      this.waitingManualSecondLaunch = true;
+      const nextCfg = this.getCompanionConfig(nextId);
+      this.statusIcon = nextCfg.icon;
+      this.statusBanner = `Aim ${nextCfg.name} and tap LAUNCH 2ND TOY!`;
+    } else if (this.delayMode === 'auto') {
+      this.secondLaunchCountdown = Math.max(0.1, this.tuning.autoLaunchDelaySec);
+      const nextCfg = this.getCompanionConfig(nextId);
+      this.statusIcon = nextCfg.icon;
+      this.statusBanner = `${nextCfg.name} launching in ${this.secondLaunchCountdown.toFixed(1)}s...`;
+    } else {
+      this.secondLaunchCountdown = NO_DELAY_SECOND_LAUNCH_GAP_SEC;
+      this.statusIcon = '🚀';
+      this.statusBanner = 'Double Launch!';
+    }
+  }
+
+  private launchCompanionBody(comp: CompanionRuntime): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    const cfg = this.getCompanionConfig(comp.id);
+    const origin = this.getLaunchOrigin();
+    const targetPos = this.resolveTargetPosition(comp.targetId);
+    const gravityDown = this.getGravityDownPxPerSec2();
+
+    const effectiveArc =
+      this.tuning.aimControlMode === 'strength'
+        ? DEFAULT_ARC_VALUE
+        : comp.arcValue;
+    const effectivePower =
+      this.tuning.aimControlMode === 'arc'
+        ? DEFAULT_POWER_VALUE
+        : comp.powerValue;
+
+    const velocity = computeLaunchVelocity(
+      origin,
+      targetPos,
+      gravityDown,
+      this.getEffectiveCompanionMaxSpeedPx(comp.id),
+      effectiveArc,
+      effectivePower,
+    );
+
+    const meta: PhysicsBodyMeta = {
+      id: comp.id,
+      kind: 'companion',
+      isStatic: false,
+    };
+    const bodyOpts = {
+      density: cfg.density,
+      friction: cfg.friction,
+      restitution: cfg.restitution,
+      linearDamping: cfg.linearDamping,
+      angularDamping: 0.35,
+      isBullet: true,
+      categoryBits: COLLISION_CATEGORY.COMPANION,
+      maskBits: COLLISION_MASK.COMPANION,
+    };
+
+    if (cfg.shape === 'circle') {
+      pw.createDynamicCircle(meta, origin.x, origin.y, cfg.widthPx * 0.5, bodyOpts);
+    } else {
+      pw.createDynamicBox(meta, origin.x, origin.y, cfg.widthPx, cfg.heightPx, bodyOpts);
+    }
+
+    pw.setBodyVelocityScreen(comp.id, velocity.x, velocity.y);
+
+    comp.activeOnField = true;
+    comp.hoppingBack = false;
+    comp.lastBounceAtSec = -10;
+    comp.lastHitEnemyAtSec.clear();
+    comp.container.setPosition(origin.x, origin.y);
+    comp.container.setRotation(0);
+
+    this.statusIcon = cfg.icon;
+    this.statusBanner = `${cfg.name} ${cfg.launchVerb}!`;
+    this.sfx.playLaunch(comp.id);
+    this.pushLog(`${cfg.icon} ${cfg.name} launched (${cfg.launchVerb})!`);
+    this.spawnFloatingText(origin.x, origin.y - 34, `${cfg.icon} ${cfg.launchVerb}!`, cfg.cssColor);
+  }
+
+  private updateLaunchingPhase(dt: number): void {
+    if (this.checkAndApplyBattleOutcome()) {
+      return;
+    }
+
+    if (this.waitingManualSecondLaunch) {
+      return;
+    }
+
+    if (this.pendingLaunchIndex < this.pendingLaunchOrder.length) {
+      this.secondLaunchCountdown -= dt;
+      if (this.secondLaunchCountdown <= 0) {
+        this.fireNextQueuedCompanion();
+        this.emitSnapshot();
+      }
+    }
+  }
+
+  private enterSettlingPhase(): void {
+    if (this.phase === 'super_stink' || this.phase === 'victory' || this.phase === 'defeat') {
+      return;
+    }
+    this.phase = 'settling';
+    this.settleHoldElapsed = 0;
+    this.settleWatchdogElapsed = 0;
+    this.statusIcon = '💥';
+    this.statusBanner = 'Chaos unfolding...';
+  }
+
+  private updateSettlingPhase(dt: number): void {
+    if (this.checkAndApplyBattleOutcome()) {
+      return;
+    }
+
+    this.settleWatchdogElapsed += dt;
+
+    const ignoreIds = new Set<string>();
+    for (const pu of this.powerUps.values()) {
+      ignoreIds.add(pu.id);
+    }
+
+    const settled =
+      this.physicsWorld?.areDynamicBodiesSettled(
+        this.tuning.settleSpeedThresholdMps,
+        ignoreIds,
+      ) ?? true;
+
+    if (settled) {
+      this.settleHoldElapsed += dt;
+    } else {
+      this.settleHoldElapsed = 0;
+    }
+
+    const timedOut = this.settleWatchdogElapsed >= this.tuning.maxSettleWatchdogSec;
+    if (this.settleHoldElapsed >= this.tuning.settleHoldSec || timedOut) {
+      if (timedOut) {
+        this.dampActiveBodiesForSettle();
+      }
+      this.startEnemyTurn();
+    }
+  }
+
+  private dampActiveBodiesForSettle(): void {
+    if (!this.physicsWorld) {
+      return;
+    }
+    for (const comp of this.companions.values()) {
+      if (comp.activeOnField) {
+        this.physicsWorld.setBodyVelocityScreen(comp.id, 0, 0);
+      }
+    }
+    for (const prop of this.props.values()) {
+      if (!prop.shattered) {
+        const vel = this.physicsWorld.getBodyVelocityScreen(prop.def.id);
+        if (vel) {
+          this.physicsWorld.setBodyVelocityScreen(prop.def.id, vel.x * 0.25, vel.y * 0.25);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Super Stink Combo
+  // ---------------------------------------------------------------------------
+
+  private activateSuperStink(): void {
+    if (this.phase === 'super_stink' || this.phase === 'victory' || this.phase === 'defeat') {
+      return;
+    }
+
+    this.phase = 'super_stink';
+    this.waitingManualSecondLaunch = false;
+    this.superStinkTimeLeft = this.tuning.superStinkDurationSec;
+    this.statusIcon = '💨';
+    this.statusBanner = 'SUPER STINK COMBO!!';
+
+    this.sfx.playSuperStink();
+    this.pushLog('💨 SUPER STINK! Stinky & Pinky go wild!');
+
+    const stinky = this.companions.get('stinky');
+    const pinky = this.companions.get('pinky');
+    const midX =
+      stinky && pinky
+        ? (stinky.container.x + pinky.container.x) * 0.5
+        : WORLD_WIDTH * 0.5;
+    const midY =
+      stinky && pinky
+        ? (stinky.container.y + pinky.container.y) * 0.5
+        : WORLD_HEIGHT * 0.5;
+
+    this.spawnFloatingText(midX, midY - 40, '💨 SUPER STINK!!', '#16a34a', 30);
+    this.spawnBurstRing(midX, midY, 120, 0x4ade80, 0xec4899);
+
+    const speed = this.tuning.superStinkSpeedPx;
+    const angles: Record<CompanionId, number> = {
+      stinky: -0.45,
+      pinky: -2.55,
+    };
+
+    for (const id of ['stinky', 'pinky'] as const) {
+      const comp = this.companions.get(id);
+      if (comp && comp.activeOnField && this.physicsWorld) {
+        this.physicsWorld.setBodyRestitution(id, SUPER_STINK_RESTITUTION);
+        this.physicsWorld.setBodyGravityScale(id, SUPER_STINK_GRAVITY_SCALE);
+        this.physicsWorld.setBodyVelocityScreen(
+          id,
+          Math.cos(angles[id]) * speed,
+          Math.sin(angles[id]) * speed,
+        );
+      }
+    }
+
+    this.emitSnapshot();
+  }
+
+  private updateSuperStinkPhase(dt: number): void {
+    if (this.checkAndApplyBattleOutcome()) {
+      return;
+    }
+
+    this.superStinkTimeLeft = Math.max(0, this.superStinkTimeLeft - dt);
+    const speed = this.tuning.superStinkSpeedPx;
+
+    for (const id of ['stinky', 'pinky'] as const) {
+      const comp = this.companions.get(id);
+      if (!comp || !comp.activeOnField || !this.physicsWorld) {
+        continue;
+      }
+
+      this.stinkTrails.push({
+        x: comp.container.x,
+        y: comp.container.y,
+        life: 0.45,
+        color: id === 'stinky' ? 0x4ade80 : 0xf472b6,
+      });
+
+      const vel = this.physicsWorld.getBodyVelocityScreen(id);
+      if (vel) {
+        const curSpeed = Math.hypot(vel.x, vel.y);
+        if (curSpeed < speed * SUPER_STINK_SPEED_FLOOR_RATIO) {
+          let dirX: number;
+          let dirY: number;
+          if (curSpeed > 25) {
+            dirX = vel.x / curSpeed;
+            dirY = vel.y / curSpeed;
+          } else {
+            // Aim wildly toward Dr. Claw or room center if stalled
+            const dx = this.preset.drClawPos.x - comp.container.x;
+            const dy = this.preset.drClawPos.y - 80 - comp.container.y;
+            const d = Math.max(1, Math.hypot(dx, dy));
+            dirX = dx / d;
+            dirY = dy / d;
+          }
+          this.physicsWorld.setBodyVelocityScreen(id, dirX * speed, dirY * speed);
+        }
+      }
+    }
+
+    if (this.superStinkTimeLeft <= 0) {
+      this.endSuperStink();
+    }
+  }
+
+  private endSuperStink(): void {
+    if (this.physicsWorld) {
+      for (const id of ['stinky', 'pinky'] as const) {
+        const comp = this.companions.get(id);
+        const cfg = this.getCompanionConfig(id);
+        if (comp && comp.activeOnField) {
+          this.physicsWorld.setBodyRestitution(id, cfg.restitution);
+          this.physicsWorld.setBodyGravityScale(id, 1);
+          const vel = this.physicsWorld.getBodyVelocityScreen(id);
+          if (vel) {
+            this.physicsWorld.setBodyVelocityScreen(
+              id,
+              vel.x * SUPER_STINK_EXIT_DAMPING,
+              vel.y * SUPER_STINK_EXIT_DAMPING,
+            );
+          }
+        }
+      }
+    }
+
+    this.phase = 'settling';
+    this.settleHoldElapsed = 0;
+    this.settleWatchdogElapsed = 0;
+    this.statusIcon = '✨';
+    this.statusBanner = 'Super Stink settling down...';
+    this.emitSnapshot();
+  }
+
+  private updateStinkTrails(dt: number): void {
+    const g = this.trailGraphics;
+    if (!g) {
+      return;
+    }
+    g.clear();
+    for (let i = this.stinkTrails.length - 1; i >= 0; i -= 1) {
+      const pt = this.stinkTrails[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        this.stinkTrails.splice(i, 1);
+        continue;
+      }
+      const alpha = clamp(pt.life / 0.45, 0, 1) * 0.65;
+      const radius = 10 + (1 - alpha) * 18;
+      g.fillStyle(pt.color, alpha);
+      g.fillCircle(pt.x, pt.y, radius);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Enemy Turn & Simultaneous Hop-Back
+  // ---------------------------------------------------------------------------
+
+  private startEnemyTurn(): void {
+    if (this.checkAndApplyBattleOutcome()) {
+      return;
+    }
+
+    this.phase = 'enemy_turn';
+    this.enemyTurnElapsed = 0;
+    this.hairballPendingFire = false;
+    this.hairballWindupLeft = 0;
+    this.fanBoostByBodyId.clear();
+    this.statusIcon = '😼';
+    this.statusBanner = "Dr. Claw's Turn! Toys hopping back!";
+
+    // 1. Begin simultaneous hop-back for any active companion on the field & tick poison turns
+    for (const comp of this.companions.values()) {
+      if (comp.poisonedThisTurn) {
+        comp.poisonedThisTurn = false;
+      } else if (comp.poisonTurnsLeft > 0) {
+        comp.poisonTurnsLeft = Math.max(0, comp.poisonTurnsLeft - 1);
+        this.updateCompanionPoisonVisuals(comp);
+      }
+      if (comp.activeOnField && !comp.sittingOut) {
+        comp.hoppingBack = true;
+        comp.hopProgress = 0;
+        comp.hopStart = { x: comp.container.x, y: comp.container.y };
+        this.physicsWorld?.setBodyVelocityScreen(comp.id, 0, 0);
+        this.physicsWorld?.setBodyGravityScale(comp.id, 0);
+      }
+    }
+
+    // 2. Existing kittens hop: BFF Kittens hop RIGHT toward Dr. Claw, Enemy Kittens hop LEFT toward Giraffe!
+    for (const kitten of this.kittens.values()) {
+      if (kitten.removed || kitten.befriending) {
+        continue;
+      }
+      if (kitten.isBff) {
+        kitten.highFivedThisTurn = false;
+      }
+      if (kitten.justSpawned) {
+        kitten.justSpawned = false;
+      }
+      if (kitten.stunnedTurns > 0) {
+        kitten.stunnedTurns -= 1;
+        kitten.stunText.setVisible(kitten.stunnedTurns > 0);
+        this.spawnFloatingText(
+          kitten.container.x,
+          kitten.container.y - 38,
+          '⚡ Stunned!',
+          '#eab308',
+        );
+        continue;
+      }
+
+      if (kitten.isBff) {
+        const bffHop = computeBffKittenNextX(
+          kitten.container.x,
+          this.preset.drClawPos.x,
+          this.tuning.kittenHopDistanceFraction,
+        );
+        kitten.hopping = true;
+        kitten.hopStartX = kitten.container.x;
+        kitten.hopTargetX = bffHop.nextX;
+        kitten.hopBaseY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 2;
+        kitten.hopProgress = 0;
+        kitten.hopReachesGiraffe = false;
+        kitten.hopReachesBoss = bffHop.reachedBoss;
+      } else {
+        const effectiveHopFraction = this.activeModifiers.enemiesWeakenedActive
+          ? this.tuning.kittenHopDistanceFraction * WEAK_ENEMIES_SCALE
+          : this.tuning.kittenHopDistanceFraction;
+        const hop = computeKittenNextX(
+          kitten.container.x,
+          this.preset.giraffePos.x,
+          effectiveHopFraction,
+        );
+        kitten.hopping = true;
+        kitten.hopStartX = kitten.container.x;
+        kitten.hopTargetX = hop.nextX;
+        kitten.hopBaseY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 2;
+        kitten.hopProgress = 0;
+        kitten.hopReachesGiraffe = hop.reachedGiraffe;
+        kitten.hopReachesBoss = false;
+      }
+
+      this.physicsWorld?.setBodyGravityScale(kitten.id, 0);
+      this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+    }
+
+    // 3. Dr. Claw action (stunned check vs spawn kittens + fire hairball)
+    if (this.drClawStunnedTurns > 0) {
+      this.drClawStunnedTurns -= 1;
+      this.drClawStunBadge?.setVisible(this.drClawStunnedTurns > 0);
+      this.statusIcon = '⚡';
+      this.statusBanner = '⚡ Dr. Claw is stunned!';
+      this.pushLog('⚡ Dr. Claw is stunned and skips his attack!');
+      this.spawnFloatingText(
+        this.preset.drClawPos.x,
+        this.preset.drClawPos.y - 90,
+        '⚡ Dr. Claw is stunned!',
+        '#facc15',
+      );
+    } else {
+      this.spawnTurnKittens();
+      this.hairballPendingFire = true;
+      this.hairballWindupLeft = HAIRBALL_WINDUP_SEC;
+    }
+
+    this.emitSnapshot();
+  }
+
+  private spawnTurnKittens(): void {
+    const toSpawn = Math.max(0, Math.floor(this.tuning.kittenSpawnPerTurn));
+    let spawned = 0;
+
+    for (let i = 0; i < toSpawn; i += 1) {
+      if (this.countEnemyKittens() >= this.tuning.kittenMaxAlive) {
+        break;
+      }
+      const spawnX = clamp(
+        this.preset.drClawPos.x - 86 - i * 48 - (this.countEnemyKittens() % 3) * 18,
+        300,
+        WORLD_WIDTH - 140,
+      );
+      const spawnY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 4;
+      this.createKitten(spawnX, spawnY);
+      spawned += 1;
+    }
+
+    if (spawned > 0) {
+      this.pushLog(
+        `🐱 Dr. Claw summoned ${spawned} kitten${spawned > 1 ? 's' : ''}!`,
+      );
+    }
+  }
+
+  private createKitten(x: number, y: number): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+    const id = `kitten_${this.nextEntitySeq++}`;
+    const label = `Kitten #${this.kittens.size + 1}`;
+
+    pw.createDynamicBox(
+      { id, kind: 'kitten', isStatic: false },
+      x,
+      y,
+      KITTEN_WIDTH_PX,
+      KITTEN_HEIGHT_PX,
+      {
+        density: 0.7,
+        friction: 0.75,
+        restitution: 0.12,
+        linearDamping: 0.35,
+        fixedRotation: true,
+        categoryBits: COLLISION_CATEGORY.KITTEN,
+        maskBits: COLLISION_MASK.KITTEN,
+      },
+    );
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES + 1);
+    const bodyGraphics = this.add.graphics();
+    this.drawKittenShape(bodyGraphics, false);
+
+    const icon = this.add.text(0, 0, '🐱', { fontSize: '24px' }).setOrigin(0.5);
+    const hpBar = this.createHpBar(40, -KITTEN_HEIGHT_PX * 0.5 - 12);
+    this.updateHpBar(hpBar, this.tuning.kittenMaxHp, this.tuning.kittenMaxHp, 0xf97316);
+
+    const stunText = this.add
+      .text(0, -KITTEN_HEIGHT_PX * 0.5 - 26, '⚡', { fontSize: '15px' })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    const bffBadge = this.add
+      .text(0, -KITTEN_HEIGHT_PX * 0.5 - 28, '💖 BFF', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '#ec4899',
+        padding: { x: 4, y: 1 },
+      })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    container.add([bodyGraphics, icon, hpBar.container, stunText, bffBadge]);
+    container.setSize(KITTEN_WIDTH_PX + 12, KITTEN_HEIGHT_PX + 12);
+    container.setInteractive({ useHandCursor: true });
+    container.on('pointerup', () => {
+      if (!this.didDragAim) {
+        const runtime = this.kittens.get(id);
+        if (runtime && !runtime.isBff) {
+          this.selectTarget(id);
+        }
+      }
+    });
+
+    this.kittens.set(id, {
+      id,
+      label,
+      hp: this.tuning.kittenMaxHp,
+      maxHp: this.tuning.kittenMaxHp,
+      stunnedTurns: 0,
+      justSpawned: true,
+      removed: false,
+      isBff: false,
+      befriending: false,
+      highFivedThisTurn: false,
+      container,
+      bodyGraphics,
+      hpBar,
+      stunText,
+      bffBadge,
+      hopping: false,
+      hopStartX: x,
+      hopTargetX: x,
+      hopBaseY: y,
+      hopProgress: 0,
+      hopReachesGiraffe: false,
+      hopReachesBoss: false,
+    });
+
+    // Cute entrance pop
+    container.setScale(0.3);
+    this.tweens.add({
+      targets: container,
+      scaleX: 1,
+      scaleY: 1,
+      duration: 220,
+      ease: 'Back.easeOut',
+    });
+  }
+
+  private drawKittenShape(
+    g: Phaser.GameObjects.Graphics,
+    isBff: boolean,
+  ): void {
+    g.clear();
+    const hw = KITTEN_WIDTH_PX * 0.5;
+    const hh = KITTEN_HEIGHT_PX * 0.5;
+
+    if (isBff) {
+      // Bright cheerful Pink & Sky-Blue BFF Outfit with soft heart glow
+      g.fillStyle(0xf472b6, 1);
+      g.fillRoundedRect(-hw, -hh, KITTEN_WIDTH_PX, KITTEN_HEIGHT_PX, 12);
+      // Sky-blue BFF bandana/cape strip
+      g.fillStyle(0x38bdf8, 1);
+      g.fillRoundedRect(-hw + 3, 4, KITTEN_WIDTH_PX - 6, hh - 6, 6);
+      g.lineStyle(3, 0xbe185d, 1);
+      g.strokeRoundedRect(-hw, -hh, KITTEN_WIDTH_PX, KITTEN_HEIGHT_PX, 12);
+    } else {
+      g.fillStyle(0xf97316, 1);
+      g.fillRoundedRect(-hw, -hh, KITTEN_WIDTH_PX, KITTEN_HEIGHT_PX, 12);
+      g.lineStyle(3, 0x9a3412, 1);
+      g.strokeRoundedRect(-hw, -hh, KITTEN_WIDTH_PX, KITTEN_HEIGHT_PX, 12);
+    }
+  }
+
+  private fireDrClawHairball(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    const startX = this.preset.drClawPos.x - 56;
+    const startY = this.preset.drClawPos.y - 18;
+    const aimPoint = this.pickHairballAimPoint();
+    const dx = aimPoint.x - startX;
+    const dy = aimPoint.y - startY;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const speed = this.tuning.drClawHairballSpeedPx;
+
+    // Slight upward lift to compensate for low hairball gravity
+    const vx = (dx / dist) * speed;
+    const vy = (dy / dist) * speed - 42;
+
+    const id = `hairball_${this.nextEntitySeq++}`;
+    pw.createDynamicCircle(
+      { id, kind: 'hairball', isStatic: false },
+      startX,
+      startY,
+      HAIRBALL_RADIUS_PX,
+      {
+        density: 0.6,
+        friction: 0.2,
+        restitution: 0.1,
+        linearDamping: 0.02,
+        isBullet: true,
+        gravityScale: HAIRBALL_GRAVITY_SCALE,
+        categoryBits: COLLISION_CATEGORY.HAIRBALL,
+        maskBits: COLLISION_MASK.HAIRBALL,
+      },
+    );
+    pw.setBodyVelocityScreen(id, vx, vy);
+
+    const container = this.add.container(startX, startY).setDepth(DEPTH_ENTITIES + 3);
+    const g = this.add.graphics();
+    g.fillStyle(0x6b21a8, 1);
+    g.fillCircle(0, 0, HAIRBALL_RADIUS_PX);
+    g.lineStyle(3, 0xd8b4fe, 1);
+    g.strokeCircle(0, 0, HAIRBALL_RADIUS_PX);
+    const icon = this.add.text(0, 0, '🟣', { fontSize: '20px' }).setOrigin(0.5);
+    container.add([g, icon]);
+
+    this.activeHairball = {
+      id,
+      lifeLeft: HAIRBALL_LIFETIME_SEC,
+      container,
+      destroyed: false,
+    };
+
+    this.sfx.playHairball();
+    this.pushLog('🟣 Dr. Claw launched a Hairball!');
+  }
+
+  private pickHairballAimPoint(): Vec2 {
+    for (const comp of this.companions.values()) {
+      if (comp.activeOnField && comp.hoppingBack && !comp.sittingOut) {
+        return { x: comp.container.x - 40, y: comp.container.y };
+      }
+    }
+    return { x: this.preset.giraffePos.x, y: this.preset.giraffePos.y + 8 };
+  }
+
+  private updateEnemyTurnPhase(dt: number): void {
+    if (this.checkAndApplyBattleOutcome()) {
+      return;
+    }
+
+    this.enemyTurnElapsed += dt;
+
+    // Fire hairball after short wind-up
+    if (this.hairballPendingFire) {
+      this.hairballWindupLeft -= dt;
+      if (this.hairballWindupLeft <= 0) {
+        this.hairballPendingFire = false;
+        this.fireDrClawHairball();
+      }
+    }
+
+    // Update hairball watchdog
+    if (this.activeHairball && !this.activeHairball.destroyed) {
+      this.activeHairball.lifeLeft -= dt;
+      const pos = this.activeHairball.container;
+      if (
+        this.activeHairball.lifeLeft <= 0 ||
+        pos.x < 0 ||
+        pos.x > WORLD_WIDTH ||
+        pos.y > WORLD_HEIGHT
+      ) {
+        this.destroyHairball(false);
+      }
+    }
+
+    // Update simultaneous companion hop-back
+    let anyCompanionHopping = false;
+    const returnSpeed = Math.max(60, this.tuning.companionReturnSpeedPx);
+    const returnArcHeight = Math.max(0, this.tuning.companionReturnArcHeightPx);
+    for (const comp of this.companions.values()) {
+      if (!comp.activeOnField || !comp.hoppingBack || comp.sittingOut) {
+        continue;
+      }
+      anyCompanionHopping = true;
+      const dist = Math.max(
+        80,
+        Math.hypot(
+          comp.restPos.x - comp.hopStart.x,
+          comp.restPos.y - comp.hopStart.y,
+        ),
+      );
+      comp.hopProgress = clamp(
+        comp.hopProgress + (dt * returnSpeed) / dist,
+        0,
+        1,
+      );
+      const t = comp.hopProgress;
+      const hopCount = Math.max(1, Math.round(dist / 220));
+      const hx = Phaser.Math.Linear(comp.hopStart.x, comp.restPos.x, t);
+      const baseLineY = Phaser.Math.Linear(comp.hopStart.y, comp.restPos.y, t);
+      const arcLift =
+        Math.abs(Math.sin(t * Math.PI * hopCount)) * returnArcHeight;
+      const hy = baseLineY - arcLift;
+
+      this.physicsWorld?.setBodyPositionScreen(comp.id, hx, hy, 0);
+      this.physicsWorld?.setBodyVelocityScreen(comp.id, 0, 0);
+      comp.container.setPosition(hx, hy);
+      comp.container.setRotation(0);
+
+      // Check proximity intercept with hopping kittens
+      this.checkCompanionKittenIntercept(comp);
+
+      if (comp.sittingOut) {
+        continue;
+      }
+
+      if (comp.hopProgress >= 1) {
+        this.finishCompanionHopBack(comp);
+      }
+    }
+
+    // Update hopping kittens
+    let anyKittenHopping = false;
+    for (const kitten of Array.from(this.kittens.values())) {
+      if (kitten.removed || !kitten.hopping) {
+        continue;
+      }
+      anyKittenHopping = true;
+      kitten.hopProgress = clamp(
+        kitten.hopProgress + dt / KITTEN_HOP_DURATION_SEC,
+        0,
+        1,
+      );
+      const t = kitten.hopProgress;
+      const kx = Phaser.Math.Linear(kitten.hopStartX, kitten.hopTargetX, t);
+      const ky = kitten.hopBaseY - Math.sin(t * Math.PI) * KITTEN_HOP_ARC_HEIGHT_PX;
+
+      this.physicsWorld?.setBodyPositionScreen(kitten.id, kx, ky, 0);
+      this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+      kitten.container.setPosition(kx, ky);
+
+      if (kitten.hopProgress >= 1) {
+        kitten.hopping = false;
+        this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+        if (kitten.isBff && kitten.hopReachesBoss && !kitten.removed) {
+          this.resolveBffKittenPounce(kitten);
+        } else if (!kitten.isBff && kitten.hopReachesGiraffe && !kitten.removed) {
+          this.resolveKittenSwipeAndCounter(kitten, 'giraffe');
+        }
+      }
+    }
+
+    const hairballDone =
+      !this.hairballPendingFire &&
+      (!this.activeHairball || this.activeHairball.destroyed);
+    const dynamicWatchdogSec = Math.max(
+      ENEMY_TURN_WATCHDOG_SEC,
+      WORLD_WIDTH / Math.max(80, this.tuning.companionReturnSpeedPx) + 2.5,
+    );
+    const timedOut = this.enemyTurnElapsed >= dynamicWatchdogSec;
+
+    if (
+      timedOut ||
+      (this.enemyTurnElapsed >= ENEMY_TURN_MIN_SEC &&
+        !anyCompanionHopping &&
+        !anyKittenHopping &&
+        hairballDone)
+    ) {
+      if (timedOut) {
+        this.forceFinishEnemyTurn();
+      }
+      this.finishEnemyTurn();
+    }
+  }
+
+  private checkCompanionKittenIntercept(comp: CompanionRuntime): void {
+    const cfg = this.getCompanionConfig(comp.id);
+    const touchDist = cfg.widthPx * 0.5 + KITTEN_WIDTH_PX * 0.48;
+
+    for (const kitten of Array.from(this.kittens.values())) {
+      if (kitten.removed || kitten.befriending) {
+        continue;
+      }
+      const dist = Math.hypot(
+        kitten.container.x - comp.container.x,
+        kitten.container.y - comp.container.y,
+      );
+      if (dist <= touchDist) {
+        if (kitten.isBff) {
+          this.tryBffHighFive(kitten, comp);
+        } else {
+          this.resolveKittenSwipeAndCounter(kitten, comp.id);
+          if (comp.sittingOut) {
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  private tryBffHighFive(kitten: KittenRuntime, comp: CompanionRuntime): void {
+    if (
+      !kitten.isBff ||
+      kitten.highFivedThisTurn ||
+      kitten.removed ||
+      kitten.befriending ||
+      comp.sittingOut
+    ) {
+      return;
+    }
+
+    kitten.highFivedThisTurn = true;
+    const cfg = this.getCompanionConfig(comp.id);
+    comp.hp = Math.min(comp.maxHp, comp.hp + BFF_HIGH_FIVE_HEAL);
+    this.updateHpBar(comp.hpBar, comp.hp, comp.maxHp, cfg.colorHex);
+
+    const fxX = (comp.container.x + kitten.container.x) * 0.5;
+    const fxY = Math.min(comp.container.y, kitten.container.y) - 20;
+    this.sfx.playPowerUp();
+    this.spawnBurstRing(fxX, fxY, 54, 0xfef08a, 0xec4899);
+    this.spawnFloatingText(
+      fxX,
+      fxY - 26,
+      `🙌 HIGH FIVE! +${BFF_HIGH_FIVE_HEAL} ❤️`,
+      '#ec4899',
+      22,
+    );
+    this.pushLog(`🙌 ${cfg.name} & BFF Kitten high-fived! (+${BFF_HIGH_FIVE_HEAL} HP)`);
+    this.emitSnapshot();
+  }
+
+  private resolveBffKittenPounce(kitten: KittenRuntime): void {
+    if (kitten.removed || !kitten.isBff) {
+      return;
+    }
+    const dmg = Math.max(
+      1,
+      Math.round(BFF_POUNCE_BASE_DAMAGE * this.getStatMultipliers().damageMultiplier),
+    );
+    const fxX = this.drClawContainer?.x ?? this.preset.drClawPos.x;
+    const fxY = this.drClawContainer?.y ?? this.preset.drClawPos.y;
+
+    this.sfx.playCounterMove();
+    this.spawnBurstRing(fxX, fxY, 72, 0xfbcfe8, 0xec4899);
+    this.spawnFloatingText(fxX, fxY - 104, '💖 BFF POUNCE!', '#ec4899', 24);
+    this.damageDrClaw(dmg, '💖 BFF Pounce');
+    this.pushLog(`💖 BFF Kitten heroically pounced on Dr. Claw for ${dmg} damage!`);
+    this.removeKitten(kitten);
+    this.emitSnapshot();
+  }
+
+  private finishCompanionHopBack(comp: CompanionRuntime): void {
+    this.physicsWorld?.destroyBody(comp.id);
+    comp.activeOnField = false;
+    comp.hoppingBack = false;
+    comp.hopProgress = 0;
+    comp.container.setPosition(comp.restPos.x, comp.restPos.y);
+    comp.container.setRotation(0);
+  }
+
+  private forceFinishEnemyTurn(): void {
+    if (this.activeHairball && !this.activeHairball.destroyed) {
+      this.destroyHairball(false);
+    }
+    this.hairballPendingFire = false;
+    for (const comp of this.companions.values()) {
+      if (comp.activeOnField && !comp.sittingOut) {
+        this.finishCompanionHopBack(comp);
+      }
+    }
+    for (const kitten of Array.from(this.kittens.values())) {
+      if (!kitten.removed && kitten.hopping) {
+        kitten.hopping = false;
+        this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+        if (kitten.isBff && kitten.hopReachesBoss) {
+          this.resolveBffKittenPounce(kitten);
+        } else if (!kitten.isBff && kitten.hopReachesGiraffe) {
+          this.resolveKittenSwipeAndCounter(kitten, 'giraffe');
+        }
+      }
+    }
+  }
+
+  private finishEnemyTurn(): void {
+    if (this.checkAndApplyBattleOutcome()) {
+      return;
+    }
+
+    this.turnNumber += 1;
+    this.phase = 'player_setup';
+    this.planningStep = 'pick_toys';
+    this.launchQueue = [];
+    this.activeAimCompanion = null;
+    this.waitingManualSecondLaunch = false;
+    this.activeModifiers.doubleDamageActive = false;
+    this.activeModifiers.enemiesWeakenedActive = false;
+    this.litterBoxTriggeredThisTurn.clear();
+
+    this.ensureDefaultTargetSelected();
+    this.updateSetupBanner();
+    this.emitSnapshot();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Physics Contact Handling
+  // ---------------------------------------------------------------------------
+
+  private handleContactEvents(events: PhysicsContactEvent[]): void {
+    for (const ev of events) {
+      const { a, b } = ev;
+
+      // 1. Hairball interactions
+      if (a.kind === 'hairball' || b.kind === 'hairball') {
+        const other = a.kind === 'hairball' ? b : a;
+        this.handleHairballContact(other);
+        continue;
+      }
+
+      // 2. Contact-mode Power-Up collection
+      if (a.kind === 'powerup' || b.kind === 'powerup') {
+        const puMeta = a.kind === 'powerup' ? a : b;
+        const collector = a.kind === 'powerup' ? b : a;
+        if (collector.kind === 'giraffe' || collector.kind === 'companion') {
+          this.collectPhysicalPowerUp(puMeta.id);
+        }
+        continue;
+      }
+
+      // 2b. Wall Switch toggle (any dynamic companion, prop, or shrapnel)
+      if (a.kind === 'switch' || b.kind === 'switch') {
+        const other = a.kind === 'switch' ? b : a;
+        this.handleWallSwitchContact(other);
+      }
+
+      // 2c. Ceiling Fan acceleration when spinning
+      if (a.kind === 'fan' || b.kind === 'fan') {
+        const other = a.kind === 'fan' ? b : a;
+        this.handleFanContact(other, ev);
+      }
+
+      // 2d. Litter Box hazard trigger on companion touch
+      if (
+        (a.kind === 'litter_box' || b.kind === 'litter_box') &&
+        (this.phase === 'player_launching' ||
+          this.phase === 'settling' ||
+          this.phase === 'super_stink')
+      ) {
+        const other = a.kind === 'litter_box' ? b : a;
+        if (other.kind === 'companion') {
+          this.handleLitterBoxContact(other.id as CompanionId);
+        }
+      }
+
+      // 2e. Kitty Litter Bit projectile interactions
+      if (a.kind === 'litter_bit' || b.kind === 'litter_bit') {
+        const bitMeta = a.kind === 'litter_bit' ? a : b;
+        const other = a.kind === 'litter_bit' ? b : a;
+        this.handleLitterBitContact(bitMeta.id, other);
+        continue;
+      }
+
+      // 3. Super Stink Combo check (Stinky + Pinky)
+      if (
+        (this.phase === 'player_launching' ||
+          this.phase === 'settling' ||
+          this.phase === 'super_stink') &&
+        shouldTriggerSuperStink(
+          a.kind,
+          a.id,
+          b.kind,
+          b.id,
+          this.phase === 'super_stink',
+        )
+      ) {
+        this.activateSuperStink();
+      }
+
+      // 4. Shrapnel hitting enemies
+      if (a.kind === 'shrapnel' || b.kind === 'shrapnel') {
+        const shardMeta = a.kind === 'shrapnel' ? a : b;
+        const other = a.kind === 'shrapnel' ? b : a;
+        this.handleShrapnelContact(shardMeta.id, other);
+        continue;
+      }
+
+      // 5. Companion contacts (Stinky zero-bounce, Pinky linear decay, knockback, damage)
+      if (a.kind === 'companion') {
+        this.handleCompanionContact(a, b, ev);
+      }
+      if (b.kind === 'companion') {
+        this.handleCompanionContact(b, a, ev);
+      }
+
+      // 6. Prop contacts (shattering, Bouncy Ball decay, velocity-scaled prop hits)
+      if (a.kind === 'prop') {
+        this.handlePropContact(a, b, ev);
+      }
+      if (b.kind === 'prop') {
+        this.handlePropContact(b, a, ev);
+      }
+
+      // 7. Enemy kitten touching Giraffe during enemy turn
+      if (
+        this.phase === 'enemy_turn' &&
+        ((a.kind === 'kitten' && b.kind === 'giraffe') ||
+          (b.kind === 'kitten' && a.kind === 'giraffe'))
+      ) {
+        const kittenId = a.kind === 'kitten' ? a.id : b.id;
+        const kitten = this.kittens.get(kittenId);
+        if (kitten && !kitten.removed && !kitten.isBff) {
+          this.resolveKittenSwipeAndCounter(kitten, 'giraffe');
+        }
+      }
+    }
+  }
+
+  private handleHairballContact(other: PhysicsBodyMeta): void {
+    if (!this.activeHairball || this.activeHairball.destroyed) {
+      return;
+    }
+
+    const hitPos = {
+      x: this.activeHairball.container.x,
+      y: this.activeHairball.container.y,
+    };
+    const classification = classifyHairballHit(other.kind);
+
+    switch (classification) {
+      case 'disintegrate_cover':
+        this.sfx.playThud();
+        this.spawnFloatingText(hitPos.x, hitPos.y - 24, 'Blocked! 🛡️', '#0284c7');
+        this.pushLog('🛡️ Bedroom cover blocked the Hairball!');
+        this.destroyHairball(true);
+        break;
+
+      case 'damage_ally': {
+        const hairballDmg = this.activeModifiers.enemiesWeakenedActive
+          ? Math.max(1, Math.round(this.tuning.drClawHairballDamage * WEAK_ENEMIES_SCALE))
+          : this.tuning.drClawHairballDamage;
+        const hairballSource = this.activeModifiers.enemiesWeakenedActive
+          ? 'Weakened Hairball'
+          : 'Hairball';
+        if (other.kind === 'giraffe') {
+          this.damageGiraffe(hairballDmg, hairballSource);
+        } else {
+          const comp = this.companions.get(other.id as CompanionId);
+          if (comp && !comp.sittingOut) {
+            this.damageCompanion(comp, hairballDmg, hairballSource);
+          }
+        }
+        this.destroyHairball(true);
+        break;
+      }
+
+      case 'damage_kitten': {
+        const kitten = this.kittens.get(other.id);
+        if (kitten && !kitten.removed) {
+          this.damageKitten(
+            kitten,
+            this.tuning.drClawHairballDamage,
+            'Hairball Friendly Fire!',
+          );
+        }
+        this.destroyHairball(true);
+        break;
+      }
+
+      case 'ignore':
+        break;
+    }
+  }
+
+  private destroyHairball(showBurst: boolean): void {
+    if (!this.activeHairball || this.activeHairball.destroyed) {
+      return;
+    }
+    const hb = this.activeHairball;
+    hb.destroyed = true;
+    if (showBurst) {
+      this.spawnBurstRing(hb.container.x, hb.container.y, 34, 0x9333ea, 0xe9d5ff);
+    }
+    this.physicsWorld?.destroyBody(hb.id);
+    hb.container.destroy(true);
+    this.activeHairball = null;
+  }
+
+  private handleShrapnelContact(shardId: string, other: PhysicsBodyMeta): void {
+    const shard = this.shrapnel.get(shardId);
+    if (!shard) {
+      return;
+    }
+
+    const fanBoost = this.fanBoostByBodyId.get(shardId) ?? 1;
+    const effectiveDmg = Math.max(
+      1,
+      Math.round(shard.damage * (fanBoost > 1 ? Math.sqrt(fanBoost) : 1)),
+    );
+    const label =
+      fanBoost > 1
+        ? `${shard.sourceLabel ?? 'Shrapnel'} 🌪️`
+        : (shard.sourceLabel ?? 'Shrapnel');
+
+    if (other.kind === 'boss') {
+      this.damageDrClaw(effectiveDmg, label);
+      this.destroyShrapnel(shardId);
+    } else if (other.kind === 'kitten') {
+      const kitten = this.kittens.get(other.id);
+      if (kitten && !kitten.removed && !kitten.isBff) {
+        this.damageKitten(kitten, effectiveDmg, label);
+        this.destroyShrapnel(shardId);
+      }
+    }
+  }
+
+  private handleWallSwitchContact(other: PhysicsBodyMeta): void {
+    if (
+      other.kind !== 'companion' &&
+      other.kind !== 'prop' &&
+      other.kind !== 'shrapnel'
+    ) {
+      return;
+    }
+
+    if (this.sceneElapsedSec - this.lastSwitchToggleAtSec < SWITCH_TOGGLE_COOLDOWN_SEC) {
+      return;
+    }
+    this.lastSwitchToggleAtSec = this.sceneElapsedSec;
+
+    const nextState = cycleFanState(this.fanState);
+    this.setFanState(nextState);
+
+    const sw = this.preset.wallSwitch;
+    const slowMult = getFanSpeedMultiplier(
+      'slow',
+      this.tuning.fanSlowMultiplier,
+      this.tuning.fanFastMultiplier,
+    );
+    const fastMult = getFanSpeedMultiplier(
+      'fast',
+      this.tuning.fanSlowMultiplier,
+      this.tuning.fanFastMultiplier,
+    );
+    const fmt = (m: number) => (Number.isInteger(m) ? `${m}×` : `${m.toFixed(1)}×`);
+
+    if (nextState === 'slow') {
+      this.sfx.playPowerUp();
+      this.spawnBurstRing(sw.x, sw.y, 44, 0x38bdf8, 0x0284c7);
+      this.spawnFloatingText(
+        sw.x - 46,
+        sw.y - 34,
+        `🌀 FAN: SLOW (${fmt(slowMult)})!`,
+        '#0284c7',
+      );
+      this.pushLog(`🔌 Wall Switch flipped → Fan SLOW (${fmt(slowMult)})!`);
+    } else if (nextState === 'fast') {
+      this.sfx.playPowerUp();
+      this.spawnBurstRing(sw.x, sw.y, 56, 0xfacc15, 0xd97706);
+      this.spawnFloatingText(
+        sw.x - 48,
+        sw.y - 34,
+        `🌪️ FAN: FAST (${fmt(fastMult)})!`,
+        '#d97706',
+      );
+      this.pushLog(`🔌 Wall Switch flipped → Fan FAST (${fmt(fastMult)})!`);
+    } else {
+      this.sfx.playThud();
+      this.spawnBurstRing(sw.x, sw.y, 34, 0x94a3b8, 0x475569);
+      this.spawnFloatingText(sw.x - 40, sw.y - 34, '🔌 FAN: OFF', '#475569');
+      this.pushLog('🔌 Wall Switch flipped → Fan OFF.');
+    }
+  }
+
+  private handleFanContact(
+    other: PhysicsBodyMeta,
+    ev: PhysicsContactEvent,
+  ): void {
+    if (this.fanState === 'off' || other.isStatic || !this.physicsWorld) {
+      return;
+    }
+    if (
+      other.kind !== 'companion' &&
+      other.kind !== 'prop' &&
+      other.kind !== 'shrapnel' &&
+      other.kind !== 'kitten' &&
+      other.kind !== 'litter_bit'
+    ) {
+      return;
+    }
+
+    const lastBoost = this.lastFanBoostAtSec.get(other.id) ?? -10;
+    if (this.sceneElapsedSec - lastBoost < FAN_BOOST_COOLDOWN_SEC) {
+      return;
+    }
+
+    const mult = getFanSpeedMultiplier(
+      this.fanState,
+      this.tuning.fanSlowMultiplier,
+      this.tuning.fanFastMultiplier,
+    );
+    if (mult <= 1) {
+      return;
+    }
+
+    const vel = this.physicsWorld.getBodyVelocityScreen(other.id);
+    const pos = this.physicsWorld.getBodyTransformScreen(other.id);
+    if (!vel) {
+      return;
+    }
+
+    const fan = this.preset.ceilingFan;
+    let baseVx = vel.x;
+    let baseVy = vel.y;
+    const curSpeed = Math.hypot(baseVx, baseVy);
+
+    // Ensure low-restitution bodies (like Stinky) reflect away lively before fan acceleration
+    if (curSpeed < 160) {
+      const dx = (pos?.x ?? fan.x) - fan.x;
+      const dy = Math.max(28, (pos?.y ?? fan.y + 30) - fan.y);
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const baseSpeed = Math.max(
+        FAN_MIN_REFLECT_SPEED_PX,
+        ev.approachSpeedMps * this.tuning.pixelsPerMeter * 0.65,
+      );
+      baseVx = (dx / len) * baseSpeed;
+      baseVy = (dy / len) * baseSpeed;
+    } else if (pos && pos.y >= fan.y && baseVy < 90) {
+      baseVy = Math.max(120, Math.abs(baseVy));
+    }
+
+    const boosted = applyFanAcceleration(
+      baseVx,
+      baseVy,
+      mult,
+      this.tuning.fanMaxBoostedSpeedPx,
+    );
+    this.physicsWorld.setBodyVelocityScreen(other.id, boosted.x, boosted.y);
+
+    this.lastFanBoostAtSec.set(other.id, this.sceneElapsedSec);
+    this.fanBoostByBodyId.set(other.id, mult);
+
+    const isFast = this.fanState === 'fast';
+    const fmt = (m: number) => (Number.isInteger(m) ? `${m}×` : `${m.toFixed(1)}×`);
+    const burstX = pos?.x ?? fan.x;
+    const burstY = pos?.y ?? fan.y + 18;
+
+    if (isFast) {
+      this.sfx.playPowerUp();
+    } else {
+      this.sfx.playBounce();
+    }
+    this.spawnBurstRing(
+      burstX,
+      burstY,
+      isFast ? 72 : 50,
+      isFast ? 0xfacc15 : 0x38bdf8,
+      isFast ? 0x22d3ee : 0x0284c7,
+    );
+    this.spawnFloatingText(
+      burstX,
+      burstY + 26,
+      isFast ? `🌪️ ${fmt(mult)} SUPER BOOST!` : `💨 ${fmt(mult)} FAN BOOST!`,
+      isFast ? '#d97706' : '#0284c7',
+      isFast ? 24 : 20,
+    );
+    this.pushLog(
+      isFast
+        ? `🌪️ Ceiling Fan SUPER BOOSTED (${fmt(mult)})!`
+        : `💨 Ceiling Fan boosted velocity (${fmt(mult)})!`,
+    );
+  }
+
+  private handleLitterBoxContact(compId: CompanionId): void {
+    if (this.litterBoxTriggeredThisTurn.has(compId)) {
+      return;
+    }
+    const comp = this.companions.get(compId);
+    if (!comp || !comp.activeOnField || comp.sittingOut) {
+      return;
+    }
+
+    this.litterBoxTriggeredThisTurn.add(compId);
+    const effect = pickLitterBoxEffect();
+    const box = this.preset.litterBox;
+    const cfg = this.getCompanionConfig(compId);
+
+    switch (effect) {
+      case 'spawn_kittens': {
+        this.sfx.playHairball();
+        this.spawnBurstRing(box.x, box.y, 74, 0xfef3c7, 0xd97706);
+        this.spawnPowerUpFloatAndPuff(
+          box.x,
+          box.y - 16,
+          '🐾',
+          'EWW! +3 KITTENS!',
+          0xd97706,
+          0xfef3c7,
+        );
+        const anchorX = clamp(box.x + 24, 380, WORLD_WIDTH - 240);
+        const offsets = [-56, 0, 56];
+        for (let i = 0; i < LITTER_BOX_SPAWN_KITTEN_COUNT; i += 1) {
+          const sx = clamp(anchorX + offsets[i], 300, WORLD_WIDTH - 150);
+          const sy = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 4;
+          this.createKitten(sx, sy);
+        }
+        this.pushLog(
+          `🐾 Eww! ${cfg.name} landed in the Litter Box → +${LITTER_BOX_SPAWN_KITTEN_COUNT} enemy kittens!`,
+        );
+        break;
+      }
+
+      case 'poison_toy': {
+        this.sfx.playHairball();
+        comp.poisonTurnsLeft = Math.max(1, Math.round(this.tuning.litterPoisonTurns));
+        comp.poisonedThisTurn = true;
+        this.updateCompanionPoisonVisuals(comp);
+        this.spawnBurstRing(
+          comp.container.x,
+          comp.container.y,
+          68,
+          0xd9f99d,
+          0x65a30d,
+        );
+        this.spawnPowerUpFloatAndPuff(
+          box.x,
+          box.y - 16,
+          '🤢',
+          `${cfg.icon} ${cfg.name.toUpperCase()} POISONED (${comp.poisonTurnsLeft} TURNS)!`,
+          0x65a30d,
+          0xd9f99d,
+        );
+        this.pushLog(
+          `🤢 ${cfg.name} got poisoned in the Litter Box for ${comp.poisonTurnsLeft} turns!`,
+        );
+        break;
+      }
+
+      case 'kitty_litter_blast': {
+        this.sfx.playShatter();
+        this.spawnBurstRing(box.x, box.y, 82, 0xfde68a, 0x92400e);
+        this.spawnPowerUpFloatAndPuff(
+          box.x,
+          box.y - 16,
+          '💩',
+          'KITTY LITTER BLAST!',
+          0x92400e,
+          0xfde68a,
+        );
+        const count = Math.max(1, Math.round(this.tuning.litterBitCount));
+        for (let i = 0; i < count; i += 1) {
+          const t = count > 1 ? i / (count - 1) : 0.5;
+          // Wide 180-degree fountain from -15 deg (right) to -165 deg (left)
+          const angleDeg = -15 - t * 150;
+          const angleRad = (angleDeg * Math.PI) / 180;
+          const speed = 480 + ((i * 193) % 671);
+          const bx = box.x + ((i % 5) - 2) * 14;
+          const by = box.y - box.height * 0.5 - 8;
+          this.spawnLitterBit(
+            bx,
+            by,
+            Math.cos(angleRad) * speed,
+            Math.sin(angleRad) * speed,
+          );
+        }
+        this.pushLog('💩 KITTY LITTER BLAST! Flying litter clumps everywhere!');
+        break;
+      }
+    }
+
+    this.emitSnapshot();
+  }
+
+  private spawnLitterBit(x: number, y: number, vx: number, vy: number): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    const id = `litter_bit_${this.nextEntitySeq++}`;
+    pw.createDynamicBox(
+      { id, kind: 'litter_bit', isStatic: false },
+      x,
+      y,
+      LITTER_BIT_SIZE_PX,
+      LITTER_BIT_SIZE_PX,
+      {
+        density: 0.35,
+        friction: 0.3,
+        restitution: 0.6,
+        linearDamping: 0.04,
+        isBullet: true,
+        categoryBits: COLLISION_CATEGORY.LITTER_BIT,
+        maskBits: COLLISION_MASK.LITTER_BIT,
+      },
+    );
+    pw.setBodyVelocityScreen(id, vx, vy);
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES + 3);
+    const g = this.add.graphics();
+    const h = LITTER_BIT_SIZE_PX * 0.5;
+    g.fillStyle(0xd6c7a1, 1);
+    g.lineStyle(1.5, 0x78716c, 1);
+    g.fillRoundedRect(-h, -h, LITTER_BIT_SIZE_PX, LITTER_BIT_SIZE_PX, 3);
+    g.strokeRoundedRect(-h, -h, LITTER_BIT_SIZE_PX, LITTER_BIT_SIZE_PX, 3);
+    g.fillStyle(0x92400e, 0.9);
+    g.fillCircle(-2, -1, 1.8);
+    g.fillCircle(2, 2, 1.5);
+    container.add(g);
+
+    this.litterBits.set(id, {
+      id,
+      lifeLeft: LITTER_BIT_LIFETIME_SEC,
+      container,
+    });
+  }
+
+  private updateLitterBits(dt: number): void {
+    for (const [id, bit] of Array.from(this.litterBits.entries())) {
+      bit.lifeLeft -= dt;
+      if (bit.lifeLeft <= 0) {
+        this.destroyLitterBit(id);
+      } else if (bit.lifeLeft < 0.35) {
+        bit.container.setAlpha(clamp(bit.lifeLeft / 0.35, 0, 1));
+      }
+    }
+  }
+
+  private destroyLitterBit(id: string): void {
+    const bit = this.litterBits.get(id);
+    if (!bit) {
+      return;
+    }
+    this.litterBits.delete(id);
+    this.physicsWorld?.destroyBody(id);
+    bit.container.destroy(true);
+  }
+
+  private handleLitterBitContact(bitId: string, other: PhysicsBodyMeta): void {
+    const bit = this.litterBits.get(bitId);
+    if (!bit) {
+      return;
+    }
+
+    const hitKitten = other.kind === 'kitten' ? this.kittens.get(other.id) : undefined;
+    const isBffKitten = hitKitten?.isBff ?? false;
+    const action = classifyLitterBitHit(other.kind, isBffKitten);
+
+    if (action === 'bounce') {
+      return;
+    }
+
+    if (action === 'heal_enemy') {
+      const healAmt = Math.max(1, Math.round(this.tuning.litterBitEnemyHeal));
+      if (other.kind === 'boss') {
+        const maxHp = this.getEffectiveDrClawMaxHp();
+        const prev = this.drClawHp;
+        this.drClawHp = Math.min(maxHp, this.drClawHp + healAmt);
+        const gained = this.drClawHp - prev;
+        this.updateDrClawHpBar();
+        if (this.drClawContainer) {
+          this.spawnFloatingText(
+            this.drClawContainer.x + (Math.random() * 24 - 12),
+            this.drClawContainer.y - 76,
+            gained > 0 ? `+${gained} 💚` : '💚 FULL!',
+            '#16a34a',
+          );
+        }
+      } else if (hitKitten && !hitKitten.removed) {
+        const prev = hitKitten.hp;
+        hitKitten.hp = Math.min(hitKitten.maxHp, hitKitten.hp + healAmt);
+        const gained = hitKitten.hp - prev;
+        this.updateHpBar(hitKitten.hpBar, hitKitten.hp, hitKitten.maxHp, 0xf97316);
+        this.spawnFloatingText(
+          hitKitten.container.x,
+          hitKitten.container.y - 32,
+          gained > 0 ? `+${gained} 💚` : '💚 FULL!',
+          '#16a34a',
+        );
+      }
+      this.destroyLitterBit(bitId);
+      this.emitSnapshot();
+      return;
+    }
+
+    // action === 'damage_hero'
+    const dmgAmt = Math.max(1, Math.round(this.tuning.litterBitDamage));
+    if (other.kind === 'giraffe') {
+      this.damageGiraffe(dmgAmt, '💩 Litter Bit');
+    } else if (other.kind === 'companion') {
+      const comp = this.companions.get(other.id as CompanionId);
+      if (comp && !comp.sittingOut) {
+        this.damageCompanion(comp, dmgAmt, '💩 Litter Bit');
+      }
+    } else if (hitKitten && !hitKitten.removed) {
+      this.damageKitten(hitKitten, dmgAmt, '💩 Litter Bit');
+    }
+
+    this.destroyLitterBit(bitId);
+    this.emitSnapshot();
+  }
+
+  private handleCompanionContact(
+    compMeta: PhysicsBodyMeta,
+    other: PhysicsBodyMeta,
+    ev: PhysicsContactEvent,
+  ): void {
+    const compId = compMeta.id as CompanionId;
+    const comp = this.companions.get(compId);
+    if (!comp || !comp.activeOnField || !this.physicsWorld) {
+      return;
+    }
+
+    const cfg = this.getCompanionConfig(compId);
+    const inSuperStink = this.phase === 'super_stink';
+
+    // Kitten intercept during enemy turn triggers High Five (BFF) or swipe + counter-attack (Enemy)
+    if (this.phase === 'enemy_turn' && other.kind === 'kitten') {
+      const kitten = this.kittens.get(other.id);
+      if (kitten && !kitten.removed && !kitten.befriending) {
+        if (kitten.isBff) {
+          this.tryBffHighFive(kitten, comp);
+        } else {
+          this.resolveKittenSwipeAndCounter(kitten, compId);
+        }
+      }
+      return;
+    }
+
+    const hitSpinningFan = other.kind === 'fan' && this.fanState !== 'off';
+
+    // Stinky zero-bounce against static surfaces when not in Super Stink (unless boosted by spinning fan!)
+    if (
+      compId === 'stinky' &&
+      !inSuperStink &&
+      !hitSpinningFan &&
+      (other.isStatic || other.kind === 'wall')
+    ) {
+      const vel = this.physicsWorld.getBodyVelocityScreen(compId);
+      if (vel) {
+        const isHorizontalSurface =
+          other.tag === 'floor' ||
+          other.tag === 'shelf' ||
+          (ev.normalWorld !== undefined && Math.abs(ev.normalWorld.y) > 0.5);
+        const nextVx = isHorizontalSurface
+          ? vel.x * STINKY_STATIC_VX_RETENTION
+          : 0;
+        const nextVy = isHorizontalSurface
+          ? 0
+          : vel.y * STINKY_STATIC_VY_WALL_RETENTION;
+        this.physicsWorld.setBodyVelocityScreen(compId, nextVx, nextVy);
+      }
+      if (ev.approachSpeedMps >= 1.5) {
+        this.sfx.playThud();
+      }
+    }
+
+    // Pinky linear bounce decay when not in Super Stink (skip decay on active fan boost!)
+    if (
+      compId === 'pinky' &&
+      !inSuperStink &&
+      !hitSpinningFan &&
+      cfg.bounceDecayFractionOfMax > 0 &&
+      (ev.type === 'hit' || ev.approachSpeedMps >= 1.2) &&
+      this.sceneElapsedSec - comp.lastBounceAtSec >= BOUNCE_DECAY_COOLDOWN_SEC
+    ) {
+      const vel = this.physicsWorld.getBodyVelocityScreen(compId);
+      if (vel) {
+        const decayed = applyLinearBounceDecay(
+          vel.x,
+          vel.y,
+          cfg.maxLaunchSpeedPx,
+          cfg.bounceDecayFractionOfMax,
+        );
+        this.physicsWorld.setBodyVelocityScreen(compId, decayed.x, decayed.y);
+        comp.lastBounceAtSec = this.sceneElapsedSec;
+        if (Math.hypot(vel.x, vel.y) > 75) {
+          this.sfx.playBounce();
+        }
+      }
+    }
+
+    // Scatter knockback on dynamic props
+    if (other.kind === 'prop' && ev.approachSpeedMps >= 1.0) {
+      const vel = this.physicsWorld.getBodyVelocityScreen(compId);
+      if (vel) {
+        const mult = inSuperStink ? 2.2 : cfg.scatterForceMultiplier;
+        const impulseScale = 0.08 * mult;
+        this.physicsWorld.applyImpulseScreen(
+          other.id,
+          vel.x * impulseScale,
+          vel.y * impulseScale - 18 * mult,
+        );
+      }
+    }
+
+    // Enemy damage (Boss or Kitten)
+    if (other.kind === 'boss' || other.kind === 'kitten') {
+      const cooldown = inSuperStink
+        ? SUPER_STINK_HIT_COOLDOWN_SEC
+        : DAMAGE_HIT_COOLDOWN_SEC;
+      const lastHit = comp.lastHitEnemyAtSec.get(other.id) ?? -10;
+      if (this.sceneElapsedSec - lastHit < cooldown) {
+        return;
+      }
+
+      const speedPx = ev.approachSpeedMps * this.tuning.pixelsPerMeter;
+      if (!inSuperStink && ev.approachSpeedMps < 0.9) {
+        return;
+      }
+
+      comp.lastHitEnemyAtSec.set(other.id, this.sceneElapsedSec);
+
+      const fanBoost = this.fanBoostByBodyId.get(compId) ?? 1;
+      const maxImpactFactor = fanBoost > 1 ? Math.max(1.75, fanBoost) : 1.75;
+      const effectiveMaxSpeed = this.getEffectiveCompanionMaxSpeedPx(compId);
+      const velocityScaled = computeVelocityScaledImpact(
+        speedPx,
+        effectiveMaxSpeed,
+        cfg.baseDamage,
+        0.2,
+        maxImpactFactor,
+      );
+      const fanScaledDamage =
+        fanBoost > 1
+          ? Math.max(velocityScaled, cfg.baseDamage * Math.min(fanBoost, 5) * 0.58)
+          : velocityScaled;
+
+      const stats = this.getStatMultipliers();
+      const poisonDmgMult = computePoisonedStatMultiplier(
+        comp.poisonTurnsLeft,
+        this.tuning.litterPoisonDamageMultiplier,
+      );
+      const totalDamageMult =
+        stats.damageMultiplier *
+        poisonDmgMult *
+        (this.activeModifiers.doubleDamageActive ? 2 : 1);
+
+      const damage = inSuperStink
+        ? Math.max(
+            1,
+            Math.round(this.tuning.superStinkDamagePerHit * totalDamageMult),
+          )
+        : Math.max(1, Math.round(fanScaledDamage * totalDamageMult));
+
+      const baseLabel = inSuperStink
+        ? 'Super Stink'
+        : fanBoost > 1
+          ? `${cfg.name} 🌪️ Fan Boost`
+          : cfg.name;
+      const sourceLabel = this.activeModifiers.doubleDamageActive
+        ? `${baseLabel} 🔥2×`
+        : baseLabel;
+
+      if (other.kind === 'boss') {
+        this.damageDrClaw(damage, sourceLabel);
+      } else {
+        const kitten = this.kittens.get(other.id);
+        if (kitten && !kitten.removed && !kitten.isBff) {
+          this.damageKitten(kitten, damage, sourceLabel);
+        }
+      }
+    }
+  }
+
+  private handlePropContact(
+    propMeta: PhysicsBodyMeta,
+    other: PhysicsBodyMeta,
+    ev: PhysicsContactEvent,
+  ): void {
+    const prop = this.props.get(propMeta.id);
+    if (!prop || prop.shattered || !this.physicsWorld) {
+      return;
+    }
+
+    const mat = prop.material;
+
+    // 1. Check shattering (breakable piggy banks & electric lamps)
+    if (
+      this.roomElapsedSec >= ROOM_SHATTER_GRACE_SEC &&
+      shouldShatterProp(ev.approachSpeedMps, mat.shatterSpeedThreshold)
+    ) {
+      this.shatterProp(prop);
+      return;
+    }
+
+    // 2. Linear bounce decay on bouncy rubber balls (skip decay on active fan boost!)
+    const hitSpinningFan = other.kind === 'fan' && this.fanState !== 'off';
+    if (
+      !hitSpinningFan &&
+      mat.bounceDecayFractionOfMax > 0 &&
+      (ev.type === 'hit' || ev.approachSpeedMps >= 1.2) &&
+      this.sceneElapsedSec - prop.lastBounceAtSec >= BOUNCE_DECAY_COOLDOWN_SEC
+    ) {
+      const vel = this.physicsWorld.getBodyVelocityScreen(prop.def.id);
+      if (vel) {
+        const decayed = applyLinearBounceDecay(
+          vel.x,
+          vel.y,
+          mat.maxReferenceSpeedPx,
+          mat.bounceDecayFractionOfMax,
+        );
+        this.physicsWorld.setBodyVelocityScreen(prop.def.id, decayed.x, decayed.y);
+        prop.lastBounceAtSec = this.sceneElapsedSec;
+        if (Math.hypot(vel.x, vel.y) > 85) {
+          this.sfx.playBounce();
+        }
+      }
+    }
+
+    // 3. Velocity-scaled knockback & enemy damage from flying props (especially Bouncy Ball!)
+    if (
+      mat.velocityScaledImpact &&
+      ev.approachSpeedMps >= PROP_ENEMY_HIT_MIN_SPEED_MPS
+    ) {
+      const speedPx = ev.approachSpeedMps * this.tuning.pixelsPerMeter;
+
+      if (other.kind === 'boss' || other.kind === 'kitten') {
+        const lastHit = prop.lastHitEnemyAtSec.get(other.id) ?? -10;
+        if (this.sceneElapsedSec - lastHit >= DAMAGE_HIT_COOLDOWN_SEC) {
+          prop.lastHitEnemyAtSec.set(other.id, this.sceneElapsedSec);
+          const basePropDmg =
+            prop.def.material === 'rubber'
+              ? 13
+              : Math.round(7 + mat.density * 3.5);
+          const fanBoost = this.fanBoostByBodyId.get(prop.def.id) ?? 1;
+          const maxImpactFactor = fanBoost > 1 ? Math.max(1.75, fanBoost) : 1.75;
+          const scaledPropDmg = computeVelocityScaledImpact(
+            speedPx,
+            mat.maxReferenceSpeedPx,
+            basePropDmg,
+            0.2,
+            maxImpactFactor,
+          );
+          const dmg = Math.max(
+            1,
+            Math.round(scaledPropDmg * (fanBoost > 1 ? Math.sqrt(fanBoost) : 1)),
+          );
+          const sourceLabel =
+            fanBoost > 1 ? `${prop.def.label} 🌪️ Fan Boost` : prop.def.label;
+          if (other.kind === 'boss') {
+            this.damageDrClaw(dmg, sourceLabel);
+          } else {
+            const kitten = this.kittens.get(other.id);
+            if (kitten && !kitten.removed && !kitten.isBff) {
+              this.damageKitten(kitten, dmg, sourceLabel);
+            }
+          }
+        }
+      } else if (other.kind === 'prop' && prop.def.material === 'rubber') {
+        const vel = this.physicsWorld.getBodyVelocityScreen(prop.def.id);
+        if (vel) {
+          const push = computeVelocityScaledImpact(
+            speedPx,
+            mat.maxReferenceSpeedPx,
+            0.12,
+          );
+          this.physicsWorld.applyImpulseScreen(other.id, vel.x * push, vel.y * push);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shattering, Shrapnel, Power-Ups, Electric Shock
+  // ---------------------------------------------------------------------------
+
+  private shatterProp(prop: PropRuntime): void {
+    if (prop.shattered) {
+      return;
+    }
+    prop.shattered = true;
+
+    const x = prop.container.x;
+    const y = prop.container.y;
+    const mat = prop.material;
+
+    this.physicsWorld?.destroyBody(prop.def.id);
+    prop.container.destroy(true);
+    this.props.delete(prop.def.id);
+
+    this.sfx.playShatter();
+    this.spawnBurstRing(x, y, 52, mat.colorHex, mat.strokeHex);
+    this.pushLog(`💥 ${prop.def.label} shattered!`);
+
+    // Spawn shrapnel respecting global maxActiveShrapnel cap
+    const spawnCount = Math.min(
+      mat.shrapnelCount,
+      Math.max(0, this.tuning.maxActiveShrapnel - this.shrapnel.size),
+    );
+    for (let i = 0; i < spawnCount; i += 1) {
+      const angle = (Math.PI * 2 * i) / Math.max(1, spawnCount) + (i % 2) * 0.25;
+      const speed = 300 + (i % 3) * 85;
+      this.spawnShrapnel(
+        x + Math.cos(angle) * 14,
+        y + Math.sin(angle) * 14,
+        Math.cos(angle) * speed,
+        Math.sin(angle) * speed - 120,
+        mat.colorHex,
+        mat.shrapnelDamage,
+      );
+    }
+
+    if (mat.shatterEffect === 'drop_powerup') {
+      if (this.tuning.powerUpCollectMode === 'auto') {
+        this.applyResolvedPowerUp(prop.def.powerUpDrop, x, y);
+      } else {
+        this.spawnPhysicalPowerUp(prop.def.powerUpDrop, x, y);
+      }
+    } else if (mat.shatterEffect === 'electric_shock') {
+      this.triggerElectricShock(x, y);
+    }
+
+    this.emitSnapshot();
+  }
+
+  private spawnShrapnel(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    colorHex: number,
+    damage: number,
+  ): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+    const id = `shrapnel_${this.nextEntitySeq++}`;
+    pw.createDynamicBox(
+      { id, kind: 'shrapnel', isStatic: false },
+      x,
+      y,
+      SHRAPNEL_SIZE_PX,
+      SHRAPNEL_SIZE_PX,
+      {
+        density: 0.35,
+        friction: 0.4,
+        restitution: 0.35,
+        linearDamping: 0.15,
+        categoryBits: COLLISION_CATEGORY.SHRAPNEL,
+        maskBits: COLLISION_MASK.SHRAPNEL,
+      },
+    );
+    pw.setBodyVelocityScreen(id, vx, vy);
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES);
+    const g = this.add.graphics();
+    g.fillStyle(colorHex, 1);
+    g.fillTriangle(-6, 6, 0, -7, 6, 5);
+    g.lineStyle(2, 0xffffff, 0.9);
+    g.strokeTriangle(-6, 6, 0, -7, 6, 5);
+    container.add(g);
+
+    this.shrapnel.set(id, {
+      id,
+      damage,
+      lifeLeft: this.tuning.shrapnelLifetimeSec,
+      container,
+    });
+  }
+
+  private updateShrapnel(dt: number): void {
+    for (const [id, shard] of Array.from(this.shrapnel.entries())) {
+      shard.lifeLeft -= dt;
+      if (shard.lifeLeft <= 0) {
+        this.destroyShrapnel(id);
+      } else if (shard.lifeLeft < 0.4) {
+        shard.container.setAlpha(clamp(shard.lifeLeft / 0.4, 0, 1));
+      }
+    }
+  }
+
+  private destroyShrapnel(id: string): void {
+    const shard = this.shrapnel.get(id);
+    if (!shard) {
+      return;
+    }
+    this.shrapnel.delete(id);
+    this.physicsWorld?.destroyBody(id);
+    shard.container.destroy(true);
+  }
+
+  private spawnPhysicalPowerUp(
+    requested: PowerUpType | undefined,
+    x: number,
+    y: number,
+  ): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+    const id = `powerup_${this.nextEntitySeq++}`;
+    pw.createDynamicCircle(
+      { id, kind: 'powerup', isStatic: false },
+      x,
+      y,
+      POWERUP_RADIUS_PX,
+      {
+        density: 0.4,
+        friction: 0.5,
+        restitution: 0.3,
+        linearDamping: 0.4,
+        fixedRotation: true,
+        categoryBits: COLLISION_CATEGORY.POWERUP,
+        maskBits: COLLISION_MASK.POWERUP,
+      },
+    );
+
+    let fillHex = 0xfbcfe8;
+    let strokeHex = 0xdb2777;
+    let badgeIcon = '❤️';
+    if (requested === 'revive') {
+      fillHex = 0xfef08a;
+      strokeHex = 0xca8a04;
+      badgeIcon = '✨';
+    } else if (isPersistentUpgradeId(requested)) {
+      const meta = UPGRADE_BY_ID[requested];
+      fillHex = meta.glowHex;
+      strokeHex = meta.accentHex;
+      badgeIcon = meta.icon;
+    } else if (isConsumableItemId(requested)) {
+      const meta = CONSUMABLE_BY_ID[requested];
+      fillHex = meta.glowHex;
+      strokeHex = meta.accentHex;
+      badgeIcon = meta.icon;
+    }
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES + 4);
+    const g = this.add.graphics();
+    g.fillStyle(fillHex, 1);
+    g.fillCircle(0, 0, POWERUP_RADIUS_PX);
+    g.lineStyle(3, strokeHex, 1);
+    g.strokeCircle(0, 0, POWERUP_RADIUS_PX);
+    const icon = this.add
+      .text(0, 0, badgeIcon, { fontSize: '20px' })
+      .setOrigin(0.5);
+    container.add([g, icon]);
+
+    this.powerUps.set(id, {
+      id,
+      requestedType: requested,
+      container,
+      collected: false,
+    });
+  }
+
+  private collectPhysicalPowerUp(id: string): void {
+    const pu = this.powerUps.get(id);
+    if (!pu || pu.collected) {
+      return;
+    }
+    pu.collected = true;
+    const x = pu.container.x;
+    const y = pu.container.y;
+    this.powerUps.delete(id);
+    this.physicsWorld?.destroyBody(id);
+    pu.container.destroy(true);
+    this.applyResolvedPowerUp(pu.requestedType, x, y);
+  }
+
+  private applyResolvedPowerUp(
+    requested: PowerUpType | undefined,
+    x: number,
+    y: number,
+  ): void {
+    // 1. Persistent cross-level upgrades
+    if (isPersistentUpgradeId(requested)) {
+      const meta = UPGRADE_BY_ID[requested];
+      this.upgrades = applyPersistentUpgrade(this.upgrades, requested);
+      this.persistProgress();
+      if (requested === 'max_hp_boost') {
+        this.applyMaxHpBonusIncrease(MAX_HP_BONUS_PER_LEVEL);
+      }
+      this.sfx.playPowerUp();
+      this.spawnBurstRing(x, y, 64, meta.glowHex, meta.accentHex);
+      this.spawnPowerUpFloatAndPuff(
+        x,
+        y,
+        meta.icon,
+        `${meta.name.toUpperCase()} ${meta.perLevelLabel}!`,
+        meta.accentHex,
+        meta.glowHex,
+      );
+      this.pushLog(`${meta.icon} Permanent Upgrade: ${meta.name} (${meta.perLevelLabel})!`);
+      this.emitSnapshot();
+      return;
+    }
+
+    // 2. Single-use backpack consumables
+    if (isConsumableItemId(requested)) {
+      const meta = CONSUMABLE_BY_ID[requested];
+      this.consumables = addConsumableItem(this.consumables, requested, 1);
+      this.persistProgress();
+      this.sfx.playPowerUp();
+      this.spawnBurstRing(x, y, 64, meta.glowHex, meta.accentHex);
+      this.spawnPowerUpFloatAndPuff(
+        x,
+        y,
+        meta.icon,
+        `+1 ${meta.name.toUpperCase()}!`,
+        meta.accentHex,
+        meta.glowHex,
+      );
+      this.pushLog(`${meta.icon} Found ${meta.name}! Added to Backpack!`);
+      this.emitSnapshot();
+      return;
+    }
+
+    // 3. Instant Heal / Revive drops
+    const compStates = Array.from(this.companions.values()).map((c) => ({
+      id: c.id,
+      hp: c.hp,
+      maxHp: c.maxHp,
+      sittingOut: c.sittingOut,
+    }));
+
+    const effectiveGiraffeMax = this.getEffectiveGiraffeMaxHp();
+    const decision = choosePowerUpEffect(
+      requested,
+      compStates,
+      this.giraffeHp,
+      effectiveGiraffeMax,
+    );
+
+    this.sfx.playPowerUp();
+    this.spawnBurstRing(
+      x,
+      y,
+      58,
+      decision.type === 'revive' ? 0xfacc15 : 0xf472b6,
+      0xffffff,
+    );
+
+    if (decision.type === 'revive' && decision.targetId && decision.targetId !== 'giraffe') {
+      const comp = this.companions.get(decision.targetId);
+      if (comp) {
+        const cfg = this.getCompanionConfig(comp.id);
+        const revivedHp = computeReviveHp(
+          comp.maxHp,
+          this.tuning.powerUpReviveHpRatio,
+        );
+        this.reviveCompanion(
+          comp,
+          revivedHp,
+          `✨ Revived ${cfg.name} (+${revivedHp} HP)!`,
+        );
+        this.spawnPowerUpFloatAndPuff(
+          x,
+          y,
+          '🩹',
+          `${cfg.icon} ${cfg.name.toUpperCase()} REVIVED!`,
+          0xca8a04,
+          0xfef08a,
+        );
+      }
+    } else if (decision.targetId === 'giraffe') {
+      const prev = this.giraffeHp;
+      this.giraffeHp = Math.min(
+        effectiveGiraffeMax,
+        this.giraffeHp + this.tuning.powerUpHealAmount,
+      );
+      const gained = this.giraffeHp - prev;
+      this.updateGiraffeHpBar();
+      const label = gained > 0 ? `🦒 +${gained} HP!` : '🦒 FULL HP!';
+      this.spawnPowerUpFloatAndPuff(x, y, '💖', label, 0xdb2777, 0xfbcfe8);
+      this.pushLog(
+        gained > 0
+          ? `❤️ Giraffe healed +${gained} HP!`
+          : '❤️ Giraffe already at full HP!',
+      );
+    } else if (decision.targetId) {
+      const comp = this.companions.get(decision.targetId);
+      if (comp) {
+        const cfg = this.getCompanionConfig(comp.id);
+        const prev = comp.hp;
+        comp.hp = Math.min(comp.maxHp, comp.hp + this.tuning.powerUpHealAmount);
+        const gained = comp.hp - prev;
+        this.updateHpBar(comp.hpBar, comp.hp, comp.maxHp, cfg.colorHex);
+        const label =
+          gained > 0 ? `${cfg.icon} +${gained} HP!` : `${cfg.icon} FULL HP!`;
+        this.spawnPowerUpFloatAndPuff(x, y, '💖', label, 0xdb2777, 0xfbcfe8);
+        this.pushLog(`❤️ ${cfg.name} healed +${gained} HP!`);
+      }
+    }
+
+    this.emitSnapshot();
+  }
+
+  private reviveCompanion(
+    comp: CompanionRuntime,
+    revivedHp: number,
+    message: string,
+  ): void {
+    const cfg = this.getCompanionConfig(comp.id);
+    comp.sittingOut = false;
+    comp.hp = clamp(revivedHp, 1, comp.maxHp);
+    comp.activeOnField = false;
+    comp.hoppingBack = false;
+    comp.statusTag.setVisible(false);
+    comp.container.setAlpha(1);
+    comp.container.setPosition(comp.restPos.x, comp.restPos.y);
+    comp.container.setRotation(0);
+    this.drawCompanionShape(comp.bodyGraphics, cfg, false);
+    this.updateHpBar(comp.hpBar, comp.hp, comp.maxHp, cfg.colorHex);
+    this.updateCompanionPoisonVisuals(comp);
+
+    this.spawnFloatingText(
+      comp.restPos.x,
+      comp.restPos.y - 48,
+      '✨ REVIVED!',
+      '#ca8a04',
+    );
+    this.pushLog(message);
+  }
+
+  private spawnPowerUpFloatAndPuff(
+    originX: number,
+    originY: number,
+    icon: string,
+    headline: string,
+    accentHex: number,
+    glowHex: number,
+  ): void {
+    const startX = clamp(originX, 140, WORLD_WIDTH - 140);
+    const startY = clamp(originY, 140, FLOOR_Y - 40);
+    const targetX = WORLD_WIDTH * 0.5;
+    const targetY = WORLD_HEIGHT * 0.36;
+
+    const container = this.add
+      .container(startX, startY)
+      .setDepth(DEPTH_EFFECTS_FRONT + 25)
+      .setScale(0.28)
+      .setAlpha(0);
+
+    const badgeBg = this.add.graphics();
+    badgeBg.fillStyle(glowHex, 0.35);
+    badgeBg.fillCircle(0, -10, 78);
+    badgeBg.fillStyle(0xffffff, 0.96);
+    badgeBg.fillCircle(0, -10, 60);
+    badgeBg.lineStyle(6, accentHex, 1);
+    badgeBg.strokeCircle(0, -10, 60);
+
+    const iconText = this.add
+      .text(0, -12, icon, {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '72px',
+      })
+      .setOrigin(0.5);
+
+    const labelText = this.add
+      .text(0, 74, headline, {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '26px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        stroke: '#1e293b',
+        strokeThickness: 6,
+      })
+      .setOrigin(0.5);
+
+    container.add([badgeBg, iconText, labelText]);
+
+    // 1. Float prominently onto center screen with a bouncy scale-in
+    this.tweens.add({
+      targets: container,
+      x: targetX,
+      y: targetY,
+      scale: 1.15,
+      alpha: 1,
+      duration: 420,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        if (!container.scene) return;
+        // 2. Gentle celebratory float & pulse so it's unmistakable
+        this.tweens.add({
+          targets: container,
+          y: targetY - 16,
+          scale: 1.24,
+          duration: 720,
+          ease: 'Sine.easeInOut',
+          onComplete: () => {
+            if (!container.scene) return;
+            const puffX = container.x;
+            const puffY = container.y - 8;
+            // 3. Vanish in a big cartoon puff!
+            this.spawnCartoonPuff(puffX, puffY, glowHex, accentHex);
+            this.tweens.add({
+              targets: container,
+              scale: 1.5,
+              alpha: 0,
+              duration: 200,
+              ease: 'Cubic.easeOut',
+              onComplete: () => container.destroy(true),
+            });
+          },
+        });
+      },
+    });
+  }
+
+  private spawnCartoonPuff(
+    x: number,
+    y: number,
+    tintHex: number,
+    ringHex: number,
+  ): void {
+    this.spawnBurstRing(x, y, 108, tintHex, ringHex);
+
+    const puffCount = 10;
+    for (let i = 0; i < puffCount; i += 1) {
+      const angle = (Math.PI * 2 * i) / puffCount + (i % 2 === 0 ? 0.12 : -0.12);
+      const dist = 48 + (i % 3) * 26;
+      const radius = 22 + (i % 3) * 9;
+      const cloud = this.add.graphics().setDepth(DEPTH_EFFECTS_FRONT + 24);
+      cloud.fillStyle(i % 2 === 0 ? 0xffffff : tintHex, 0.92);
+      cloud.fillCircle(0, 0, radius);
+      cloud.setPosition(x, y);
+      cloud.setScale(0.45);
+
+      this.tweens.add({
+        targets: cloud,
+        x: x + Math.cos(angle) * dist,
+        y: y + Math.sin(angle) * dist - 10,
+        scale: 1.35,
+        alpha: 0,
+        duration: 420 + (i % 3) * 65,
+        ease: 'Cubic.easeOut',
+        onComplete: () => cloud.destroy(),
+      });
+    }
+  }
+
+  private triggerElectricShock(x: number, y: number): void {
+    const radius = this.tuning.lampShockRadiusPx;
+    this.sfx.playElectricShock();
+    this.spawnElectricShockVisual(x, y, radius);
+
+    const candidates: Array<{ id: string; kind: 'boss' | 'kitten'; x: number; y: number }> = [];
+    if (this.drClawHp > 0 && this.drClawContainer) {
+      candidates.push({
+        id: 'dr_claw',
+        kind: 'boss',
+        x: this.drClawContainer.x,
+        y: this.drClawContainer.y,
+      });
+    }
+    for (const kitten of this.kittens.values()) {
+      if (!kitten.removed && !kitten.isBff) {
+        candidates.push({
+          id: kitten.id,
+          kind: 'kitten',
+          x: kitten.container.x,
+          y: kitten.container.y,
+        });
+      }
+    }
+
+    const hitEnemies = findTargetsInShockRadius({ x, y }, radius, candidates);
+    if (hitEnemies.length === 0) {
+      this.pushLog('⚡ Lamp zapped! (No enemies in shock radius)');
+      return;
+    }
+
+    for (const target of hitEnemies) {
+      if (target.kind === 'boss') {
+        this.drClawStunnedTurns = Math.max(
+          this.drClawStunnedTurns,
+          this.tuning.lampShockStunTurns,
+        );
+        this.drClawStunBadge?.setVisible(this.drClawStunnedTurns > 0);
+        this.damageDrClaw(this.tuning.lampShockDamage, '⚡ Lamp Shock');
+        this.spawnFloatingText(
+          target.x,
+          target.y - 108,
+          '⚡ STUNNED!',
+          '#eab308',
+        );
+      } else {
+        const kitten = this.kittens.get(target.id);
+        if (kitten && !kitten.removed) {
+          kitten.stunnedTurns = Math.max(
+            kitten.stunnedTurns,
+            this.tuning.lampShockStunTurns,
+          );
+          kitten.stunText.setVisible(true);
+          this.damageKitten(kitten, this.tuning.lampShockDamage, '⚡ Lamp Shock');
+        }
+      }
+    }
+
+    this.pushLog(`⚡ Electric Shock zapped ${hitEnemies.length} enemy(s)!`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Damage, Counter-Attacks & Win/Loss
+  // ---------------------------------------------------------------------------
+
+  private resolveKittenSwipeAndCounter(
+    kitten: KittenRuntime,
+    defender: 'giraffe' | CompanionId,
+  ): void {
+    if (kitten.removed) {
+      return;
+    }
+
+    const moveLabel = getCounterMoveLabel(defender);
+    const icon =
+      defender === 'giraffe'
+        ? '🦒'
+        : this.getCompanionConfig(defender).icon;
+
+    const swipeDamage = this.activeModifiers.enemiesWeakenedActive
+      ? Math.max(1, Math.round(this.tuning.kittenSwipeDamage * WEAK_ENEMIES_SCALE))
+      : this.tuning.kittenSwipeDamage;
+    const swipeSource = this.activeModifiers.enemiesWeakenedActive
+      ? 'Weakened Kitten Swipe'
+      : 'Kitten Swipe';
+
+    if (defender === 'giraffe') {
+      this.damageGiraffe(swipeDamage, swipeSource);
+    } else {
+      const comp = this.companions.get(defender);
+      if (comp && !comp.sittingOut) {
+        this.damageCompanion(comp, swipeDamage, swipeSource);
+      }
+    }
+
+    this.sfx.playCounterMove();
+    this.spawnFloatingText(
+      kitten.container.x,
+      kitten.container.y - 46,
+      `${moveLabel} ${icon}`,
+      '#2563eb',
+      20,
+    );
+    this.pushLog(`${icon} ${moveLabel} sent ${kitten.label} flying!`);
+    this.launchKittenOffScreen(kitten);
+    this.emitSnapshot();
+  }
+
+  private launchKittenOffScreen(kitten: KittenRuntime): void {
+    if (kitten.removed) {
+      return;
+    }
+    kitten.removed = true;
+    const x = kitten.container.x;
+    const y = kitten.container.y;
+    this.kittens.delete(kitten.id);
+    this.physicsWorld?.destroyBody(kitten.id);
+    this.spawnBurstRing(x, y, 42, 0x38bdf8, 0xfef3c7);
+
+    const speed = Math.max(120, this.tuning.kittenKickSpeedPx);
+    const angleRad = (clamp(this.tuning.kittenKickAngleDeg, 5, 85) * Math.PI) / 180;
+    const spinRadPerSec = (this.tuning.kittenKickSpinDegPerSec * Math.PI) / 180;
+
+    kitten.container.disableInteractive();
+    kitten.container.setDepth(DEPTH_EFFECTS_FRONT);
+    this.kickedKittens.push({
+      container: kitten.container,
+      vx: Math.cos(angleRad) * speed,
+      vy: -Math.sin(angleRad) * speed,
+      spinRadPerSec,
+      lifeLeft: 2.5,
+    });
+  }
+
+  private updateKickedKittens(dt: number): void {
+    if (this.kickedKittens.length === 0) {
+      return;
+    }
+    const gravityDownPx =
+      Math.abs(this.tuning.gravityY) * this.tuning.pixelsPerMeter * 0.75;
+    for (let i = this.kickedKittens.length - 1; i >= 0; i -= 1) {
+      const kicked = this.kickedKittens[i];
+      kicked.lifeLeft -= dt;
+      kicked.vy += gravityDownPx * dt;
+      kicked.container.x += kicked.vx * dt;
+      kicked.container.y += kicked.vy * dt;
+      kicked.container.rotation += kicked.spinRadPerSec * dt;
+
+      const offScreen =
+        kicked.container.x > WORLD_WIDTH + 90 ||
+        kicked.container.x < -90 ||
+        kicked.container.y < -120 ||
+        kicked.container.y > WORLD_HEIGHT + 90;
+
+      if (offScreen || kicked.lifeLeft <= 0) {
+        kicked.container.destroy(true);
+        this.kickedKittens.splice(i, 1);
+      }
+    }
+  }
+
+  private damageGiraffe(amount: number, source: string): void {
+    if (amount > 0 && this.activeModifiers.cozyShieldActive) {
+      this.activeModifiers.cozyShieldActive = false;
+      this.sfx.playPowerUp();
+      const gx = this.giraffeContainer?.x ?? this.preset.giraffePos.x;
+      const gy = this.giraffeContainer?.y ?? this.preset.giraffePos.y;
+      this.spawnBurstRing(gx, gy, 76, 0xbfdbfe, 0x2563eb);
+      this.spawnFloatingText(gx, gy - 96, '🛡️ SHIELD BLOCKED!', '#2563eb', 22);
+      this.pushLog(`🛡️ Cozy Shield blocked ${source} on Giraffe!`);
+      this.emitSnapshot();
+      return;
+    }
+
+    const res = applyDamage(this.giraffeHp, amount);
+    const dealt = this.giraffeHp - res.nextHp;
+    this.giraffeHp = res.nextHp;
+    this.updateGiraffeHpBar();
+
+    if (dealt > 0 && this.giraffeContainer) {
+      this.flashContainer(this.giraffeContainer);
+      this.spawnFloatingText(
+        this.giraffeContainer.x,
+        this.giraffeContainer.y - 92,
+        source.includes('💩') ? `-${dealt} 💩` : `-${dealt} ❤️`,
+        '#ef4444',
+      );
+      this.pushLog(`💥 Giraffe took ${dealt} damage (${source})!`);
+    }
+
+    this.checkAndApplyBattleOutcome();
+  }
+
+  private damageCompanion(
+    comp: CompanionRuntime,
+    amount: number,
+    source: string,
+  ): void {
+    const cfg = this.getCompanionConfig(comp.id);
+    if (amount > 0 && this.activeModifiers.cozyShieldActive) {
+      this.activeModifiers.cozyShieldActive = false;
+      this.sfx.playPowerUp();
+      this.spawnBurstRing(
+        comp.container.x,
+        comp.container.y,
+        66,
+        0xbfdbfe,
+        0x2563eb,
+      );
+      this.spawnFloatingText(
+        comp.container.x,
+        comp.container.y - 46,
+        '🛡️ SHIELD BLOCKED!',
+        '#2563eb',
+        22,
+      );
+      this.pushLog(`🛡️ Cozy Shield blocked ${source} on ${cfg.name}!`);
+      this.emitSnapshot();
+      return;
+    }
+
+    const res = applyDamage(comp.hp, amount);
+    const dealt = comp.hp - res.nextHp;
+    comp.hp = res.nextHp;
+    this.updateHpBar(comp.hpBar, comp.hp, comp.maxHp, cfg.colorHex);
+
+    if (dealt > 0) {
+      this.flashContainer(comp.container);
+      this.spawnFloatingText(
+        comp.container.x,
+        comp.container.y - 40,
+        source.includes('💩') ? `-${dealt} 💩` : `-${dealt}`,
+        '#ef4444',
+      );
+      this.pushLog(`💥 ${cfg.name} took ${dealt} damage (${source})!`);
+    }
+
+    if (res.knockedOut) {
+      comp.sittingOut = true;
+      comp.activeOnField = false;
+      comp.hoppingBack = false;
+      this.physicsWorld?.destroyBody(comp.id);
+      this.drawCompanionShape(comp.bodyGraphics, cfg, true);
+      comp.statusTag.setVisible(true);
+      this.updateCompanionPoisonVisuals(comp);
+      comp.container.setAlpha(0.55);
+      comp.container.setPosition(comp.restPos.x, comp.restPos.y);
+      comp.container.setRotation(0);
+
+      this.launchQueue = this.launchQueue.filter((qId) => qId !== comp.id);
+      if (this.activeAimCompanion === comp.id) {
+        this.activeAimCompanion = this.launchQueue[0] ?? null;
+      }
+
+      this.spawnFloatingText(
+        comp.restPos.x,
+        comp.restPos.y - 46,
+        `${cfg.icon} Sitting Out!`,
+        '#64748b',
+      );
+      this.pushLog(`💤 ${cfg.name} is sitting out until revived!`);
+      this.checkAndApplyBattleOutcome();
+    }
+  }
+
+  private damageDrClaw(amount: number, source: string): void {
+    if (this.drClawHp <= 0) {
+      return;
+    }
+    const res = applyDamage(this.drClawHp, amount);
+    const dealt = this.drClawHp - res.nextHp;
+    this.drClawHp = res.nextHp;
+    this.updateDrClawHpBar();
+
+    if (dealt > 0 && this.drClawContainer) {
+      this.sfx.playThud();
+      this.flashContainer(this.drClawContainer);
+      this.spawnFloatingText(
+        this.drClawContainer.x + (Math.random() * 28 - 14),
+        this.drClawContainer.y - 84,
+        `-${dealt}!`,
+        '#dc2626',
+        24,
+      );
+      this.pushLog(`🎯 Dr. Claw took ${dealt} damage (${source})!`);
+    }
+
+    this.checkAndApplyBattleOutcome();
+    this.emitSnapshot();
+  }
+
+  private damageKitten(
+    kitten: KittenRuntime,
+    amount: number,
+    source: string,
+  ): void {
+    if (kitten.removed) {
+      return;
+    }
+    const res = applyDamage(kitten.hp, amount);
+    const dealt = kitten.hp - res.nextHp;
+    kitten.hp = res.nextHp;
+    this.updateHpBar(
+      kitten.hpBar,
+      kitten.hp,
+      kitten.maxHp,
+      kitten.isBff ? 0xec4899 : 0xf97316,
+    );
+
+    if (dealt > 0) {
+      this.flashContainer(kitten.container);
+      this.spawnFloatingText(
+        kitten.container.x,
+        kitten.container.y - 34,
+        source.includes('💩') ? `-${dealt} 💩` : `-${dealt}`,
+        '#ea580c',
+      );
+      this.pushLog(`🐱 ${kitten.label} took ${dealt} damage (${source})!`);
+    }
+
+    if (res.knockedOut) {
+      this.removeKitten(kitten);
+    }
+  }
+
+  private removeKitten(kitten: KittenRuntime): void {
+    if (kitten.removed) {
+      return;
+    }
+    kitten.removed = true;
+    const x = kitten.container.x;
+    const y = kitten.container.y;
+    this.kittens.delete(kitten.id);
+    this.physicsWorld?.destroyBody(kitten.id);
+    kitten.container.destroy(true);
+    this.spawnBurstRing(x, y, 36, 0xf97316, 0xfef3c7);
+  }
+
+  private areAllCompanionsDown(): boolean {
+    if (this.companions.size === 0) {
+      return false;
+    }
+    for (const comp of this.companions.values()) {
+      if (!comp.sittingOut && comp.hp > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private checkAndApplyBattleOutcome(): boolean {
+    if (this.phase === 'victory' || this.phase === 'defeat') {
+      return true;
+    }
+    const allCompanionsDown = this.areAllCompanionsDown();
+    const outcome = evaluateBattleOutcome(
+      this.giraffeHp,
+      this.drClawHp,
+      allCompanionsDown,
+    );
+    if (outcome === 'ongoing') {
+      return false;
+    }
+
+    this.phase = outcome;
+    this.waitingManualSecondLaunch = false;
+    this.superStinkTimeLeft = 0;
+
+    if (outcome === 'victory') {
+      this.statusIcon = '🏆';
+      this.statusBanner = 'YOU WIN! Dr. Claw ran away!';
+      this.sfx.playVictory();
+      this.pushLog('🏆 VICTORY! Giraffe & friends saved the bedroom!');
+      if (this.drClawContainer) {
+        this.spawnBurstRing(
+          this.drClawContainer.x,
+          this.drClawContainer.y,
+          110,
+          0xfacc15,
+          0x22c55e,
+        );
+      }
+    } else {
+      this.statusIcon = '💔';
+      this.statusBanner = allCompanionsDown
+        ? 'Stinky and Pinky both need a rest—try again!'
+        : 'Oh no! Giraffe needs a quick nap—try again!';
+      this.sfx.playDefeat();
+      this.pushLog(
+        allCompanionsDown
+          ? '💔 Both toys are out of health—try again!'
+          : '💔 Defeat! Try again!',
+      );
+    }
+
+    this.emitSnapshot();
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Visual Sync, Overlays & Effects
+  // ---------------------------------------------------------------------------
+
+  private syncVisualsFromPhysics(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    for (const comp of this.companions.values()) {
+      if (comp.activeOnField && !comp.hoppingBack) {
+        const t = pw.getBodyTransformScreen(comp.id);
+        if (t) {
+          comp.container.setPosition(t.x, t.y);
+          comp.container.setRotation(t.rotationRad);
+        }
+      }
+    }
+
+    for (const prop of this.props.values()) {
+      if (!prop.shattered) {
+        const t = pw.getBodyTransformScreen(prop.def.id);
+        if (t) {
+          prop.container.setPosition(t.x, t.y);
+          prop.container.setRotation(t.rotationRad);
+        }
+      }
+    }
+
+    for (const kitten of this.kittens.values()) {
+      if (!kitten.removed && !kitten.hopping && !kitten.befriending) {
+        const t = pw.getBodyTransformScreen(kitten.id);
+        if (t) {
+          kitten.container.setPosition(t.x, t.y);
+          kitten.container.setRotation(0);
+        }
+      }
+    }
+
+    for (const shard of this.shrapnel.values()) {
+      const t = pw.getBodyTransformScreen(shard.id);
+      if (t) {
+        shard.container.setPosition(t.x, t.y);
+        shard.container.setRotation(t.rotationRad);
+      }
+    }
+
+    for (const bit of this.litterBits.values()) {
+      const t = pw.getBodyTransformScreen(bit.id);
+      if (t) {
+        bit.container.setPosition(t.x, t.y);
+        bit.container.setRotation(t.rotationRad);
+      }
+    }
+
+    for (const pu of this.powerUps.values()) {
+      if (!pu.collected) {
+        const t = pw.getBodyTransformScreen(pu.id);
+        if (t) {
+          pu.container.setPosition(t.x, t.y);
+        }
+      }
+    }
+
+    if (this.activeHairball && !this.activeHairball.destroyed) {
+      const t = pw.getBodyTransformScreen(this.activeHairball.id);
+      if (t) {
+        this.activeHairball.container.setPosition(t.x, t.y);
+        this.activeHairball.container.rotation += 0.22;
+      }
+    }
+  }
+
+  private updateIdleAnimations(): void {
+    const bob = Math.sin(this.sceneElapsedSec * 3.1) * 2.2;
+    if (this.giraffeContainer) {
+      this.giraffeContainer.y = this.preset.giraffePos.y + bob;
+    }
+    if (this.drClawContainer) {
+      this.drClawContainer.y = this.preset.drClawPos.y - bob * 0.8;
+    }
+  }
+
+  private drawAimOverlays(): void {
+    const trajG = this.trajectoryGraphics;
+    const ringG = this.targetRingGraphics;
+    if (!trajG || !ringG) {
+      return;
+    }
+
+    trajG.clear();
+    ringG.clear();
+
+    const origin = this.getLaunchOrigin();
+    const gravityDown = this.getGravityDownPxPerSec2();
+    const pulse = 1 + Math.sin(this.sceneElapsedSec * 6.5) * 0.1;
+
+    const drawCompanionArc = (
+      compId: CompanionId,
+      arcAlpha: number,
+      dotRadius: number,
+      ringAlpha: number,
+      ringRadius: number,
+    ): void => {
+      const comp = this.companions.get(compId);
+      if (!comp || comp.sittingOut) {
+        return;
+      }
+      const cfg = this.getCompanionConfig(compId);
+      const targetPos = this.resolveTargetPosition(comp.targetId);
+      const effectiveArc =
+        this.tuning.aimControlMode === 'strength'
+          ? DEFAULT_ARC_VALUE
+          : comp.arcValue;
+      const effectivePower =
+        this.tuning.aimControlMode === 'arc'
+          ? DEFAULT_POWER_VALUE
+          : comp.powerValue;
+
+      const vel = computeLaunchVelocity(
+        origin,
+        targetPos,
+        gravityDown,
+        this.getEffectiveCompanionMaxSpeedPx(compId),
+        effectiveArc,
+        effectivePower,
+      );
+      const pts = sampleTrajectoryPoints(origin, vel, gravityDown, 26, 0.06);
+
+      this.drawTrajectoryDots(trajG, pts, cfg.colorHex, arcAlpha, dotRadius);
+      if (ringAlpha > 0) {
+        this.drawTargetRing(
+          ringG,
+          targetPos,
+          cfg.colorHex,
+          pulse,
+          ringRadius,
+          ringAlpha,
+        );
+      }
+    };
+
+    if (this.phase === 'player_setup') {
+      switch (this.planningStep) {
+        case 'pick_toys':
+          // Clean bedroom view while picking toys!
+          return;
+        case 'aim_toy_1': {
+          const toy1 = this.launchQueue[0];
+          if (toy1) {
+            drawCompanionArc(toy1, 0.95, 6, 1, 46);
+          }
+          return;
+        }
+        case 'aim_toy_2': {
+          const toy1 = this.launchQueue[0];
+          const toy2 = this.launchQueue[1];
+          // Faint 1st toy arc so the player can easily line up a Super Stink intersection!
+          if (toy1) {
+            drawCompanionArc(toy1, 0.35, 4.5, 0.35, 34);
+          }
+          if (toy2) {
+            drawCompanionArc(toy2, 0.95, 6, 1, 46);
+          }
+          return;
+        }
+        case 'launch_timing': {
+          for (const compId of this.launchQueue) {
+            drawCompanionArc(compId, 0.9, 5.5, 0.9, 42);
+          }
+          return;
+        }
+      }
+    }
+
+    if (this.phase === 'player_launching' && this.waitingManualSecondLaunch) {
+      const secondId = this.getManualSecondCompanionId();
+      if (secondId) {
+        drawCompanionArc(secondId, 0.95, 6, 1, 46);
+      }
+    }
+  }
+
+  private drawTrajectoryDots(
+    g: Phaser.GameObjects.Graphics,
+    points: Vec2[],
+    colorHex: number,
+    alpha: number,
+    radius: number,
+  ): void {
+    points.forEach((pt, idx) => {
+      const fade = clamp(1 - idx / (points.length + 5), 0.25, 1);
+      g.fillStyle(0xffffff, alpha * fade * 0.85);
+      g.fillCircle(pt.x, pt.y, radius + 2);
+      g.fillStyle(colorHex, alpha * fade);
+      g.fillCircle(pt.x, pt.y, radius);
+    });
+  }
+
+  private drawTargetRing(
+    g: Phaser.GameObjects.Graphics,
+    pos: Vec2,
+    colorHex: number,
+    pulse: number,
+    baseRadius: number,
+    alpha: number,
+  ): void {
+    const r = baseRadius * pulse;
+    g.lineStyle(5, 0xffffff, alpha * 0.9);
+    g.strokeCircle(pos.x, pos.y, r + 2);
+    g.lineStyle(4, colorHex, alpha);
+    g.strokeCircle(pos.x, pos.y, r);
+
+    // Crosshair ticks
+    const tick = 10;
+    g.lineBetween(pos.x - r - tick, pos.y, pos.x - r + 4, pos.y);
+    g.lineBetween(pos.x + r - 4, pos.y, pos.x + r + tick, pos.y);
+    g.lineBetween(pos.x, pos.y - r - tick, pos.x, pos.y - r + 4);
+    g.lineBetween(pos.x, pos.y + r - 4, pos.x, pos.y + r + tick);
+  }
+
+  private spawnBurstRing(
+    x: number,
+    y: number,
+    maxRadius: number,
+    colorHex: number,
+    strokeHex: number,
+  ): void {
+    const g = this.add.graphics().setDepth(DEPTH_EFFECTS_FRONT);
+    g.fillStyle(colorHex, 0.35);
+    g.fillCircle(0, 0, maxRadius * 0.45);
+    g.lineStyle(5, strokeHex, 0.95);
+    g.strokeCircle(0, 0, maxRadius * 0.45);
+    g.setPosition(x, y);
+    g.setScale(0.35);
+
+    this.tweens.add({
+      targets: g,
+      scaleX: 2.1,
+      scaleY: 2.1,
+      alpha: 0,
+      duration: 360,
+      ease: 'Cubic.easeOut',
+      onComplete: () => g.destroy(),
+    });
+  }
+
+  private spawnElectricShockVisual(x: number, y: number, radius: number): void {
+    const g = this.add.graphics().setDepth(DEPTH_EFFECTS_FRONT);
+    g.setPosition(x, y);
+    g.fillStyle(0xfef08a, 0.25);
+    g.fillCircle(0, 0, radius);
+    g.lineStyle(6, 0xfacc15, 0.95);
+    g.strokeCircle(0, 0, radius);
+    g.lineStyle(3, 0x38bdf8, 0.95);
+    g.strokeCircle(0, 0, radius * 0.72);
+
+    // Stylized jagged lightning spokes
+    for (let i = 0; i < 8; i += 1) {
+      const a = (Math.PI * 2 * i) / 8;
+      const midR = radius * 0.52;
+      const perp = a + Math.PI * 0.5;
+      const zig = i % 2 === 0 ? 18 : -18;
+      const mx = Math.cos(a) * midR + Math.cos(perp) * zig;
+      const my = Math.sin(a) * midR + Math.sin(perp) * zig;
+      const ex = Math.cos(a) * radius;
+      const ey = Math.sin(a) * radius;
+      g.lineStyle(4, 0xfef08a, 1);
+      g.lineBetween(0, 0, mx, my);
+      g.lineBetween(mx, my, ex, ey);
+    }
+
+    this.tweens.add({
+      targets: g,
+      alpha: 0,
+      scaleX: 1.08,
+      scaleY: 1.08,
+      duration: 540,
+      ease: 'Quad.easeOut',
+      onComplete: () => g.destroy(),
+    });
+  }
+
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    fontSize = 20,
+  ): void {
+    const label = this.add
+      .text(clamp(x, 80, WORLD_WIDTH - 80), clamp(y, 50, FLOOR_Y - 24), text, {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: `${fontSize}px`,
+        fontStyle: 'bold',
+        color,
+        stroke: '#ffffff',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5)
+      .setDepth(DEPTH_FLOATING_TEXT);
+
+    this.tweens.add({
+      targets: label,
+      y: label.y - 46,
+      alpha: 0,
+      duration: 950,
+      ease: 'Cubic.easeOut',
+      onComplete: () => label.destroy(),
+    });
+  }
+
+  private flashContainer(container: Phaser.GameObjects.Container): void {
+    this.tweens.add({
+      targets: container,
+      scaleX: 1.12,
+      scaleY: 0.9,
+      duration: 75,
+      yoyo: true,
+      ease: 'Sine.easeInOut',
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers & Snapshot Publishing
+  // ---------------------------------------------------------------------------
+
+  private countEnemyKittens(): number {
+    let count = 0;
+    for (const kitten of this.kittens.values()) {
+      if (!kitten.removed && !kitten.isBff) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private countBffKittens(): number {
+    let count = 0;
+    for (const kitten of this.kittens.values()) {
+      if (!kitten.removed && kitten.isBff) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private getCompanionConfig(id: CompanionId): CompanionConfig {
+    return id === 'stinky' ? this.tuning.stinky : this.tuning.pinky;
+  }
+
+  private getStatMultipliers() {
+    return computePersistentStatMultipliers(this.upgrades);
+  }
+
+  private getEffectiveGiraffeMaxHp(): number {
+    return this.tuning.giraffeMaxHp + this.getStatMultipliers().maxHpBonus;
+  }
+
+  private getEffectiveCompanionMaxHp(id: CompanionId): number {
+    return this.getCompanionConfig(id).maxHp + this.getStatMultipliers().maxHpBonus;
+  }
+
+  private getEffectiveCompanionMaxSpeedPx(id: CompanionId): number {
+    const comp = this.companions.get(id);
+    const poisonVelMult = comp
+      ? computePoisonedStatMultiplier(
+          comp.poisonTurnsLeft,
+          this.tuning.litterPoisonVelocityMultiplier,
+        )
+      : 1;
+    return (
+      this.getCompanionConfig(id).maxLaunchSpeedPx *
+      this.getStatMultipliers().velocityMultiplier *
+      poisonVelMult
+    );
+  }
+
+  private getEffectiveDrClawMaxHp(): number {
+    return computeLevelBossHp(this.tuning.drClawMaxHp, this.levelNumber);
+  }
+
+  private persistProgress(): void {
+    saveProgressToStorage({
+      levelNumber: this.levelNumber,
+      upgrades: { ...this.upgrades },
+      consumables: { ...this.consumables },
+    });
+  }
+
+  private applyMaxHpBonusIncrease(bonusDelta: number): void {
+    const giraffeMax = this.getEffectiveGiraffeMaxHp();
+    this.giraffeHp = Math.min(giraffeMax, this.giraffeHp + bonusDelta);
+    this.updateGiraffeHpBar();
+
+    for (const id of ['stinky', 'pinky'] as const) {
+      const comp = this.companions.get(id);
+      const cfg = this.getCompanionConfig(id);
+      if (comp) {
+        comp.maxHp = this.getEffectiveCompanionMaxHp(id);
+        if (!comp.sittingOut) {
+          comp.hp = Math.min(comp.maxHp, comp.hp + bonusDelta);
+        }
+        this.updateHpBar(comp.hpBar, comp.hp, comp.maxHp, cfg.colorHex);
+      }
+    }
+  }
+
+  private getLaunchOrigin(): Vec2 {
+    return {
+      x: this.preset.giraffePos.x + LAUNCH_ORIGIN_OFFSET_X,
+      y: this.preset.giraffePos.y + LAUNCH_ORIGIN_OFFSET_Y,
+    };
+  }
+
+  private getGravityDownPxPerSec2(): number {
+    return Math.max(0, -this.tuning.gravityY * this.tuning.pixelsPerMeter);
+  }
+
+  private setupDragAimInput(): void {
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      this.didDragAim = false;
+      this.dragAimActive = false;
+      this.dragAimCompanionId = null;
+
+      if (!this.canDragAim()) {
+        return;
+      }
+
+      const aimId = this.getEffectiveAimCompanionId();
+      const comp = aimId ? this.companions.get(aimId) : undefined;
+      if (!comp || comp.sittingOut) {
+        return;
+      }
+
+      this.dragAimActive = true;
+      this.dragAimCompanionId = comp.id;
+      this.dragStartX = pointer.x;
+      this.dragStartY = pointer.y;
+      this.dragStartArc = comp.arcValue;
+      this.dragStartPower = comp.powerValue;
+    });
+
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (!this.dragAimActive || !pointer.isDown || !this.canDragAim()) {
+        return;
+      }
+
+      const dx = pointer.x - this.dragStartX;
+      const dy = pointer.y - this.dragStartY;
+      if (!this.didDragAim && Math.hypot(dx, dy) <= DRAG_AIM_THRESHOLD_PX) {
+        return;
+      }
+
+      this.didDragAim = true;
+
+      const comp = this.dragAimCompanionId
+        ? this.companions.get(this.dragAimCompanionId)
+        : undefined;
+      if (!comp) {
+        return;
+      }
+
+      let changed = false;
+      if (this.tuning.aimControlMode !== 'strength') {
+        const nextArc = clampAimValue(
+          this.dragStartArc + -dy * DRAG_AIM_SENSITIVITY,
+        );
+        if (comp.arcValue !== nextArc) {
+          comp.arcValue = nextArc;
+          changed = true;
+        }
+      }
+      if (this.tuning.aimControlMode !== 'arc') {
+        const nextPower = clampAimValue(
+          this.dragStartPower + dx * DRAG_AIM_SENSITIVITY,
+        );
+        if (comp.powerValue !== nextPower) {
+          comp.powerValue = nextPower;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        this.drawAimOverlays();
+        this.emitSnapshot();
+      }
+    });
+
+    this.input.on('pointerup', () => {
+      this.dragAimActive = false;
+      this.dragAimCompanionId = null;
+      // Preserve didDragAim for synchronous GameObject pointerup handlers in this tick,
+      // then reset immediately afterward so subsequent taps always register cleanly.
+      queueMicrotask(() => {
+        this.didDragAim = false;
+      });
+    });
+
+    this.input.on('pointerupoutside', () => {
+      this.dragAimActive = false;
+      this.didDragAim = false;
+      this.dragAimCompanionId = null;
+    });
+  }
+
+  private canDragAim(): boolean {
+    return (
+      (this.phase === 'player_setup' &&
+        (this.planningStep === 'aim_toy_1' ||
+          this.planningStep === 'aim_toy_2')) ||
+      (this.phase === 'player_launching' && this.waitingManualSecondLaunch)
+    );
+  }
+
+  private canAdjustAim(): boolean {
+    return (
+      (this.phase === 'player_setup' && this.planningStep !== 'pick_toys') ||
+      (this.phase === 'player_launching' && this.waitingManualSecondLaunch)
+    );
+  }
+
+  private getManualSecondCompanionId(): CompanionId | null {
+    if (!this.waitingManualSecondLaunch) {
+      return null;
+    }
+    return this.pendingLaunchOrder[this.pendingLaunchIndex] ?? null;
+  }
+
+  private getEffectiveAimCompanionId(): CompanionId | null {
+    if (this.waitingManualSecondLaunch) {
+      return this.getManualSecondCompanionId();
+    }
+    if (this.phase === 'player_setup') {
+      if (this.planningStep === 'aim_toy_1') {
+        return this.launchQueue[0] ?? null;
+      }
+      if (this.planningStep === 'aim_toy_2') {
+        return this.launchQueue[1] ?? null;
+      }
+    }
+    return this.activeAimCompanion;
+  }
+
+  private getSelectedTargetId(): string | null {
+    const aimId = this.getEffectiveAimCompanionId();
+    if (aimId) {
+      return this.companions.get(aimId)?.targetId ?? this.fallbackSelectedTargetId;
+    }
+    return this.fallbackSelectedTargetId;
+  }
+
+  private collectTargets(): TargetInfo[] {
+    const targets: TargetInfo[] = [];
+
+    if (this.drClawHp > 0 && this.drClawContainer) {
+      targets.push({
+        id: 'dr_claw',
+        label: 'Dr. Claw',
+        icon: '😼',
+        kind: 'boss',
+        x: this.drClawContainer.x,
+        y: this.drClawContainer.y,
+        hp: this.drClawHp,
+        maxHp: this.getEffectiveDrClawMaxHp(),
+        stunnedTurns: this.drClawStunnedTurns,
+      });
+    }
+
+    for (const kitten of this.kittens.values()) {
+      if (!kitten.removed && !kitten.isBff) {
+        targets.push({
+          id: kitten.id,
+          label: kitten.label,
+          icon: '🐱',
+          kind: 'kitten',
+          x: kitten.container.x,
+          y: kitten.container.y,
+          hp: kitten.hp,
+          maxHp: kitten.maxHp,
+          stunnedTurns: kitten.stunnedTurns,
+        });
+      }
+    }
+
+    // Active companions on the field (for manual 2nd-toy Super Stink targeting!)
+    const aimCompId = this.getEffectiveAimCompanionId();
+    for (const comp of this.companions.values()) {
+      if (comp.activeOnField && !comp.sittingOut && comp.id !== aimCompId) {
+        const cfg = this.getCompanionConfig(comp.id);
+        targets.push({
+          id: comp.id,
+          label: cfg.name,
+          icon: cfg.icon,
+          kind: 'companion',
+          x: comp.container.x,
+          y: comp.container.y,
+          hp: comp.hp,
+          maxHp: comp.maxHp,
+        });
+      }
+    }
+
+    // Wall Switch & Ceiling Fan (always targetable via tap or Shift cycle!)
+    if (this.switchContainer) {
+      targets.push({
+        id: 'wall_switch',
+        label: 'Wall Switch',
+        icon: '🔌',
+        kind: 'switch',
+        x: this.switchContainer.x,
+        y: this.switchContainer.y,
+      });
+    }
+    if (this.fanContainer) {
+      targets.push({
+        id: 'ceiling_fan',
+        label: 'Ceiling Fan',
+        icon: this.fanState === 'fast' ? '🌪️' : '🌀',
+        kind: 'fan',
+        x: this.fanContainer.x,
+        y: this.fanContainer.y,
+      });
+    }
+    if (this.litterBoxContainer) {
+      targets.push({
+        id: 'litter_box',
+        label: 'Litter Box',
+        icon: '🚽',
+        kind: 'litter_box',
+        x: this.litterBoxContainer.x,
+        y: this.litterBoxContainer.y,
+      });
+    }
+
+    // Props (lamps & breakables first so cycling feels intuitive!)
+    const propList = Array.from(this.props.values()).filter((p) => !p.shattered);
+    propList.sort((a, b) => {
+      const rank = (m: MaterialType) =>
+        m === 'lamp' ? 0 : m === 'breakable' ? 1 : m === 'rubber' ? 2 : 3;
+      return rank(a.def.material) - rank(b.def.material);
+    });
+
+    for (const prop of propList) {
+      targets.push({
+        id: prop.def.id,
+        label: prop.def.label,
+        icon: prop.material.icon,
+        kind: 'prop',
+        x: prop.container.x,
+        y: prop.container.y,
+        material: prop.def.material,
+      });
+    }
+
+    return targets;
+  }
+
+  private resolveTargetPosition(targetId: string | null): Vec2 {
+    if (targetId) {
+      if (targetId === 'dr_claw' && this.drClawContainer) {
+        return { x: this.drClawContainer.x, y: this.drClawContainer.y };
+      }
+      if (targetId === 'wall_switch' && this.switchContainer) {
+        return { x: this.switchContainer.x, y: this.switchContainer.y };
+      }
+      if (targetId === 'ceiling_fan' && this.fanContainer) {
+        return { x: this.fanContainer.x, y: this.fanContainer.y };
+      }
+      if (targetId === 'litter_box' && this.litterBoxContainer) {
+        return { x: this.litterBoxContainer.x, y: this.litterBoxContainer.y };
+      }
+      const kitten = this.kittens.get(targetId);
+      if (kitten && !kitten.removed && !kitten.isBff) {
+        return { x: kitten.container.x, y: kitten.container.y };
+      }
+      const prop = this.props.get(targetId);
+      if (prop && !prop.shattered) {
+        return { x: prop.container.x, y: prop.container.y };
+      }
+      const comp = this.companions.get(targetId as CompanionId);
+      if (comp && comp.activeOnField && !comp.sittingOut) {
+        return { x: comp.container.x, y: comp.container.y };
+      }
+    }
+    return { x: this.preset.drClawPos.x, y: this.preset.drClawPos.y };
+  }
+
+  private ensureDefaultTargetSelected(): void {
+    const targets = this.collectTargets();
+    const validIds = new Set(targets.map((t) => t.id));
+    const fallback = targets[0]?.id ?? null;
+
+    if (!this.fallbackSelectedTargetId || !validIds.has(this.fallbackSelectedTargetId)) {
+      this.fallbackSelectedTargetId = fallback;
+    }
+
+    for (const comp of this.companions.values()) {
+      if (!comp.targetId || !validIds.has(comp.targetId)) {
+        comp.targetId = this.fallbackSelectedTargetId;
+      }
+    }
+  }
+
+  private ensureCompanionHasValidTarget(comp: CompanionRuntime): void {
+    const targets = this.collectTargets();
+    const validIds = new Set(targets.map((t) => t.id));
+    if (!comp.targetId || !validIds.has(comp.targetId) || comp.targetId === comp.id) {
+      comp.targetId =
+        this.fallbackSelectedTargetId &&
+        validIds.has(this.fallbackSelectedTargetId) &&
+        this.fallbackSelectedTargetId !== comp.id
+          ? this.fallbackSelectedTargetId
+          : (targets.find((t) => t.id !== comp.id)?.id ?? null);
+    }
+  }
+
+  private updateSetupBanner(): void {
+    if (this.phase !== 'player_setup') {
+      return;
+    }
+
+    switch (this.planningStep) {
+      case 'pick_toys':
+        if (this.launchQueue.length === 0) {
+          this.statusIcon = '🦒';
+          this.statusBanner = 'Step 1: Pick 1 or 2 toys to launch!';
+        } else if (this.launchQueue.length === 1) {
+          const cfg = this.getCompanionConfig(this.launchQueue[0]);
+          this.statusIcon = cfg.icon;
+          this.statusBanner = `1st: ${cfg.name} — Add 2nd toy or tap Next → to aim!`;
+        } else {
+          const first = this.getCompanionConfig(this.launchQueue[0]);
+          const second = this.getCompanionConfig(this.launchQueue[1]);
+          this.statusIcon = '🎯';
+          this.statusBanner = `1st: ${first.name} → 2nd: ${second.name} — Tap Next → to aim!`;
+        }
+        return;
+
+      case 'aim_toy_1': {
+        const firstId = this.launchQueue[0];
+        if (firstId) {
+          const cfg = this.getCompanionConfig(firstId);
+          this.statusIcon = cfg.icon;
+          this.statusBanner = `Aim ${cfg.name}! Tap any target on screen & pick Arc/Power!`;
+        }
+        return;
+      }
+
+      case 'aim_toy_2': {
+        const secondId = this.launchQueue[1];
+        if (secondId) {
+          const cfg = this.getCompanionConfig(secondId);
+          this.statusIcon = cfg.icon;
+          this.statusBanner = `Aim ${cfg.name}! Cross paths with Toy #1 for Super Stink!`;
+        }
+        return;
+      }
+
+      case 'launch_timing':
+        this.statusIcon = '🚀';
+        this.statusBanner = 'Pick Launch Timing, then tap LAUNCH!';
+        return;
+    }
+  }
+
+  private updateGiraffeHpBar(): void {
+    if (this.giraffeHpBar) {
+      this.updateHpBar(
+        this.giraffeHpBar,
+        this.giraffeHp,
+        this.getEffectiveGiraffeMaxHp(),
+      );
+    }
+  }
+
+  private updateDrClawHpBar(): void {
+    if (this.drClawHpBar) {
+      this.updateHpBar(
+        this.drClawHpBar,
+        this.drClawHp,
+        this.getEffectiveDrClawMaxHp(),
+        0xa855f7,
+      );
+    }
+  }
+
+  private pushLog(entry: string): void {
+    this.eventLog = [entry, ...this.eventLog].slice(0, MAX_EVENT_LOG_ENTRIES);
+  }
+
+  private emitSnapshot(): void {
+    const targets = this.collectTargets();
+    const effectiveGiraffeMax = this.getEffectiveGiraffeMaxHp();
+    const effectiveClawMax = this.getEffectiveDrClawMaxHp();
+    const companionSnapshots: CompanionSnapshot[] = (['stinky', 'pinky'] as const).map(
+      (id) => {
+        const comp = this.companions.get(id);
+        const cfg = this.getCompanionConfig(id);
+        const effMax = this.getEffectiveCompanionMaxHp(id);
+        return {
+          id,
+          name: cfg.name,
+          icon: cfg.icon,
+          cssColor: cfg.cssColor,
+          hp: comp?.hp ?? effMax,
+          maxHp: comp?.maxHp ?? effMax,
+          sittingOut: comp?.sittingOut ?? false,
+          poisonTurnsLeft: comp?.poisonTurnsLeft ?? 0,
+          activeOnField: comp?.activeOnField ?? false,
+          hoppingBack: comp?.hoppingBack ?? false,
+          queuedIndex: this.launchQueue.indexOf(id),
+          targetId: comp?.targetId ?? null,
+          arcValue: comp?.arcValue ?? DEFAULT_ARC_VALUE,
+          powerValue: comp?.powerValue ?? DEFAULT_POWER_VALUE,
+        };
+      },
+    );
+
+    const canRepeat =
+      this.phase === 'player_setup' &&
+      this.lastTurnMemory !== null &&
+      this.lastTurnMemory.queue.some((id) => {
+        const c = this.companions.get(id);
+        return c !== undefined && !c.sittingOut;
+      });
+
+    const aimControlMode: AimControlMode = this.tuning.aimControlMode;
+    const actualFps = Math.round(this.game?.loop?.actualFps ?? 60);
+    const activeAimId = this.getEffectiveAimCompanionId();
+    const activeAimComp = activeAimId ? this.companions.get(activeAimId) : undefined;
+    const fallbackAimComp = this.launchQueue[0]
+      ? this.companions.get(this.launchQueue[0])
+      : undefined;
+
+    const snapshot: GameSnapshot = {
+      phase: this.phase,
+      planningStep: this.planningStep,
+      turnNumber: this.turnNumber,
+      statusBanner: this.statusBanner,
+      statusIcon: this.statusIcon,
+      giraffeHp: this.giraffeHp,
+      giraffeMaxHp: effectiveGiraffeMax,
+      drClawHp: this.drClawHp,
+      drClawMaxHp: effectiveClawMax,
+      drClawStunnedTurns: this.drClawStunnedTurns,
+      kittenCount: this.countEnemyKittens(),
+      enemyKittenCount: this.countEnemyKittens(),
+      bffKittenCount: this.countBffKittens(),
+      companions: companionSnapshots,
+      launchQueue: [...this.launchQueue],
+      activeAimCompanion: activeAimId,
+      delayMode: this.delayMode,
+      aimControlMode,
+      arcValue:
+        activeAimComp?.arcValue ?? fallbackAimComp?.arcValue ?? DEFAULT_ARC_VALUE,
+      powerValue:
+        activeAimComp?.powerValue ??
+        fallbackAimComp?.powerValue ??
+        DEFAULT_POWER_VALUE,
+      selectedTargetId: this.getSelectedTargetId(),
+      targets,
+      canLaunch: this.phase === 'player_setup' && this.launchQueue.length > 0,
+      waitingManualSecondLaunch: this.waitingManualSecondLaunch,
+      manualSecondCompanionId: this.getManualSecondCompanionId(),
+      canRepeatLastTurn: canRepeat,
+      superStinkTimeLeft: Number(this.superStinkTimeLeft.toFixed(1)),
+      fanState: this.fanState,
+      inventory: buildInventorySnapshot(
+        this.levelNumber,
+        this.upgrades,
+        this.consumables,
+        this.activeModifiers,
+      ),
+      activeBodyCount: this.physicsWorld?.getDynamicBodyCount() ?? 0,
+      fps: Number.isFinite(actualFps) ? actualFps : 60,
+      roomPreset: this.tuning.roomPreset,
+      eventLog: [...this.eventLog],
+    };
+
+    this.bridge.publishSnapshot(snapshot);
+  }
+}
+
+export function createGameController(parentEl: HTMLElement): {
+  game: Phaser.Game;
+  bridge: GiraffeGameController;
+  scene: BedroomScene;
+} {
+  const bridge = new GiraffeGameController();
+  const scene = new BedroomScene(bridge);
+
+  const game = new Phaser.Game({
+    type: Phaser.AUTO,
+    parent: parentEl,
+    width: WORLD_WIDTH,
+    height: WORLD_HEIGHT,
+    backgroundColor: '#dff2ff',
+    antialias: true,
+    scale: {
+      mode: Phaser.Scale.FIT,
+      autoCenter: Phaser.Scale.CENTER_BOTH,
+      width: WORLD_WIDTH,
+      height: WORLD_HEIGHT,
+    },
+    scene: [scene],
+  });
+
+  return { game, bridge, scene };
+}

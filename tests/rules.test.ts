@@ -1,0 +1,1010 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CONSUMABLE_CATALOG,
+  createEmptyConsumables,
+  createInitialUpgrades,
+  createStarterConsumables,
+  PERSISTENT_UPGRADE_CATALOG,
+} from '../src/config/powerUps.ts';
+import {
+  addConsumableItem,
+  applyDamage,
+  applyFanAcceleration,
+  applyPersistentUpgrade,
+  buildYoloPlan,
+  canUseCompanionSpecial,
+  choosePowerUpEffect,
+  clampAimValue,
+  classifyHairballHit,
+  classifyLitterBitHit,
+  computeBffKittenNextX,
+  computeKittenNextX,
+  computeLevelBossHp,
+  computePersistentStatMultipliers,
+  computePoisonedStatMultiplier,
+  computeReviveHp,
+  consumeInventoryItem,
+  countTotalConsumables,
+  cycleFanState,
+  DEFAULT_BFF_KITTEN_REACH_DISTANCE_PX,
+  DEFAULT_KITTEN_REACH_DISTANCE_PX,
+  evaluateBattleOutcome,
+  findTargetsInShockRadius,
+  getCounterMoveLabel,
+  getFanSpeedMultiplier,
+  getHealthBarColor,
+  getNextPlanningStep,
+  getPrevPlanningStep,
+  MAX_KITTEN_HOP_FRACTION,
+  MIN_KITTEN_HOP_FRACTION,
+  pickLitterBoxEffect,
+  pickRandomPowerUpDrop,
+  shouldShatterProp,
+  shouldTriggerSuperStink,
+  stepAimValue,
+  stepDelayMode,
+  toggleCompanionQueue,
+} from '../src/game/rules.ts';
+import type { CompanionId, EntityKind, TargetInfo } from '../src/types/game.ts';
+
+/** Deterministic PRNG (Mulberry32) for repeatable YOLO tests */
+function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('game rules', () => {
+  describe('toggleCompanionQueue', () => {
+    it('queues 1 or 2 toys in exact selection order', () => {
+      const q0: CompanionId[] = [];
+      const q1 = toggleCompanionQueue(q0, 'pinky', false);
+      expect(q1).toEqual(['pinky']);
+
+      const q2 = toggleCompanionQueue(q1, 'stinky', false);
+      expect(q2).toEqual(['pinky', 'stinky']);
+
+      // Reverse order also preserved
+      const alt1 = toggleCompanionQueue([], 'stinky', false);
+      const alt2 = toggleCompanionQueue(alt1, 'pinky', false);
+      expect(alt2).toEqual(['stinky', 'pinky']);
+    });
+
+    it('toggles off a queued toy while preserving remaining launch order', () => {
+      const initial: CompanionId[] = ['stinky', 'pinky'];
+      expect(toggleCompanionQueue(initial, 'stinky', false)).toEqual(['pinky']);
+      expect(toggleCompanionQueue(initial, 'pinky', false)).toEqual(['stinky']);
+      expect(toggleCompanionQueue(['pinky'], 'pinky', false)).toEqual([]);
+      // Original array not mutated
+      expect(initial).toEqual(['stinky', 'pinky']);
+    });
+
+    it('ignores sitting-out companions and never mutates the input queue', () => {
+      const initial: CompanionId[] = ['stinky'];
+      const next = toggleCompanionQueue(initial, 'pinky', true);
+      expect(next).toEqual(['stinky']);
+      expect(next).not.toBe(initial);
+
+      // Even if somehow passed an already-queued id while sittingOut=true, it does not modify
+      expect(toggleCompanionQueue(['stinky'], 'stinky', true)).toEqual(['stinky']);
+    });
+
+    it('does not grow past MAX_COMPANION_QUEUE_SIZE (2)', () => {
+      const full: CompanionId[] = ['stinky', 'pinky'];
+      // Toggling a non-member while already at max capacity should leave queue at size 2
+      const next = toggleCompanionQueue(full, 'extra' as CompanionId, false);
+      expect(next).toEqual(['stinky', 'pinky']);
+    });
+  });
+
+  describe('getNextPlanningStep', () => {
+    it('stays on pick_toys with 0 toys and advances to aim_toy_1 with 1 or 2 toys', () => {
+      expect(getNextPlanningStep('pick_toys', 0)).toBe('pick_toys');
+      expect(getNextPlanningStep('pick_toys', 1)).toBe('aim_toy_1');
+      expect(getNextPlanningStep('pick_toys', 2)).toBe('aim_toy_1');
+    });
+
+    it('launches directly from aim_toy_1 with 1 toy and advances to aim_toy_2 with 2 toys', () => {
+      expect(getNextPlanningStep('aim_toy_1', 1)).toBe('launch');
+      expect(getNextPlanningStep('aim_toy_1', 2)).toBe('aim_toy_2');
+    });
+
+    it('advances aim_toy_2 to launch_timing and launch_timing to launch', () => {
+      expect(getNextPlanningStep('aim_toy_2', 2)).toBe('launch_timing');
+      expect(getNextPlanningStep('launch_timing', 2)).toBe('launch');
+      expect(getNextPlanningStep('launch_timing', 1)).toBe('launch');
+    });
+  });
+
+  describe('getPrevPlanningStep', () => {
+    it('steps back from launch_timing to aim_toy_2 (2 toys) or aim_toy_1 (1 toy)', () => {
+      expect(getPrevPlanningStep('launch_timing', 2)).toBe('aim_toy_2');
+      expect(getPrevPlanningStep('launch_timing', 1)).toBe('aim_toy_1');
+    });
+
+    it('steps back through aim_toy_2 -> aim_toy_1 -> pick_toys and clamps at pick_toys', () => {
+      expect(getPrevPlanningStep('aim_toy_2', 2)).toBe('aim_toy_1');
+      expect(getPrevPlanningStep('aim_toy_1', 2)).toBe('pick_toys');
+      expect(getPrevPlanningStep('aim_toy_1', 1)).toBe('pick_toys');
+      expect(getPrevPlanningStep('pick_toys', 2)).toBe('pick_toys');
+      expect(getPrevPlanningStep('pick_toys', 0)).toBe('pick_toys');
+    });
+  });
+
+  describe('buildYoloPlan', () => {
+    const sampleTargets: TargetInfo[] = [
+      { id: 'dr_claw', label: 'Dr. Claw', icon: '😼', kind: 'boss', x: 1115, y: 600 },
+      { id: 'kitten_1', label: 'Kitten 1', icon: '🐱', kind: 'kitten', x: 920, y: 630 },
+      {
+        id: 'lamp_1',
+        label: 'Bedroom Lamp',
+        icon: '💡',
+        kind: 'prop',
+        material: 'lamp',
+        x: 985,
+        y: 348,
+      },
+      {
+        id: 'piggy_bank',
+        label: 'Piggy Bank',
+        icon: '🏺',
+        kind: 'prop',
+        material: 'breakable',
+        x: 815,
+        y: 636,
+      },
+      {
+        id: 'wood_1',
+        label: 'Wood Block',
+        icon: '🪵',
+        kind: 'prop',
+        material: 'wood',
+        x: 600,
+        y: 638,
+      },
+      { id: 'stinky_ally', label: 'Stinky', icon: '🐊', kind: 'companion', x: 220, y: 600 },
+    ];
+
+    it('is deterministic for a given RNG and picks up to 2 unique available toys', () => {
+      const planA = buildYoloPlan(['stinky', 'pinky'], sampleTargets, createSeededRng(42));
+      const planB = buildYoloPlan(['stinky', 'pinky'], sampleTargets, createSeededRng(42));
+
+      expect(planA).toEqual(planB);
+      expect(planA.queue).toHaveLength(2);
+      expect(new Set(planA.queue)).toEqual(new Set(['stinky', 'pinky']));
+
+      // Deduplicates available companions
+      const deduped = buildYoloPlan(
+        ['stinky', 'stinky', 'pinky'],
+        sampleTargets,
+        createSeededRng(7),
+      );
+      expect(deduped.queue).toHaveLength(2);
+    });
+
+    it('picks ONLY "none" or "auto" delay mode — NEVER "manual" — and always assigns valid priority targets and numeric aim bounds', () => {
+      const priorityIds = new Set(['dr_claw', 'kitten_1', 'lamp_1', 'piggy_bank']);
+      const seenDelayModes = new Set<string>();
+      const seenArcValues = new Set<number>();
+      const seenPowerValues = new Set<number>();
+
+      for (let seed = 1; seed <= 120; seed++) {
+        const plan = buildYoloPlan(['stinky', 'pinky'], sampleTargets, createSeededRng(seed));
+
+        expect(['none', 'auto']).toContain(plan.delayMode);
+        expect(plan.delayMode).not.toBe('manual');
+        expect(Number.isInteger(plan.arcValue)).toBe(true);
+        expect(plan.arcValue).toBeGreaterThanOrEqual(20);
+        expect(plan.arcValue).toBeLessThanOrEqual(85);
+        expect(Number.isInteger(plan.powerValue)).toBe(true);
+        expect(plan.powerValue).toBeGreaterThanOrEqual(35);
+        expect(plan.powerValue).toBeLessThanOrEqual(80);
+
+        seenDelayModes.add(plan.delayMode);
+        seenArcValues.add(plan.arcValue);
+        seenPowerValues.add(plan.powerValue);
+
+        for (const companionId of plan.queue) {
+          const chosenTarget = plan.targetIds[companionId];
+          expect(chosenTarget).toBeDefined();
+          expect(priorityIds.has(chosenTarget!)).toBe(true);
+        }
+      }
+
+      // Confirm both allowed delay modes and broad variety across arc/power ranges
+      expect(seenDelayModes).toEqual(new Set(['none', 'auto']));
+      expect(seenArcValues.size).toBeGreaterThan(20);
+      expect(seenPowerValues.size).toBeGreaterThan(20);
+    });
+
+    it('assigns each queued toy its own per-toy aim plan with distinct targets, arcValues (20..85), and powerValues (35..80) across seeds', () => {
+      const priorityIds = new Set(['dr_claw', 'kitten_1', 'lamp_1', 'piggy_bank']);
+      let sawDistinctTargets = false;
+      let sawDistinctArcs = false;
+      let sawDistinctPowers = false;
+
+      for (let seed = 1; seed <= 120; seed++) {
+        const plan = buildYoloPlan(['stinky', 'pinky'], sampleTargets, createSeededRng(seed));
+
+        expect(plan.queue).toHaveLength(2);
+        const [firstId, secondId] = plan.queue;
+        const firstAim = plan.aims[firstId];
+        const secondAim = plan.aims[secondId];
+
+        expect(firstAim).toBeDefined();
+        expect(secondAim).toBeDefined();
+
+        for (const companionId of plan.queue) {
+          const aim = plan.aims[companionId]!;
+          expect(aim.targetId).not.toBeNull();
+          expect(priorityIds.has(aim.targetId!)).toBe(true);
+          expect(aim.targetId).toBe(plan.targetIds[companionId]);
+          expect(Number.isInteger(aim.arcValue)).toBe(true);
+          expect(aim.arcValue).toBeGreaterThanOrEqual(20);
+          expect(aim.arcValue).toBeLessThanOrEqual(85);
+          expect(Number.isInteger(aim.powerValue)).toBe(true);
+          expect(aim.powerValue).toBeGreaterThanOrEqual(35);
+          expect(aim.powerValue).toBeLessThanOrEqual(80);
+        }
+
+        // Top-level convenience fields mirror the first queued toy's aim
+        expect(plan.arcValue).toBe(firstAim!.arcValue);
+        expect(plan.powerValue).toBe(firstAim!.powerValue);
+
+        if (firstAim!.targetId !== secondAim!.targetId) {
+          sawDistinctTargets = true;
+        }
+        if (firstAim!.arcValue !== secondAim!.arcValue) {
+          sawDistinctArcs = true;
+        }
+        if (firstAim!.powerValue !== secondAim!.powerValue) {
+          sawDistinctPowers = true;
+        }
+      }
+
+      expect(sawDistinctTargets).toBe(true);
+      expect(sawDistinctArcs).toBe(true);
+      expect(sawDistinctPowers).toBe(true);
+    });
+
+    it('falls back to plain props, then any target, and handles empty lists gracefully', () => {
+      const plainPropsOnly: TargetInfo[] = [
+        { id: 'wood_1', label: 'Block', icon: '🪵', kind: 'prop', material: 'wood', x: 600, y: 600 },
+        { id: 'stinky', label: 'Stinky', icon: '🐊', kind: 'companion', x: 220, y: 600 },
+      ];
+      const propPlan = buildYoloPlan(['pinky'], plainPropsOnly, createSeededRng(10));
+      expect(propPlan.queue).toEqual(['pinky']);
+      expect(propPlan.targetIds.pinky).toBe('wood_1');
+      expect(propPlan.aims.pinky?.targetId).toBe('wood_1');
+
+      const allyOnly: TargetInfo[] = [
+        { id: 'stinky', label: 'Stinky', icon: '🐊', kind: 'companion', x: 220, y: 600 },
+      ];
+      const allyPlan = buildYoloPlan(['pinky'], allyOnly, createSeededRng(10));
+      expect(allyPlan.targetIds.pinky).toBe('stinky');
+      expect(allyPlan.aims.pinky?.targetId).toBe('stinky');
+
+      const noTargetsPlan = buildYoloPlan(['stinky'], [], createSeededRng(10));
+      expect(noTargetsPlan.queue).toEqual(['stinky']);
+      expect(noTargetsPlan.targetIds).toEqual({});
+      expect(noTargetsPlan.aims.stinky?.targetId).toBeNull();
+      expect(Number.isInteger(noTargetsPlan.aims.stinky?.arcValue)).toBe(true);
+      expect(noTargetsPlan.aims.stinky!.arcValue).toBeGreaterThanOrEqual(20);
+      expect(noTargetsPlan.aims.stinky!.arcValue).toBeLessThanOrEqual(85);
+      expect(Number.isInteger(noTargetsPlan.aims.stinky?.powerValue)).toBe(true);
+      expect(noTargetsPlan.aims.stinky!.powerValue).toBeGreaterThanOrEqual(35);
+      expect(noTargetsPlan.aims.stinky!.powerValue).toBeLessThanOrEqual(80);
+
+      const emptyPlan = buildYoloPlan([], [], createSeededRng(10));
+      expect(emptyPlan.queue).toEqual([]);
+      expect(emptyPlan.aims).toEqual({});
+      expect(emptyPlan.targetIds).toEqual({});
+      expect(['none', 'auto']).toContain(emptyPlan.delayMode);
+      expect(emptyPlan.arcValue).toBeGreaterThanOrEqual(20);
+      expect(emptyPlan.arcValue).toBeLessThanOrEqual(85);
+      expect(emptyPlan.powerValue).toBeGreaterThanOrEqual(35);
+      expect(emptyPlan.powerValue).toBeLessThanOrEqual(80);
+    });
+  });
+
+  describe('computeKittenNextX', () => {
+    it('hops a percentage of remaining distance toward Giraffe', () => {
+      const giraffeX = 145;
+      const kittenX = 1045; // 900px away
+      const res = computeKittenNextX(kittenX, giraffeX, 0.34, 58);
+
+      // 1045 + (145 - 1045) * 0.34 = 1045 - 306 = 739
+      expect(res.nextX).toBeCloseTo(739, 5);
+      expect(res.reachedGiraffe).toBe(false);
+    });
+
+    it('snaps to melee reach distance and flags reachedGiraffe from either side', () => {
+      // Approaching from right
+      const fromRight = computeKittenNextX(220, 145, 0.5, 58);
+      // raw next = 220 - 37.5 = 182.5 -> distance 37.5 <= 58 -> snaps to 145 + 58 = 203
+      expect(fromRight.reachedGiraffe).toBe(true);
+      expect(fromRight.nextX).toBe(145 + 58);
+
+      // Approaching from left
+      const fromLeft = computeKittenNextX(80, 145, 0.5, 58);
+      // raw next = 80 + 32.5 = 112.5 -> distance 32.5 <= 58 -> snaps to 145 - 58 = 87
+      expect(fromLeft.reachedGiraffe).toBe(true);
+      expect(fromLeft.nextX).toBe(145 - 58);
+    });
+
+    it('clamps hopFraction to [MIN_KITTEN_HOP_FRACTION, MAX_KITTEN_HOP_FRACTION] and converges', () => {
+      const tooSmall = computeKittenNextX(1000, 0, 0.001, 50);
+      expect(tooSmall.nextX).toBeCloseTo(1000 * (1 - MIN_KITTEN_HOP_FRACTION), 5);
+      expect(tooSmall.reachedGiraffe).toBe(false);
+
+      const tooLarge = computeKittenNextX(1000, 100, 5.0, DEFAULT_KITTEN_REACH_DISTANCE_PX);
+      expect(MAX_KITTEN_HOP_FRACTION).toBe(1.0);
+      expect(tooLarge.reachedGiraffe).toBe(true);
+      expect(tooLarge.nextX).toBe(100 + DEFAULT_KITTEN_REACH_DISTANCE_PX);
+
+      // Multi-hop convergence from Dr. Claw's side to Giraffe
+      let x = 1050;
+      let reached = false;
+      let hops = 0;
+      while (!reached && hops < 25) {
+        const step = computeKittenNextX(x, 145, 0.34, 58);
+        x = step.nextX;
+        reached = step.reachedGiraffe;
+        hops += 1;
+      }
+      expect(reached).toBe(true);
+      expect(x).toBe(145 + 58);
+      expect(hops).toBeLessThan(15);
+    });
+  });
+
+  describe('getCounterMoveLabel', () => {
+    it('returns the exact kid-friendly counter move label for each defender', () => {
+      expect(getCounterMoveLabel('giraffe')).toBe('Giraffe Kick!');
+      expect(getCounterMoveLabel('stinky')).toBe('Stinky Tail Whip!');
+      expect(getCounterMoveLabel('pinky')).toBe('Pinky Head Butt!');
+    });
+  });
+
+  describe('applyDamage', () => {
+    it('rounds positive damage, clamps HP at 0, and detects knockout', () => {
+      expect(applyDamage(50, 14.6)).toEqual({ nextHp: 35, knockedOut: false });
+      expect(applyDamage(10, 15)).toEqual({ nextHp: 0, knockedOut: true });
+      expect(applyDamage(20, 0)).toEqual({ nextHp: 20, knockedOut: false });
+      expect(applyDamage(20, -5)).toEqual({ nextHp: 20, knockedOut: false });
+      expect(applyDamage(20, Number.NaN)).toEqual({ nextHp: 20, knockedOut: false });
+    });
+  });
+
+  describe('shouldTriggerSuperStink', () => {
+    it('returns true only for distinct Stinky + Pinky companion collisions when not already active', () => {
+      expect(shouldTriggerSuperStink('companion', 'stinky', 'companion', 'pinky', false)).toBe(
+        true,
+      );
+      expect(shouldTriggerSuperStink('companion', 'pinky', 'companion', 'stinky', false)).toBe(
+        true,
+      );
+    });
+
+    it('returns false for same toy, already active Super Stink, or non-companion entities', () => {
+      expect(shouldTriggerSuperStink('companion', 'stinky', 'companion', 'stinky', false)).toBe(
+        false,
+      );
+      expect(shouldTriggerSuperStink('companion', 'pinky', 'companion', 'pinky', false)).toBe(
+        false,
+      );
+      expect(shouldTriggerSuperStink('companion', 'stinky', 'companion', 'pinky', true)).toBe(
+        false,
+      );
+      expect(shouldTriggerSuperStink('companion', 'stinky', 'prop', 'pinky', false)).toBe(false);
+      expect(shouldTriggerSuperStink('boss', 'stinky', 'companion', 'pinky', false)).toBe(false);
+      expect(shouldTriggerSuperStink('giraffe', 'giraffe', 'companion', 'pinky', false)).toBe(
+        false,
+      );
+    });
+  });
+
+  describe('findTargetsInShockRadius', () => {
+    const candidates = [
+      { id: 'center', x: 500, y: 400 },
+      { id: 'inside', x: 600, y: 450 }, // dist = hypot(100, 50) ~= 111.8
+      { id: 'boundary', x: 730, y: 400 }, // dist = 230 exactly
+      { id: 'outside', x: 731, y: 400 }, // dist = 231
+      { id: 'far', x: 100, y: 100 },
+    ];
+
+    it('includes entities within or exactly on the Lamp shock radius and excludes outside ones', () => {
+      const hits = findTargetsInShockRadius({ x: 500, y: 400 }, 230, candidates);
+      expect(hits.map((h) => h.id)).toEqual(['center', 'inside', 'boundary']);
+    });
+
+    it('returns empty array for negative or non-finite shock radii', () => {
+      expect(findTargetsInShockRadius({ x: 500, y: 400 }, -10, candidates)).toEqual([]);
+      expect(findTargetsInShockRadius({ x: 500, y: 400 }, Number.NaN, candidates)).toEqual([]);
+      expect(findTargetsInShockRadius({ x: 500, y: 400 }, Number.POSITIVE_INFINITY, candidates)).toEqual(
+        [],
+      );
+    });
+  });
+
+  describe('shouldShatterProp', () => {
+    it('shatters breakable props at or above threshold and refuses unbreakable (0) thresholds', () => {
+      expect(shouldShatterProp(4.5, 4.5)).toBe(true);
+      expect(shouldShatterProp(7.2, 4.5)).toBe(true);
+      expect(shouldShatterProp(4.49, 4.5)).toBe(false);
+
+      // Threshold 0 means unbreakable (wood, pillow, heavy_box, etc.)
+      expect(shouldShatterProp(0, 0)).toBe(false);
+      expect(shouldShatterProp(999, 0)).toBe(false);
+      expect(shouldShatterProp(10, -2)).toBe(false);
+    });
+  });
+
+  describe('choosePowerUpEffect & computeReviveHp', () => {
+    it('revives a sitting-out companion when revive is requested', () => {
+      const decision = choosePowerUpEffect(
+        'revive',
+        [
+          { id: 'stinky', hp: 40, maxHp: 45, sittingOut: false },
+          { id: 'pinky', hp: 0, maxHp: 35, sittingOut: true },
+        ],
+        80,
+        100,
+      );
+
+      expect(decision).toEqual({ type: 'revive', targetId: 'pinky' });
+    });
+
+    it('smartly falls back to heal when revive is requested but nobody is sitting out', () => {
+      const decision = choosePowerUpEffect(
+        'revive',
+        [
+          { id: 'stinky', hp: 45, maxHp: 45, sittingOut: false },
+          { id: 'pinky', hp: 20, maxHp: 35, sittingOut: false }, // 57.1%
+        ],
+        90, // 90%
+        100,
+      );
+
+      expect(decision).toEqual({ type: 'heal', targetId: 'pinky' });
+    });
+
+    it('heals the living ally with the lowest HP ratio', () => {
+      // Giraffe is at 60/100 (60%), Stinky is at 20/45 (44.4%), Pinky is at 30/35 (85.7%)
+      const decision = choosePowerUpEffect(
+        'heal',
+        [
+          { id: 'stinky', hp: 20, maxHp: 45, sittingOut: false },
+          { id: 'pinky', hp: 30, maxHp: 35, sittingOut: false },
+        ],
+        60,
+        100,
+      );
+      expect(decision).toEqual({ type: 'heal', targetId: 'stinky' });
+
+      // Giraffe is lowest ratio (20/100 = 20%)
+      const giraffeLowest = choosePowerUpEffect(
+        'heal',
+        [
+          { id: 'stinky', hp: 40, maxHp: 45, sittingOut: false },
+          { id: 'pinky', hp: 0, maxHp: 35, sittingOut: true },
+        ],
+        20,
+        100,
+      );
+      expect(giraffeLowest).toEqual({ type: 'heal', targetId: 'giraffe' });
+    });
+
+    it('defaults heal target to giraffe when all living allies are already at full HP', () => {
+      const decision = choosePowerUpEffect(
+        undefined,
+        [
+          { id: 'stinky', hp: 45, maxHp: 45, sittingOut: false },
+          { id: 'pinky', hp: 35, maxHp: 35, sittingOut: false },
+        ],
+        100,
+        100,
+      );
+      expect(decision).toEqual({ type: 'heal', targetId: 'giraffe' });
+    });
+
+    it('computes revived HP with a minimum of 1', () => {
+      expect(computeReviveHp(45, 0.7)).toBe(Math.round(45 * 0.7));
+      expect(computeReviveHp(35, 0.7)).toBe(25);
+      expect(computeReviveHp(100, 0.7)).toBe(70);
+      expect(computeReviveHp(10, 0)).toBe(1);
+    });
+  });
+
+  describe('classifyHairballHit', () => {
+    it('classifies cover (including fan, switch & litter_box), allies, friendly-fire kittens, and ignored entities accurately', () => {
+      expect(classifyHairballHit('prop')).toBe('disintegrate_cover');
+      expect(classifyHairballHit('wall')).toBe('disintegrate_cover');
+      expect(classifyHairballHit('fan')).toBe('disintegrate_cover');
+      expect(classifyHairballHit('switch')).toBe('disintegrate_cover');
+      expect(classifyHairballHit('litter_box')).toBe('disintegrate_cover');
+      expect(classifyHairballHit('giraffe')).toBe('damage_ally');
+      expect(classifyHairballHit('companion')).toBe('damage_ally');
+      expect(classifyHairballHit('kitten')).toBe('damage_kitten');
+
+      const ignored: EntityKind[] = ['boss', 'shrapnel', 'hairball', 'powerup', 'litter_bit'];
+      for (const kind of ignored) {
+        expect(classifyHairballHit(kind)).toBe('ignore');
+      }
+    });
+  });
+
+  describe('evaluateBattleOutcome', () => {
+    it('returns victory, defeat, ongoing, and favors player on mutual KO', () => {
+      expect(evaluateBattleOutcome(80, 0)).toBe('victory');
+      expect(evaluateBattleOutcome(80, -10)).toBe('victory');
+      expect(evaluateBattleOutcome(0, 50)).toBe('defeat');
+      expect(evaluateBattleOutcome(-5, 50)).toBe('defeat');
+      expect(evaluateBattleOutcome(100, 120)).toBe('ongoing');
+      // Both Stinky & Pinky at 0 HP ends the round in defeat even if Giraffe has HP left
+      expect(evaluateBattleOutcome(100, 80, true)).toBe('defeat');
+      // Mutual KO still favors the player!
+      expect(evaluateBattleOutcome(0, 0)).toBe('victory');
+      expect(evaluateBattleOutcome(100, 0, true)).toBe('victory');
+      expect(evaluateBattleOutcome(-12, -4)).toBe('victory');
+    });
+  });
+
+  describe('getHealthBarColor', () => {
+    it('transitions cleanly from green (>55%) to yellow (>25%..55%) to red (<=25%)', () => {
+      expect(getHealthBarColor(100, 100)).toEqual({
+        hex: 0x22c55e,
+        css: '#22c55e',
+        tier: 'high',
+      });
+      expect(getHealthBarColor(56, 100).tier).toBe('high');
+      expect(getHealthBarColor(55, 100)).toEqual({
+        hex: 0xfacc15,
+        css: '#eab308',
+        tier: 'mid',
+      });
+      expect(getHealthBarColor(26, 100).tier).toBe('mid');
+      expect(getHealthBarColor(25, 100)).toEqual({
+        hex: 0xef4444,
+        css: '#ef4444',
+        tier: 'low',
+      });
+      expect(getHealthBarColor(0, 100).tier).toBe('low');
+    });
+  });
+
+  describe('clampAimValue', () => {
+    it('rounds and clamps values into [0, 100] and defaults non-finite inputs to 50', () => {
+      expect(clampAimValue(0)).toBe(0);
+      expect(clampAimValue(50)).toBe(50);
+      expect(clampAimValue(100)).toBe(100);
+      expect(clampAimValue(49.4)).toBe(49);
+      expect(clampAimValue(49.6)).toBe(50);
+      expect(clampAimValue(-15)).toBe(0);
+      expect(clampAimValue(142)).toBe(100);
+      expect(clampAimValue(Number.NaN)).toBe(50);
+      expect(clampAimValue(Number.POSITIVE_INFINITY)).toBe(50);
+      expect(clampAimValue(Number.NEGATIVE_INFINITY)).toBe(50);
+    });
+  });
+
+  describe('stepAimValue', () => {
+    it('applies positive and negative nudges, rounds, and clamps cleanly at 0 and 100', () => {
+      expect(stepAimValue(50, 5)).toBe(55);
+      expect(stepAimValue(50, -3)).toBe(47);
+      expect(stepAimValue(50, 12.6)).toBe(63);
+      expect(stepAimValue(98, 5)).toBe(100);
+      expect(stepAimValue(100, 10)).toBe(100);
+      expect(stepAimValue(2, -5)).toBe(0);
+      expect(stepAimValue(0, -10)).toBe(0);
+      expect(stepAimValue(Number.NaN, 5)).toBe(50);
+    });
+  });
+
+  describe('stepDelayMode', () => {
+    it('cycles launch delay mode forward and backward with wrap-around', () => {
+      expect(stepDelayMode('none', 1)).toBe('auto');
+      expect(stepDelayMode('auto', 1)).toBe('manual');
+      expect(stepDelayMode('manual', 1)).toBe('none');
+
+      expect(stepDelayMode('none', -1)).toBe('manual');
+      expect(stepDelayMode('manual', -1)).toBe('auto');
+      expect(stepDelayMode('auto', -1)).toBe('none');
+    });
+  });
+
+  describe('cycleFanState', () => {
+    it('cycles ceiling fan state off -> slow -> fast -> off', () => {
+      expect(cycleFanState('off')).toBe('slow');
+      expect(cycleFanState('slow')).toBe('fast');
+      expect(cycleFanState('fast')).toBe('off');
+    });
+  });
+
+  describe('getFanSpeedMultiplier', () => {
+    it('maps off -> 1, slow -> slowMult, fast -> fastMult and clamps values < 1 safely to 1', () => {
+      expect(getFanSpeedMultiplier('off', 2, 5)).toBe(1);
+      expect(getFanSpeedMultiplier('slow', 2, 5)).toBe(2);
+      expect(getFanSpeedMultiplier('fast', 2, 5)).toBe(5);
+
+      expect(getFanSpeedMultiplier('slow', 0.4, 5)).toBe(1);
+      expect(getFanSpeedMultiplier('fast', 2, -3)).toBe(1);
+      expect(getFanSpeedMultiplier('slow', Number.NaN, 5)).toBe(1);
+      expect(getFanSpeedMultiplier('fast', 2, Number.POSITIVE_INFINITY)).toBe(1);
+    });
+  });
+
+  describe('applyFanAcceleration', () => {
+    it('leaves velocity unchanged when multiplier <= 1 or non-finite', () => {
+      expect(applyFanAcceleration(180, -240, 1, 2000)).toEqual({ x: 180, y: -240 });
+      expect(applyFanAcceleration(180, -240, 0.5, 2000)).toEqual({ x: 180, y: -240 });
+      expect(applyFanAcceleration(180, -240, -2, 2000)).toEqual({ x: 180, y: -240 });
+      expect(applyFanAcceleration(180, -240, Number.NaN, 2000)).toEqual({ x: 180, y: -240 });
+    });
+
+    it('scales velocity by 2x and 5x cleanly while preserving direction', () => {
+      // 3-4-5 right triangle -> speed = 100, direction = (0.6, -0.8)
+      const slowBoost = applyFanAcceleration(60, -80, 2, 2000);
+      expect(Math.hypot(slowBoost.x, slowBoost.y)).toBeCloseTo(200, 5);
+      expect(slowBoost.x).toBeCloseTo(120, 5);
+      expect(slowBoost.y).toBeCloseTo(-160, 5);
+
+      const fastBoost = applyFanAcceleration(60, -80, 5, 2000);
+      expect(Math.hypot(fastBoost.x, fastBoost.y)).toBeCloseTo(500, 5);
+      expect(fastBoost.x).toBeCloseTo(300, 5);
+      expect(fastBoost.y).toBeCloseTo(-400, 5);
+      expect(Math.atan2(fastBoost.y, fastBoost.x)).toBeCloseTo(Math.atan2(-80, 60), 6);
+    });
+
+    it('clamps boosted speed to maxSpeedPx while preserving direction', () => {
+      const clamped = applyFanAcceleration(300, -400, 5, 1200);
+      expect(Math.hypot(clamped.x, clamped.y)).toBeCloseTo(1200, 5);
+      expect(clamped.x).toBeCloseTo(720, 5);
+      expect(clamped.y).toBeCloseTo(-960, 5);
+      expect(Math.atan2(clamped.y, clamped.x)).toBeCloseTo(Math.atan2(-400, 300), 6);
+    });
+
+    it('applies a safe downward kick clamped to maxSpeedPx for near-zero speed', () => {
+      const zeroKick = applyFanAcceleration(0, 0, 2, 2000);
+      expect(zeroKick.x).toBe(0);
+      expect(zeroKick.y).toBeGreaterThan(0);
+      expect(zeroKick.y).toBeCloseTo(560, 5);
+
+      const tinyCappedKick = applyFanAcceleration(0.0002, -0.0003, 5, 900);
+      expect(tinyCappedKick.x).toBe(0);
+      expect(tinyCappedKick.y).toBeCloseTo(900, 5);
+    });
+  });
+
+  describe('computePersistentStatMultipliers', () => {
+    it('computes base 1.0x / 1.0x / +0 at Lv 0 and scales damage, velocity, and maxHp accurately', () => {
+      const base = computePersistentStatMultipliers(createInitialUpgrades());
+      expect(base.damageMultiplier).toBeCloseTo(1.0, 6);
+      expect(base.velocityMultiplier).toBeCloseTo(1.0, 6);
+      expect(base.maxHpBonus).toBe(0);
+      expect(base.damageBonusPct).toBe(0);
+      expect(base.velocityBonusPct).toBe(0);
+
+      const upgraded = computePersistentStatMultipliers({
+        damageLevel: 2,
+        velocityLevel: 3,
+        maxHpLevel: 2,
+      });
+      expect(upgraded.damageMultiplier).toBeCloseTo(1.3, 6);
+      expect(upgraded.damageBonusPct).toBe(30);
+      expect(upgraded.velocityMultiplier).toBeCloseTo(1.3, 6);
+      expect(upgraded.velocityBonusPct).toBe(30);
+      expect(upgraded.maxHpBonus).toBe(20);
+    });
+
+    it('clamps negative and non-finite upgrade levels safely to 0', () => {
+      const clamped = computePersistentStatMultipliers({
+        damageLevel: -4,
+        velocityLevel: -1,
+        maxHpLevel: Number.NaN,
+      });
+      expect(clamped).toEqual({
+        damageMultiplier: 1.0,
+        velocityMultiplier: 1.0,
+        maxHpBonus: 0,
+        damageBonusPct: 0,
+        velocityBonusPct: 0,
+      });
+    });
+  });
+
+  describe('applyPersistentUpgrade', () => {
+    it('immutably increments damage_boost, velocity_boost, and max_hp_boost', () => {
+      const initial = createInitialUpgrades();
+
+      const afterDamage = applyPersistentUpgrade(initial, 'damage_boost');
+      expect(afterDamage).toEqual({ damageLevel: 1, velocityLevel: 0, maxHpLevel: 0 });
+      expect(initial).toEqual({ damageLevel: 0, velocityLevel: 0, maxHpLevel: 0 });
+
+      const afterVelocity = applyPersistentUpgrade(afterDamage, 'velocity_boost');
+      expect(afterVelocity).toEqual({ damageLevel: 1, velocityLevel: 1, maxHpLevel: 0 });
+
+      const afterMaxHp = applyPersistentUpgrade(afterVelocity, 'max_hp_boost');
+      expect(afterMaxHp).toEqual({ damageLevel: 1, velocityLevel: 1, maxHpLevel: 1 });
+
+      const stackedDamage = applyPersistentUpgrade(afterMaxHp, 'damage_boost');
+      expect(stackedDamage).toEqual({ damageLevel: 2, velocityLevel: 1, maxHpLevel: 1 });
+      expect(afterMaxHp.damageLevel).toBe(1);
+    });
+  });
+
+  describe('consumable inventory helpers (addConsumableItem, consumeInventoryItem, countTotalConsumables)', () => {
+    it('immutably adds and consumes items while refusing to consume at count 0', () => {
+      const empty = createEmptyConsumables();
+      expect(countTotalConsumables(empty)).toBe(0);
+
+      const addedOne = addConsumableItem(empty, 'cozy_shield');
+      expect(addedOne.cozy_shield).toBe(1);
+      expect(empty.cozy_shield).toBe(0); // original unmutated
+
+      const addedMore = addConsumableItem(addedOne, 'double_damage', 2);
+      expect(addedMore.double_damage).toBe(2);
+      expect(addedMore.cozy_shield).toBe(1);
+
+      // Consume an available item
+      const consumeOk = consumeInventoryItem(addedMore, 'cozy_shield');
+      expect(consumeOk.consumed).toBe(true);
+      expect(consumeOk.next.cozy_shield).toBe(0);
+      expect(addedMore.cozy_shield).toBe(1); // original unmutated
+
+      // Refuses consuming when count is 0
+      const consumeEmpty = consumeInventoryItem(consumeOk.next, 'cozy_shield');
+      expect(consumeEmpty.consumed).toBe(false);
+      expect(consumeEmpty.next.cozy_shield).toBe(0);
+      expect(consumeEmpty.next).not.toBe(consumeOk.next);
+    });
+
+    it('sums counts accurately across all 7 consumable items including starter specials', () => {
+      const starter = createStarterConsumables();
+      expect(starter.stinky_brick_boom).toBe(1);
+      expect(starter.pinky_bff).toBe(1);
+      expect(countTotalConsumables(starter)).toBe(5);
+
+      let inv = createEmptyConsumables();
+      inv = addConsumableItem(inv, 'cozy_shield', 1);
+      inv = addConsumableItem(inv, 'double_damage', 2);
+      inv = addConsumableItem(inv, 'revive_kit', 3);
+      inv = addConsumableItem(inv, 'freeze_enemies', 4);
+      inv = addConsumableItem(inv, 'weak_enemies', 5);
+      inv = addConsumableItem(inv, 'stinky_brick_boom', 2);
+      inv = addConsumableItem(inv, 'pinky_bff', 3);
+
+      expect(countTotalConsumables(inv)).toBe(20);
+    });
+
+    it('includes stinky_brick_boom and pinky_bff specials in CONSUMABLE_CATALOG', () => {
+      const brickBoom = CONSUMABLE_CATALOG.find((item) => item.id === 'stinky_brick_boom');
+      expect(brickBoom).toBeDefined();
+      expect(brickBoom!.kind).toBe('special');
+      expect(brickBoom!.companionId).toBe('stinky');
+
+      const pinkyBff = CONSUMABLE_CATALOG.find((item) => item.id === 'pinky_bff');
+      expect(pinkyBff).toBeDefined();
+      expect(pinkyBff!.kind).toBe('special');
+      expect(pinkyBff!.companionId).toBe('pinky');
+    });
+  });
+
+  describe('computeBffKittenNextX', () => {
+    it('hops right toward drClawX by hopFraction of remaining distance and clamps hopFraction to [0.05, 1.0]', () => {
+      const drClawX = 1115;
+      const startX = 215; // 900px away
+      const res = computeBffKittenNextX(startX, drClawX, 0.34);
+
+      // 215 + (1115 - 215) * 0.34 = 215 + 306 = 521
+      expect(res.nextX).toBeCloseTo(521, 5);
+      expect(res.reachedBoss).toBe(false);
+
+      // Clamps below MIN_KITTEN_HOP_FRACTION (0.05)
+      const tiny = computeBffKittenNextX(100, 1100, 0.001);
+      expect(tiny.nextX).toBeCloseTo(100 + 1000 * MIN_KITTEN_HOP_FRACTION, 5);
+      expect(tiny.reachedBoss).toBe(false);
+
+      // Clamps above MAX_KITTEN_HOP_FRACTION (1.0)
+      const huge = computeBffKittenNextX(100, 1100, 3.5);
+      expect(huge.reachedBoss).toBe(true);
+      expect(huge.nextX).toBe(1100 - DEFAULT_BFF_KITTEN_REACH_DISTANCE_PX);
+    });
+
+    it('snaps to default reachDistancePx (72) with reachedBoss=true when within pounce range', () => {
+      expect(DEFAULT_BFF_KITTEN_REACH_DISTANCE_PX).toBe(72);
+
+      // Approaching Dr. Claw from the left
+      const fromLeft = computeBffKittenNextX(1015, 1115, 0.5);
+      // raw next = 1065 -> dist 50 <= 72 -> snaps to 1115 - 72 = 1043
+      expect(fromLeft.reachedBoss).toBe(true);
+      expect(fromLeft.nextX).toBe(1115 - 72);
+
+      // Approaching from the right
+      const fromRight = computeBffKittenNextX(1215, 1115, 0.5);
+      expect(fromRight.reachedBoss).toBe(true);
+      expect(fromRight.nextX).toBe(1115 + 72);
+    });
+
+    it('converges across multiple hops from the left side of the bedroom to Dr. Claw', () => {
+      const drClawX = 1115;
+      let x = 220;
+      let reached = false;
+      let hops = 0;
+
+      while (!reached && hops < 25) {
+        const step = computeBffKittenNextX(x, drClawX, 0.34);
+        expect(step.nextX).toBeGreaterThan(x);
+        x = step.nextX;
+        reached = step.reachedBoss;
+        hops += 1;
+      }
+
+      expect(reached).toBe(true);
+      expect(x).toBe(drClawX - DEFAULT_BFF_KITTEN_REACH_DISTANCE_PX);
+      expect(hops).toBeLessThan(15);
+    });
+  });
+
+  describe('canUseCompanionSpecial', () => {
+    it('gates stinky_brick_boom on Stinky being awake regardless of enemy kitten count', () => {
+      expect(canUseCompanionSpecial('stinky_brick_boom', false, false, 0)).toEqual({
+        allowed: true,
+      });
+      expect(canUseCompanionSpecial('stinky_brick_boom', false, true, 0)).toEqual({
+        allowed: true,
+      });
+      expect(canUseCompanionSpecial('stinky_brick_boom', true, false, 3)).toEqual({
+        allowed: false,
+        reason: 'Stinky resting',
+      });
+      expect(canUseCompanionSpecial('stinky_brick_boom', true, false, 0)).toEqual({
+        allowed: false,
+        reason: 'Stinky resting',
+      });
+    });
+
+    it('gates pinky_bff on Pinky being awake and at least 1 enemy kitten being present', () => {
+      expect(canUseCompanionSpecial('pinky_bff', false, false, 1)).toEqual({
+        allowed: true,
+      });
+      expect(canUseCompanionSpecial('pinky_bff', true, false, 2)).toEqual({
+        allowed: true,
+      });
+      expect(canUseCompanionSpecial('pinky_bff', false, true, 2)).toEqual({
+        allowed: false,
+        reason: 'Pinky resting',
+      });
+      expect(canUseCompanionSpecial('pinky_bff', false, true, 0)).toEqual({
+        allowed: false,
+        reason: 'Pinky resting',
+      });
+      expect(canUseCompanionSpecial('pinky_bff', false, false, 0)).toEqual({
+        allowed: false,
+        reason: 'Need kitten',
+      });
+    });
+
+    it('always allows non-companion consumables', () => {
+      const standardItems = [
+        'cozy_shield',
+        'double_damage',
+        'revive_kit',
+        'freeze_enemies',
+        'weak_enemies',
+      ] as const;
+
+      for (const item of standardItems) {
+        expect(canUseCompanionSpecial(item, true, true, 0)).toEqual({ allowed: true });
+      }
+    });
+  });
+
+  describe('computeLevelBossHp', () => {
+    it('scales boss HP as Level 1 = 1.0x, Level 2 = 1.2x, Level 3 = 1.4x and guards levels < 1', () => {
+      expect(computeLevelBossHp(120, 1)).toBe(120);
+      expect(computeLevelBossHp(120, 2)).toBe(144);
+      expect(computeLevelBossHp(120, 3)).toBe(168);
+
+      expect(computeLevelBossHp(100, 1)).toBe(100);
+      expect(computeLevelBossHp(100, 2)).toBe(120);
+      expect(computeLevelBossHp(100, 3)).toBe(140);
+
+      expect(computeLevelBossHp(120, 0)).toBe(120);
+      expect(computeLevelBossHp(120, -5)).toBe(120);
+    });
+  });
+
+  describe('pickRandomPowerUpDrop', () => {
+    it('deterministically produces both valid persistent upgrades and single-use consumables across 100 seeds', () => {
+      const persistentIds = new Set<string>(PERSISTENT_UPGRADE_CATALOG.map((u) => u.id));
+      const consumableIds = new Set<string>(CONSUMABLE_CATALOG.map((c) => c.id));
+
+      // Identical seed produces identical drop
+      expect(pickRandomPowerUpDrop(createSeededRng(42))).toBe(
+        pickRandomPowerUpDrop(createSeededRng(42)),
+      );
+
+      let persistentCount = 0;
+      let consumableCount = 0;
+      const seenDrops = new Set<string>();
+
+      for (let seed = 1; seed <= 100; seed++) {
+        const drop = pickRandomPowerUpDrop(createSeededRng(seed));
+        const isPersistent = persistentIds.has(drop);
+        const isConsumable = consumableIds.has(drop);
+
+        expect(isPersistent || isConsumable).toBe(true);
+        if (isPersistent) {
+          persistentCount += 1;
+        }
+        if (isConsumable) {
+          consumableCount += 1;
+        }
+        seenDrops.add(drop);
+      }
+
+      expect(persistentCount).toBeGreaterThan(0);
+      expect(consumableCount).toBeGreaterThan(0);
+      expect(seenDrops.size).toBeGreaterThanOrEqual(5);
+    });
+  });
+
+  describe('pickLitterBoxEffect', () => {
+    it('deterministically returns all 3 valid Litter Box hazard effects across 100 seeds', () => {
+      const validEffects = new Set(['spawn_kittens', 'poison_toy', 'kitty_litter_blast']);
+
+      // Identical seed returns identical effect
+      expect(pickLitterBoxEffect(createSeededRng(77))).toBe(
+        pickLitterBoxEffect(createSeededRng(77)),
+      );
+
+      const seen = new Set<string>();
+      for (let seed = 1; seed <= 100; seed++) {
+        const effect = pickLitterBoxEffect(createSeededRng(seed));
+        expect(validEffects.has(effect)).toBe(true);
+        seen.add(effect);
+      }
+
+      expect(seen).toEqual(validEffects);
+    });
+  });
+
+  describe('classifyLitterBitHit', () => {
+    it('heals enemies, damages heroes (including allied BFF kittens), and bounces off room surfaces', () => {
+      expect(classifyLitterBitHit('boss')).toBe('heal_enemy');
+      expect(classifyLitterBitHit('kitten')).toBe('heal_enemy');
+      expect(classifyLitterBitHit('kitten', false)).toBe('heal_enemy');
+      expect(classifyLitterBitHit('kitten', true)).toBe('damage_hero');
+
+      expect(classifyLitterBitHit('giraffe')).toBe('damage_hero');
+      expect(classifyLitterBitHit('companion')).toBe('damage_hero');
+
+      const bounceKinds: EntityKind[] = ['wall', 'prop', 'fan', 'switch', 'litter_box'];
+      for (const kind of bounceKinds) {
+        expect(classifyLitterBitHit(kind)).toBe('bounce');
+      }
+    });
+  });
+
+  describe('computePoisonedStatMultiplier', () => {
+    it('returns 1.0 when poisonTurnsLeft <= 0 and clamps poisoned multiplier to [0.2, 1.0] when active', () => {
+      expect(computePoisonedStatMultiplier(0, 0.65)).toBe(1.0);
+      expect(computePoisonedStatMultiplier(-2, 0.65)).toBe(1.0);
+      expect(computePoisonedStatMultiplier(Number.NaN, 0.65)).toBe(1.0);
+
+      expect(computePoisonedStatMultiplier(1, 0.65)).toBeCloseTo(0.65, 6);
+      expect(computePoisonedStatMultiplier(2, 0.65)).toBeCloseTo(0.65, 6);
+
+      // Clamps within [0.2, 1.0]
+      expect(computePoisonedStatMultiplier(2, 0.05)).toBeCloseTo(0.2, 6);
+      expect(computePoisonedStatMultiplier(2, -1)).toBeCloseTo(0.2, 6);
+      expect(computePoisonedStatMultiplier(2, 1.5)).toBeCloseTo(1.0, 6);
+      expect(computePoisonedStatMultiplier(2, Number.NaN)).toBeCloseTo(1.0, 6);
+    });
+  });
+});

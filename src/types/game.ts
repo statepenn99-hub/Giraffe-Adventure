@@ -1,4 +1,8 @@
-export type CompanionId = 'stinky' | 'pinky';
+export type CompanionId = 'stinky' | 'pinky' | 'livliv';
+
+export type BossId = 'dr_claw' | 'odie';
+
+export type RoomTheme = 'bedroom' | 'kitchen';
 
 export type LaunchDelayMode = 'none' | 'auto' | 'manual';
 
@@ -93,6 +97,7 @@ export type EntityKind =
   | 'boss'
   | 'kitten'
   | 'hairball'
+  | 'sonic_bark'
   | 'powerup';
 
 export type FanState = 'off' | 'slow' | 'fast';
@@ -105,7 +110,8 @@ export type LitterBoxEffect =
 export type RoomPresetId =
   | 'classic_bedroom'
   | 'super_stink_arena'
-  | 'chaos_stress_test';
+  | 'chaos_stress_test'
+  | 'kitchen';
 
 export interface Vec2 {
   x: number;
@@ -179,6 +185,20 @@ export interface GameTuningConfig {
 
   stinky: CompanionConfig;
   pinky: CompanionConfig;
+  livliv: CompanionConfig;
+
+  livLivDiaperChargeTurns: number;
+  livLivDiaperBlastRadiusPx: number;
+  livLivDiaperBlastForce: number;
+  livLivDiaperShrapnelCount: number;
+  livLivDiaperShrapnelDamage: number;
+
+  odieMaxHp: number;
+  odieSonicBarkSpeedPx: number;
+  odieSonicBarkDamage: number;
+  odieSonicBarkKnockbackPx: number;
+  odieShakeRadiusPx: number;
+  odieShakeDamagePerHit: number;
 
   superStinkDurationSec: number;
   superStinkSpeedPx: number;
@@ -283,6 +303,11 @@ export interface RoomPresetDef {
   id: RoomPresetId;
   name: string;
   description: string;
+  theme?: RoomTheme;
+  bossId?: BossId;
+  hasCeilingFan?: boolean;
+  hasLitterBox?: boolean;
+  hasBlowingCurtains?: boolean;
   giraffePos: Vec2;
   drClawPos: Vec2;
   ceilingFan: CeilingFanDef;
@@ -321,6 +346,11 @@ export interface CompanionSnapshot {
   cssColor: string;
   hp: number;
   maxHp: number;
+  unlocked: boolean;
+  isArtillery?: boolean;
+  diaperCharge?: number;
+  diaperMaxCharge?: number;
+  diaperReady?: boolean;
   sittingOut: boolean;
   poisonTurnsLeft: number;
   activeOnField: boolean;
@@ -345,6 +375,9 @@ export interface GameSnapshot {
   statusIcon: string;
   giraffeHp: number;
   giraffeMaxHp: number;
+  bossId: BossId;
+  bossName: string;
+  roomTheme: RoomTheme;
   drClawHp: number;
   drClawMaxHp: number;
   drClawStunnedTurns: number;
@@ -399,6 +432,7 @@ export interface GameCommandBridge {
   applyPreset(presetId: RoomPresetId): void;
   setFanState(state: FanState): void;
   useConsumable(id: ConsumableItemId): void;
+  fillLivLivDiaper(): void;
   grantTestInventory(): void;
   resetProgress(): void;
   updateTuning(patch: Partial<GameTuningConfig>): void;

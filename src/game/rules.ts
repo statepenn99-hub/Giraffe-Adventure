@@ -19,6 +19,8 @@ import {
   type PersistentUpgradesState,
   type PlanningStep,
   type PowerUpType,
+  type RoomPresetId,
+  type RoomTheme,
   type TargetInfo,
   type Vec2,
 } from '../types/game.ts';
@@ -377,6 +379,8 @@ export function getCounterMoveLabel(defender: 'giraffe' | CompanionId): string {
       return 'Stinky Tail Whip!';
     case 'pinky':
       return 'Pinky Head Butt!';
+    case 'livliv':
+      return 'Liv Liv Diaper Toss!';
   }
 }
 
@@ -1142,6 +1146,137 @@ export function stepCurtainWindState(
       };
     }
   }
+}
+
+/**
+ * Alternates room themes across levels: odd levels = bedroom, even levels = kitchen.
+ */
+export function getLevelRoomTheme(levelNumber: number): RoomTheme {
+  const safeLevel = Math.max(
+    1,
+    Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1,
+  );
+  return safeLevel % 2 === 0 ? 'kitchen' : 'bedroom';
+}
+
+/**
+ * Returns the default room preset for a given level number (odd -> classic_bedroom, even -> kitchen).
+ */
+export function getLevelDefaultPreset(levelNumber: number): RoomPresetId {
+  return getLevelRoomTheme(levelNumber) === 'kitchen'
+    ? 'kitchen'
+    : 'classic_bedroom';
+}
+
+/**
+ * Liv Liv joins Giraffe's squad starting on Level 2 or whenever the Kitchen preset is active!
+ */
+export function isLivLivUnlocked(
+  levelNumber: number,
+  roomPreset: RoomPresetId,
+): boolean {
+  const safeLevel = Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1;
+  return safeLevel >= 2 || roomPreset === 'kitchen';
+}
+
+/**
+ * Increments Liv Liv's Dirty Diaper charge by 1 turn, clamped cleanly to [0, maxTurns].
+ */
+export function advanceDiaperCharge(current: number, maxTurns: number): number {
+  const safeMax = Math.max(
+    1,
+    Number.isFinite(maxTurns) ? Math.floor(maxTurns) : 1,
+  );
+  const safeCurrent = Number.isFinite(current) ? Math.floor(current) : 0;
+  return clamp(safeCurrent + 1, 0, safeMax);
+}
+
+/**
+ * Returns true when Liv Liv's Dirty Diaper blast is fully charged and ready to fire.
+ */
+export function isDiaperReady(current: number, maxTurns: number): boolean {
+  const safeMax = Math.max(
+    1,
+    Number.isFinite(maxTurns) ? Math.floor(maxTurns) : 1,
+  );
+  const safeCurrent = Number.isFinite(current) ? Math.floor(current) : 0;
+  return safeCurrent >= safeMax;
+}
+
+/**
+ * Returns true when a companion is resting on Odie's Kitchen Mat Shake Zone.
+ */
+export function isInsideOdieShakeZone(
+  toyPos: Vec2,
+  odiePos: Vec2,
+  radiusPx: number,
+): boolean {
+  if (!Number.isFinite(radiusPx) || radiusPx < 0) {
+    return false;
+  }
+  if (
+    !Number.isFinite(toyPos.x) ||
+    !Number.isFinite(toyPos.y) ||
+    !Number.isFinite(odiePos.x) ||
+    !Number.isFinite(odiePos.y)
+  ) {
+    return false;
+  }
+  const onMatHorizontally =
+    toyPos.x >= odiePos.x - radiusPx && toyPos.x <= odiePos.x + 36;
+  const nearFloorLevel =
+    Math.abs(toyPos.y - odiePos.y) <= Math.max(120, radiusPx);
+  return onMatHorizontally && nearFloorLevel;
+}
+
+/**
+ * Computes radial knockback + upward pop velocity for Liv Liv's Dirty Diaper Explosion,
+ * returning `null` if `targetPos` is outside `radiusPx`.
+ */
+export function computeDiaperBlastVelocity(
+  blastOrigin: Vec2,
+  targetPos: Vec2,
+  radiusPx: number,
+  maxBlastForce: number,
+): Vec2 | null {
+  if (
+    !Number.isFinite(radiusPx) ||
+    radiusPx <= 0 ||
+    !Number.isFinite(maxBlastForce) ||
+    maxBlastForce <= 0 ||
+    !Number.isFinite(blastOrigin.x) ||
+    !Number.isFinite(blastOrigin.y) ||
+    !Number.isFinite(targetPos.x) ||
+    !Number.isFinite(targetPos.y)
+  ) {
+    return null;
+  }
+
+  const dx = targetPos.x - blastOrigin.x;
+  const dy = targetPos.y - blastOrigin.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist > radiusPx) {
+    return null;
+  }
+
+  // Smooth falloff from 1.0 at blast center down to 0.25 at outer rim
+  const falloff = clamp(1 - (dist / radiusPx) * 0.75, 0.25, 1);
+  const mag = maxBlastForce * falloff;
+
+  let dirX: number;
+  let dirY: number;
+  if (dist < 1e-3) {
+    dirX = 0;
+    dirY = -1;
+  } else {
+    dirX = dx / dist;
+    dirY = dy / dist;
+  }
+
+  return {
+    x: dirX * mag,
+    y: dirY * mag - maxBlastForce * 0.35 * falloff,
+  };
 }
 
 // ---------------------------------------------------------------------------

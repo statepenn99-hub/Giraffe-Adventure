@@ -27,6 +27,9 @@ export class SynthSfx {
     if (companion === 'stinky') {
       this.tone(ctx, 'triangle', 150, 340, now, 0.14, 0.16);
       this.tone(ctx, 'sine', 340, 180, now + 0.11, 0.14, 0.12);
+    } else if (companion === 'livliv') {
+      this.tone(ctx, 'sine', 260, 720, now, 0.12, 0.15);
+      this.tone(ctx, 'triangle', 520, 920, now + 0.05, 0.11, 0.12);
     } else {
       this.tone(ctx, 'sine', 220, 580, now, 0.13, 0.16);
       this.tone(ctx, 'triangle', 460, 740, now + 0.04, 0.09, 0.1);
@@ -144,6 +147,58 @@ export class SynthSfx {
     this.tone(ctx, 'sawtooth', 170, 86, now, 0.13, 0.11);
     this.noiseBurst(ctx, now + 0.01, 0.11, 520, 0.1);
     this.tone(ctx, 'triangle', 122, 72, now + 0.06, 0.11, 0.09);
+  }
+
+  public playDiaperPull(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Funny stretchy rubber-snap pop!
+    this.tone(ctx, 'sine', 190, 520, now, 0.16, 0.13);
+    this.tone(ctx, 'triangle', 620, 300, now + 0.14, 0.07, 0.15);
+    this.noiseBurst(ctx, now + 0.14, 0.045, 1600, 0.1);
+  }
+
+  public playDiaperSplat(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Big comic splat + bass boom + fizzy noise burst!
+    this.tone(ctx, 'sine', 130, 42, now, 0.24, 0.2);
+    this.tone(ctx, 'sawtooth', 240, 70, now + 0.02, 0.18, 0.12);
+    this.noiseBurst(ctx, now, 0.22, 1100, 0.18);
+    this.noiseBurst(ctx, now + 0.06, 0.18, 2200, 0.1);
+  }
+
+  public playSonicBark(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Punchy double-tone dog "WOOF!" + ringing sonic wave!
+    this.tone(ctx, 'sawtooth', 260, 125, now, 0.11, 0.15);
+    this.tone(ctx, 'sawtooth', 310, 140, now + 0.09, 0.14, 0.16);
+    this.noiseBurst(ctx, now, 0.14, 920, 0.12);
+    this.tone(ctx, 'sine', 760, 480, now + 0.08, 0.22, 0.1);
+  }
+
+  public playOdieShake(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Rapid growly shake-wobble burst!
+    for (let i = 0; i < 4; i += 1) {
+      const start = now + i * 0.055;
+      this.tone(ctx, 'sawtooth', 145 + (i % 2) * 35, 95, start, 0.05, 0.11);
+      this.noiseBurst(ctx, start, 0.045, 680, 0.09);
+    }
   }
 
   public playPowerUp(): void {

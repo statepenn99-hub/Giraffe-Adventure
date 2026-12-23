@@ -19,6 +19,10 @@ import type {
 const GIRAFFE_POS = { x: 145, y: FLOOR_Y - 78 } as const;
 const DR_CLAW_POS = { x: 1115, y: FLOOR_Y - 68 } as const;
 const CHAOS_DR_CLAW_POS = { x: 1125, y: FLOOR_Y - 68 } as const;
+const ODIE_POS = { x: 1095, y: FLOOR_Y - 84 } as const;
+const KITCHEN_TABLE_X_MIN = 490;
+const KITCHEN_TABLE_X_MAX = 740;
+const KITCHEN_FLOOR_MAX_X = 965;
 
 const FAN_X_MIN = 500;
 const FAN_X_MAX = 760;
@@ -1038,6 +1042,11 @@ function buildChaosStressTest(rng: () => number): RoomPresetDef {
     name: 'Chaos Stress Test (50+ Objects)',
     description:
       'Heavy multi-object stress benchmark for 60 FPS Box2D v3 + Phaser 4 collision performance.',
+    theme: 'bedroom',
+    bossId: 'dr_claw',
+    hasCeilingFan: true,
+    hasLitterBox: true,
+    hasBlowingCurtains: true,
     giraffePos: { ...GIRAFFE_POS },
     drClawPos: { ...CHAOS_DR_CLAW_POS },
     ceilingFan,
@@ -1049,8 +1058,282 @@ function buildChaosStressTest(rng: () => number): RoomPresetDef {
   };
 }
 
+function buildKitchenRoom(rng: () => number): RoomPresetDef {
+  const ceilingFan = createRandomCeilingFan(rng);
+  const wallSwitch = createRandomWallSwitch(rng);
+  const tableX = randInt(KITCHEN_TABLE_X_MIN, KITCHEN_TABLE_X_MAX, rng);
+
+  const desk: BedroomDeskDef = {
+    x: tableX,
+    y: DESK_Y,
+    width: DESK_WIDTH,
+    height: DESK_HEIGHT,
+    topThickness: DESK_TOP_THICKNESS,
+  };
+
+  // Floor clusters around & underneath the open 320x200 Kitchen Table
+  // (156px open tunnel height accommodates all kitchen floor props cleanly below apron!)
+  let litterBoxX = tableX;
+  const floorClusters: ClusterSlot[] = [
+    {
+      width: 78,
+      build: (cx) => {
+        const potH = 64;
+        const potY = FLOOR_Y - potH * 0.5 - STACK_CLEARANCE_PX;
+        const potTop = potY - potH * 0.5;
+        const milkH = 48;
+        const milkY = potTop - milkH * 0.5 - STACK_CLEARANCE_PX;
+        return [
+          {
+            id: 'kitchen_stockpot_1',
+            label: 'Stock Pot',
+            material: 'heavy_box',
+            x: cx,
+            y: potY,
+            width: 76,
+            height: potH,
+          },
+          {
+            id: 'kitchen_milk_bottle',
+            label: 'Milk Bottle',
+            material: 'breakable',
+            x: cx,
+            y: milkY,
+            width: 40,
+            height: milkH,
+            powerUpDrop: 'heal',
+          },
+        ];
+      },
+    },
+    {
+      width: 106,
+      build: (cx) => {
+        const baseW = 48;
+        const baseH = 48;
+        const gap = 8;
+        const baseY = FLOOR_Y - baseH * 0.5 - STACK_CLEARANCE_PX;
+        const baseTop = baseY - baseH * 0.5;
+        const topH = 36;
+        const topY = baseTop - topH * 0.5 - STACK_CLEARANCE_PX;
+        const offset = baseW * 0.5 + gap * 0.5;
+        return [
+          {
+            id: 'kitchen_cutting_board_1',
+            label: 'Cutting Board',
+            material: 'wood',
+            x: cx - offset,
+            y: baseY,
+            width: baseW,
+            height: baseH,
+          },
+          {
+            id: 'kitchen_cutting_board_2',
+            label: 'Cutting Board',
+            material: 'wood',
+            x: cx + offset,
+            y: baseY,
+            width: baseW,
+            height: baseH,
+          },
+          {
+            id: 'kitchen_cutting_board_3',
+            label: 'Cutting Board',
+            material: 'wood',
+            x: cx,
+            y: topY,
+            width: 98,
+            height: topH,
+          },
+        ];
+      },
+    },
+    {
+      width: 78,
+      build: (cx) => [
+        {
+          id: 'kitchen_oven_mitt_1',
+          label: 'Oven Mitt',
+          material: 'pillow',
+          x: cx,
+          y: FLOOR_Y - 22 - STACK_CLEARANCE_PX,
+          width: 78,
+          height: 44,
+        },
+      ],
+    },
+    {
+      width: 54,
+      build: (cx) => [
+        {
+          id: 'kitchen_cookie_jar',
+          label: 'Cookie Jar',
+          material: 'breakable',
+          x: cx,
+          y: FLOOR_Y - 26 - STACK_CLEARANCE_PX,
+          width: 54,
+          height: 52,
+          powerUpDrop: 'revive',
+        },
+      ],
+    },
+    {
+      width: 42,
+      build: (cx) => [
+        {
+          id: 'kitchen_tennis_ball_2',
+          label: "Odie's Tennis Ball",
+          material: 'rubber',
+          x: cx,
+          y: FLOOR_Y - 21 - STACK_CLEARANCE_PX,
+          width: 42,
+          height: 42,
+        },
+      ],
+    },
+    // Placeholder non-overlapping slot for schema-compliant litterBox (not spawned in Kitchen)
+    {
+      width: LITTER_BOX_WIDTH,
+      build: (cx) => {
+        litterBoxX = cx;
+        return [];
+      },
+    },
+  ];
+
+  // Distribute floor clusters across [FLOOR_MIN_X, KITCHEN_FLOOR_MAX_X] leaving Odie's Shake zone clear!
+  const floorProps = placeClustersInRange(
+    floorClusters,
+    FLOOR_MIN_X,
+    KITCHEN_FLOOR_MAX_X,
+    MIN_FLOOR_SLOT_GAP_PX,
+    rng,
+  );
+
+  // Wide 320px Kitchen Table tabletop stations (Shock Toaster, Tennis Ball, Cereal Pyramid, Treat Box)
+  const tabletopStations: ClusterSlot[] = [
+    {
+      width: 52,
+      build: (cx) => [
+        {
+          id: 'kitchen_toaster',
+          label: 'Shock Toaster',
+          material: 'lamp',
+          x: cx,
+          y: DESK_TOP_Y - 26 - STACK_CLEARANCE_PX,
+          width: 52,
+          height: 52,
+        },
+      ],
+    },
+    {
+      width: 42,
+      build: (cx) => [
+        {
+          id: 'kitchen_tennis_ball_1',
+          label: "Odie's Tennis Ball",
+          material: 'rubber',
+          x: cx,
+          y: DESK_TOP_Y - 21 - STACK_CLEARANCE_PX,
+          width: 42,
+          height: 42,
+        },
+      ],
+    },
+    {
+      width: 74,
+      build: (cx) => {
+        const boxW = 34;
+        const boxH = 42;
+        const topBoxH = 40;
+        const baseY = DESK_TOP_Y - boxH * 0.5 - STACK_CLEARANCE_PX;
+        const topY = baseY - boxH * 0.5 - topBoxH * 0.5 - STACK_CLEARANCE_PX;
+        return [
+          {
+            id: 'kitchen_cereal_1',
+            label: 'Cereal Box',
+            material: 'plastic',
+            x: cx - 19,
+            y: baseY,
+            width: boxW,
+            height: boxH,
+          },
+          {
+            id: 'kitchen_cereal_2',
+            label: 'Cereal Box',
+            material: 'plastic',
+            x: cx + 19,
+            y: baseY,
+            width: boxW,
+            height: boxH,
+          },
+          {
+            id: 'kitchen_cereal_3',
+            label: 'Cereal Box',
+            material: 'plastic',
+            x: cx,
+            y: topY,
+            width: boxW,
+            height: topBoxH,
+          },
+        ];
+      },
+    },
+    {
+      width: 46,
+      build: (cx) => [
+        {
+          id: 'kitchen_treat_box',
+          label: 'Treat Box',
+          material: 'breakable',
+          x: cx,
+          y: DESK_TOP_Y - 23 - STACK_CLEARANCE_PX,
+          width: 46,
+          height: 46,
+          powerUpDrop: pickRandomPowerUpDrop(rng),
+        },
+      ],
+    },
+  ];
+
+  const tabletopProps = placeClustersInRange(
+    tabletopStations,
+    tableX - DESK_WIDTH * 0.5 + 10,
+    tableX + DESK_WIDTH * 0.5 - 10,
+    12,
+    rng,
+  );
+
+  const litterBox: LitterBoxDef = {
+    x: litterBoxX,
+    y: LITTER_BOX_Y,
+    width: LITTER_BOX_WIDTH,
+    height: LITTER_BOX_HEIGHT,
+  };
+
+  return {
+    id: 'kitchen',
+    name: 'Family Kitchen',
+    description:
+      'Open-underneath Kitchen Table, Shock Toaster, Cookie Jar, and Odie guarding the fridge!',
+    theme: 'kitchen',
+    bossId: 'odie',
+    hasCeilingFan: false,
+    hasLitterBox: false,
+    hasBlowingCurtains: false,
+    giraffePos: { ...GIRAFFE_POS },
+    drClawPos: { ...ODIE_POS },
+    ceilingFan,
+    wallSwitch,
+    litterBox,
+    desk,
+    shelves: [],
+    props: [...floorProps, ...tabletopProps],
+  };
+}
+
 /**
- * Procedurally generates a fresh, non-overlapping, Zod-validated bedroom layout
+ * Procedurally generates a fresh, non-overlapping, Zod-validated bedroom/kitchen layout
  * for the given preset using `rng` (deterministic when given a seeded PRNG).
  */
 export function generateRandomizedRoomPreset(
@@ -1067,6 +1350,9 @@ export function generateRandomizedRoomPreset(
       break;
     case 'chaos_stress_test':
       raw = buildChaosStressTest(rng);
+      break;
+    case 'kitchen':
+      raw = buildKitchenRoom(rng);
       break;
   }
 

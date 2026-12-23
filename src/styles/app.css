@@ -175,6 +175,10 @@ button {
   background: #ec4899;
 }
 
+.hud-meter-fill--livliv {
+  background: #0891b2;
+}
+
 .hud-kbd {
   display: inline-flex;
   align-items: center;
@@ -311,6 +315,10 @@ button {
   -webkit-user-select: none;
 }
 
+.stage-pick-center.has-three-cards {
+  width: min(636px, calc(100% - 24px));
+}
+
 .stage-pick-header {
   display: flex;
   flex-direction: column;
@@ -360,12 +368,12 @@ button {
   text-align: center;
 }
 
-.pick-square-card:hover:not(.is-sitting-out) {
+.pick-square-card:hover:not(.is-sitting-out):not(.is-disabled) {
   border-color: var(--accent-blue);
   transform: translateY(-2px);
 }
 
-.pick-square-card:active:not(.is-sitting-out) {
+.pick-square-card:active:not(.is-sitting-out):not(.is-disabled) {
   transform: translateY(2px);
   box-shadow: 0 2px 0 rgba(30, 41, 59, 0.16);
 }
@@ -384,6 +392,26 @@ button {
   box-shadow: 0 5px 0 #be185d;
 }
 
+.pick-square-card--livliv.is-queued {
+  background: linear-gradient(180deg, #cffafe 0%, #ecfeff 100%);
+  border-color: #0891b2;
+  color: #164e63;
+  box-shadow: 0 5px 0 #0e7490;
+}
+
+.pick-square-card.is-charging {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #475569;
+  opacity: 0.78;
+}
+
+.pick-square-card.is-diaper-ready {
+  border-color: #22c55e;
+  box-shadow: 0 5px 0 #15803d, 0 0 18px rgba(34, 197, 94, 0.45);
+  animation: hud-pulse-diaper 1.3s ease-in-out infinite;
+}
+
 .pick-square-card.is-sitting-out {
   background: #e2e8f0;
   border-color: #94a3b8;
@@ -391,6 +419,57 @@ button {
   opacity: 0.7;
   cursor: not-allowed;
   pointer-events: none;
+}
+
+.pick-diaper-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.pick-diaper-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.pick-diaper-badge.is-charging {
+  background: #e2e8f0;
+  border: 1.5px solid #94a3b8;
+  color: #334155;
+}
+
+.pick-diaper-badge.is-ready {
+  background: linear-gradient(90deg, #22c55e 0%, #4ade80 100%);
+  border: 1.5px solid #15803d;
+  color: #052e16;
+  box-shadow: 0 2px 8px rgba(34, 197, 94, 0.4);
+}
+
+.pick-diaper-track {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+}
+
+.pick-diaper-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, #38bdf8 0%, #22c55e 100%);
+  transition: width 200ms ease-out;
 }
 
 .pick-square-card.is-poisoned {
@@ -631,6 +710,12 @@ button {
   border-color: var(--accent-pink);
   background: rgba(253, 242, 248, 0.96);
   color: #831843;
+}
+
+.stage-manual-pill.is-aim-livliv {
+  border-color: #0891b2;
+  background: rgba(236, 254, 255, 0.96);
+  color: #164e63;
 }
 
 .stage-stink-pill {
@@ -1385,14 +1470,33 @@ button {
   }
 }
 
+@keyframes hud-pulse-diaper {
+  0%,
+  100% {
+    box-shadow: 0 5px 0 #15803d, 0 0 12px rgba(34, 197, 94, 0.35);
+  }
+  50% {
+    box-shadow: 0 5px 0 #15803d, 0 0 24px rgba(34, 197, 94, 0.7);
+  }
+}
+
 /* ==========================================================================
    Responsive Tuning: Tablet & Narrow Viewports
    ========================================================================== */
 
 @media (max-width: 860px) {
+  .stage-pick-cards {
+    gap: 10px;
+  }
+
   .pick-square-card {
     width: 150px;
     min-height: 156px;
+  }
+
+  .stage-pick-center.has-three-cards .pick-square-card {
+    width: clamp(122px, 28vw, 154px);
+    padding: 10px 8px;
   }
 
   .pick-square-sprite {
@@ -1432,7 +1536,8 @@ button {
 
 @media (prefers-reduced-motion: reduce) {
   .stage-manual-pill,
-  .stage-stink-pill {
+  .stage-stink-pill,
+  .pick-square-card.is-diaper-ready {
     animation: none;
   }
 

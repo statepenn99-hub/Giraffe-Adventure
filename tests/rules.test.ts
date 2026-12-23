@@ -8,6 +8,7 @@ import {
 } from '../src/config/powerUps.ts';
 import {
   addConsumableItem,
+  advanceDiaperCharge,
   applyDamage,
   applyFanAcceleration,
   applyPersistentUpgrade,
@@ -18,6 +19,7 @@ import {
   classifyHairballHit,
   classifyLitterBitHit,
   computeBffKittenNextX,
+  computeDiaperBlastVelocity,
   computeKittenGuardJumpVelocity,
   computeKittenNextX,
   computeLevelBossHp,
@@ -36,8 +38,13 @@ import {
   getCounterMoveLabel,
   getFanSpeedMultiplier,
   getHealthBarColor,
+  getLevelDefaultPreset,
+  getLevelRoomTheme,
   getNextPlanningStep,
   getPrevPlanningStep,
+  isDiaperReady,
+  isInsideOdieShakeZone,
+  isLivLivUnlocked,
   MAX_KITTEN_HOP_FRACTION,
   MIN_KITTEN_HOP_FRACTION,
   pickLitterBoxEffect,
@@ -1223,6 +1230,106 @@ describe('game rules', () => {
       state = triggerReactionSlowMo(state, 0.32, 0.8, 0.25);
       expect(state.currentScale).toBeCloseTo(0.32, 4);
       expect(state.holdRemainingSec).toBeCloseTo(0.8, 4);
+    });
+  });
+
+  describe('Kitchen Level, Liv Liv & Odie pure rules', () => {
+    it('alternates room theme & default preset by level parity (odd = bedroom, even = kitchen)', () => {
+      expect(getLevelRoomTheme(1)).toBe('bedroom');
+      expect(getLevelRoomTheme(2)).toBe('kitchen');
+      expect(getLevelRoomTheme(3)).toBe('bedroom');
+      expect(getLevelRoomTheme(4)).toBe('kitchen');
+      expect(getLevelRoomTheme(0)).toBe('bedroom');
+
+      expect(getLevelDefaultPreset(1)).toBe('classic_bedroom');
+      expect(getLevelDefaultPreset(2)).toBe('kitchen');
+      expect(getLevelDefaultPreset(3)).toBe('classic_bedroom');
+      expect(getLevelDefaultPreset(4)).toBe('kitchen');
+    });
+
+    it('unlocks Liv Liv on Level 2+ OR whenever the kitchen preset is selected', () => {
+      expect(isLivLivUnlocked(1, 'classic_bedroom')).toBe(false);
+      expect(isLivLivUnlocked(1, 'super_stink_arena')).toBe(false);
+      expect(isLivLivUnlocked(1, 'kitchen')).toBe(true);
+      expect(isLivLivUnlocked(2, 'classic_bedroom')).toBe(true);
+      expect(isLivLivUnlocked(2, 'kitchen')).toBe(true);
+      expect(isLivLivUnlocked(5, 'super_stink_arena')).toBe(true);
+    });
+
+    it('advances and checks Liv Liv Dirty Diaper charge cleanly within [0, maxTurns]', () => {
+      expect(isDiaperReady(0, 2)).toBe(false);
+      expect(isDiaperReady(1, 2)).toBe(false);
+      expect(isDiaperReady(2, 2)).toBe(true);
+      expect(isDiaperReady(4, 2)).toBe(true);
+
+      const c1 = advanceDiaperCharge(0, 2);
+      expect(c1).toBe(1);
+      expect(isDiaperReady(c1, 2)).toBe(false);
+
+      const c2 = advanceDiaperCharge(c1, 2);
+      expect(c2).toBe(2);
+      expect(isDiaperReady(c2, 2)).toBe(true);
+
+      // Does not overflow past maxTurns
+      expect(advanceDiaperCharge(c2, 2)).toBe(2);
+      // Handles negative/non-finite safely
+      expect(advanceDiaperCharge(-5, 2)).toBe(0);
+    });
+
+    it('detects whether a companion is resting on Odie Kitchen Mat Shake Zone', () => {
+      const odiePos = { x: 1095, y: 584 };
+      // On the mat in front of Odie
+      expect(isInsideOdieShakeZone({ x: 960, y: 584 }, odiePos, 220)).toBe(true);
+      // Right on the left edge of the mat
+      expect(isInsideOdieShakeZone({ x: 875, y: 584 }, odiePos, 220)).toBe(true);
+      // Under/slightly right of Odie on the mat
+      expect(isInsideOdieShakeZone({ x: 1125, y: 635 }, odiePos, 220)).toBe(true);
+      // Just off the left edge of the mat -> safe!
+      expect(isInsideOdieShakeZone({ x: 874, y: 584 }, odiePos, 220)).toBe(false);
+      // Far left -> safe!
+      expect(isInsideOdieShakeZone({ x: 500, y: 584 }, odiePos, 220)).toBe(false);
+      // Past right edge of mat -> false
+      expect(isInsideOdieShakeZone({ x: 1150, y: 584 }, odiePos, 220)).toBe(false);
+      // Way up in the air (not on floor mat) -> false
+      expect(isInsideOdieShakeZone({ x: 960, y: 260 }, odiePos, 220)).toBe(false);
+      // Negative radius -> false
+      expect(isInsideOdieShakeZone({ x: 1095, y: 584 }, odiePos, -10)).toBe(false);
+    });
+
+    it('computes radial knockback + upward pop for Liv Liv Diaper Blast and returns null outside radius', () => {
+      const origin = { x: 700, y: 500 };
+
+      // Outside radius -> null
+      expect(computeDiaperBlastVelocity(origin, { x: 950, y: 500 }, 215, 780)).toBeNull();
+
+      // Close right target -> strong rightward + upward pop
+      const closeRight = computeDiaperBlastVelocity(origin, { x: 740, y: 500 }, 215, 780);
+      expect(closeRight).not.toBeNull();
+      expect(closeRight!.x).toBeGreaterThan(500);
+      expect(closeRight!.y).toBeLessThan(-180);
+
+      // Farther right target -> weaker due to distance falloff
+      const farRight = computeDiaperBlastVelocity(origin, { x: 890, y: 500 }, 215, 780);
+      expect(farRight).not.toBeNull();
+      expect(farRight!.x).toBeGreaterThan(0);
+      expect(farRight!.x).toBeLessThan(closeRight!.x);
+      expect(farRight!.y).toBeLessThan(0);
+
+      // Left target -> pushed leftward + upward
+      const left = computeDiaperBlastVelocity(origin, { x: 640, y: 500 }, 215, 780);
+      expect(left).not.toBeNull();
+      expect(left!.x).toBeLessThan(-400);
+      expect(left!.y).toBeLessThan(0);
+
+      // Exact center -> pops straight up
+      const center = computeDiaperBlastVelocity(origin, origin, 215, 780);
+      expect(center).not.toBeNull();
+      expect(center!.x).toBeCloseTo(0, 5);
+      expect(center!.y).toBeLessThan(-700);
+    });
+
+    it('returns the Liv Liv counter move label cleanly', () => {
+      expect(getCounterMoveLabel('livliv')).toBe('Liv Liv Diaper Toss!');
     });
   });
 });

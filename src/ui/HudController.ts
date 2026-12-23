@@ -14,6 +14,9 @@ interface PickSquareRefs {
   name: HTMLDivElement;
   hpFill: HTMLDivElement;
   hpText: HTMLDivElement;
+  diaperWrap: HTMLDivElement;
+  diaperBadge: HTMLSpanElement;
+  diaperFill: HTMLDivElement;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -60,7 +63,7 @@ export class HudController {
 
   // Step 1: Centered "Select Your Toys!" Overlay (#stage-overlay-root)
   private readonly pickCenterCard: HTMLElement;
-  private readonly pickCards: Record<CompanionId, PickSquareRefs>;
+  private readonly pickCards: Partial<Record<CompanionId, PickSquareRefs>>;
   private readonly pickRepeatChip: HTMLDivElement;
   private readonly pickYoloChip: HTMLDivElement;
 
@@ -130,8 +133,23 @@ export class HudController {
       '/assets/sprites/pinky.png',
       'Pinky',
     );
-    this.pickCards = { stinky: stinkySquare, pinky: pinkySquare };
-    pickCardsRow.append(stinkySquare.card, pinkySquare.card);
+    const livlivSquare = this.buildPickSquareCard(
+      'livliv',
+      '3',
+      '/assets/sprites/livliv.png',
+      'Liv Liv',
+    );
+    livlivSquare.card.hidden = true;
+    this.pickCards = {
+      stinky: stinkySquare,
+      pinky: pinkySquare,
+      livliv: livlivSquare,
+    };
+    pickCardsRow.append(
+      stinkySquare.card,
+      pinkySquare.card,
+      livlivSquare.card,
+    );
 
     const pickFooter = createEl('div', 'stage-pick-footer');
 
@@ -258,10 +276,10 @@ export class HudController {
       desc: string;
     }> = [
       {
-        keys: ['1', '2'],
+        keys: ['1', '2', '3'],
         sep: '/',
         extra: 'or Click Cards',
-        desc: 'Select Stinky 🐊 or Pinky 🐷',
+        desc: 'Pick Stinky 🐊, Pinky 🐷, or Liv Liv 👶',
       },
       {
         keys: ['Shift'],
@@ -462,14 +480,40 @@ export class HudController {
     const hpText = createEl('div', 'pick-square-hp-text', '45/45');
     hpWrap.append(hpTrack, hpText);
 
-    card.append(keyBadge, orderBadge, sprite, name, poisonBadge, hpWrap);
+    const diaperWrap = createEl('div', 'pick-diaper-wrap');
+    diaperWrap.hidden = true;
+    const diaperBadge = createEl('span', 'pick-diaper-badge is-charging', '🍼 Diaper 0/2');
+    const diaperTrack = createEl('div', 'pick-diaper-track');
+    const diaperFill = createEl('div', 'pick-diaper-fill');
+    diaperTrack.append(diaperFill);
+    diaperWrap.append(diaperBadge, diaperTrack);
+
+    card.append(
+      keyBadge,
+      orderBadge,
+      sprite,
+      name,
+      poisonBadge,
+      hpWrap,
+      diaperWrap,
+    );
     this.bindClickable(
       card,
       () => this.bridge.toggleCompanionInQueue(id),
       `Select ${defaultName} (Key ${shortcutKey})`,
     );
 
-    return { card, orderBadge, poisonBadge, name, hpFill, hpText };
+    return {
+      card,
+      orderBadge,
+      poisonBadge,
+      name,
+      hpFill,
+      hpText,
+      diaperWrap,
+      diaperBadge,
+      diaperFill,
+    };
   }
 
   private buildTimingOptionCard(
@@ -557,9 +601,14 @@ export class HudController {
     this.timingCenterCard.hidden = !showTimingCenter;
 
     if (showPickCenter) {
+      let unlockedCount = 0;
       for (const comp of snapshot.companions) {
+        if (comp.unlocked) {
+          unlockedCount += 1;
+        }
         this.renderPickSquareCard(comp);
       }
+      this.pickCenterCard.classList.toggle('has-three-cards', unlockedCount >= 3);
 
       this.pickRepeatChip.classList.toggle(
         'is-disabled',
@@ -590,6 +639,14 @@ export class HudController {
 
   private renderPickSquareCard(comp: CompanionSnapshot): void {
     const refs = this.pickCards[comp.id];
+    if (!refs) {
+      return;
+    }
+    refs.card.hidden = !comp.unlocked;
+    if (!comp.unlocked) {
+      return;
+    }
+
     const hp = Math.max(0, Math.round(comp.hp));
     const maxHp = Math.max(1, Math.round(comp.maxHp));
     const isQueued = comp.queuedIndex >= 0;
@@ -599,12 +656,35 @@ export class HudController {
     refs.hpFill.style.background = getHealthBarColor(hp, maxHp).css;
     refs.hpText.textContent = comp.sittingOut ? '💤 Sitting Out' : `HP ${hp}/${maxHp}`;
 
+    const isArtillery = Boolean(comp.isArtillery);
+    const diaperReady = isArtillery ? Boolean(comp.diaperReady) : true;
+    const isCharging = isArtillery && !diaperReady && !comp.sittingOut;
+    const isCardDisabled = comp.sittingOut || isCharging;
     const isPoisoned = comp.poisonTurnsLeft > 0 && !comp.sittingOut;
-    refs.card.classList.toggle('is-queued', isQueued && !comp.sittingOut);
+
+    refs.card.classList.toggle('is-queued', isQueued && !isCardDisabled);
     refs.card.classList.toggle('is-sitting-out', comp.sittingOut);
+    refs.card.classList.toggle('is-disabled', isCardDisabled);
+    refs.card.classList.toggle('is-charging', isCharging);
+    refs.card.classList.toggle(
+      'is-diaper-ready',
+      isArtillery && diaperReady && !comp.sittingOut,
+    );
     refs.card.classList.toggle('is-poisoned', isPoisoned);
-    refs.card.setAttribute('aria-pressed', String(isQueued && !comp.sittingOut));
-    refs.card.setAttribute('aria-disabled', String(comp.sittingOut));
+    refs.card.setAttribute('aria-pressed', String(isQueued && !isCardDisabled));
+    refs.card.setAttribute('aria-disabled', String(isCardDisabled));
+
+    refs.diaperWrap.hidden = !isArtillery;
+    if (isArtillery) {
+      const charge = Math.max(0, Math.round(comp.diaperCharge ?? 0));
+      const maxCharge = Math.max(1, Math.round(comp.diaperMaxCharge ?? 2));
+      refs.diaperFill.style.width = `${clampPercent(charge, maxCharge)}%`;
+      refs.diaperBadge.classList.toggle('is-ready', diaperReady);
+      refs.diaperBadge.classList.toggle('is-charging', !diaperReady);
+      refs.diaperBadge.textContent = diaperReady
+        ? '💨 DIAPER FULL!'
+        : `🍼 Diaper ${charge}/${maxCharge}`;
+    }
 
     refs.poisonBadge.hidden = !isPoisoned;
     if (isPoisoned) {
@@ -641,6 +721,7 @@ export class HudController {
     );
     this.manualPill.classList.toggle('is-aim-stinky', secondToy?.id === 'stinky');
     this.manualPill.classList.toggle('is-aim-pinky', secondToy?.id === 'pinky');
+    this.manualPill.classList.toggle('is-aim-livliv', secondToy?.id === 'livliv');
     this.manualToyLabel.textContent = secondToy
       ? `${secondToy.icon} ${secondToy.name} Ready`
       : '2nd Toy Ready';
@@ -669,9 +750,11 @@ export class HudController {
 
     const won = snapshot.phase === 'victory';
     const levelNumber = snapshot.inventory.levelNumber;
-    const bothToysDown =
-      snapshot.companions.length > 0 &&
-      snapshot.companions.every((c) => c.sittingOut || c.hp <= 0);
+    const bossName = snapshot.bossName || 'Dr. Claw';
+    const unlockedCompanions = snapshot.companions.filter((c) => c.unlocked);
+    const allToysDown =
+      unlockedCompanions.length > 0 &&
+      unlockedCompanions.every((c) => c.sittingOut || c.hp <= 0);
     this.endCard.classList.toggle('is-victory', won);
     this.endCard.classList.toggle('is-defeat', !won);
     this.endActionBtn.classList.toggle('stage-end-btn--next', won);
@@ -679,13 +762,15 @@ export class HudController {
     this.endEmojiLeft.textContent = won ? '🎉' : '💛';
     this.endEmojiRight.textContent = won ? '🏆' : '✨';
     this.endTitle.textContent = won
-      ? `You Beat Dr. Claw! (Level ${levelNumber})`
+      ? `You Beat ${bossName}! (Level ${levelNumber})`
       : 'Try Again!';
     this.endSubtitle.textContent = won
       ? `Awesome teamwork! You won in ${snapshot.turnNumber} ${snapshot.turnNumber === 1 ? 'turn' : 'turns'}!`
-      : bothToysDown
-        ? 'Stinky and Pinky both ran out of energy!'
-        : 'Dr. Claw got lucky that time. Try a new plan!';
+      : allToysDown
+        ? unlockedCompanions.length > 2
+          ? 'All your toys ran out of energy!'
+          : 'Stinky and Pinky both ran out of energy!'
+        : `${bossName} got lucky that time. Try a new plan!`;
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
@@ -816,6 +901,12 @@ export class HudController {
       } else if (key === '2') {
         event.preventDefault();
         this.bridge.toggleCompanionInQueue('pinky');
+      } else if (key === '3') {
+        event.preventDefault();
+        const livliv = this.findCompanion(snap, 'livliv');
+        if (livliv && livliv.unlocked && livliv.diaperReady && !livliv.sittingOut) {
+          this.bridge.toggleCompanionInQueue('livliv');
+        }
       } else if (key === 'r' || key === 'R') {
         event.preventDefault();
         if (snap.canRepeatLastTurn) {

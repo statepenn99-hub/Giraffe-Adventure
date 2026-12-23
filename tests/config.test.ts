@@ -54,6 +54,7 @@ describe('config defaults & Zod schema validation', () => {
       'classic_bedroom',
       'super_stink_arena',
       'chaos_stress_test',
+      'kitchen',
     ];
     for (const id of presetIds) {
       const preset = getRoomPreset(id);
@@ -118,7 +119,7 @@ describe('config defaults & Zod schema validation', () => {
     expect(chaos.props.length).toBeGreaterThanOrEqual(50);
   });
 
-  it('configures Stinky with zero static restitution and Pinky + Bouncy Ball with positive linear bounce decay', () => {
+  it('configures Stinky with zero static restitution, Pinky + Bouncy Ball with positive linear bounce decay, and Liv Liv faster than both Stinky & Pinky', () => {
     const tuning = createDefaultTuningConfig();
 
     expect(tuning.stinky.staticRestitution).toBe(0);
@@ -129,6 +130,30 @@ describe('config defaults & Zod schema validation', () => {
 
     expect(tuning.materials.rubber.restitution).toBeGreaterThan(0.5);
     expect(tuning.materials.rubber.bounceDecayFractionOfMax).toBeGreaterThan(0);
+
+    expect(tuning.livliv.maxLaunchSpeedPx).toBeGreaterThan(tuning.stinky.maxLaunchSpeedPx);
+    expect(tuning.livliv.maxLaunchSpeedPx).toBeGreaterThan(tuning.pinky.maxLaunchSpeedPx);
+    expect(tuning.livLivDiaperChargeTurns).toBeGreaterThanOrEqual(1);
+    expect(tuning.odieMaxHp).toBeGreaterThan(tuning.drClawMaxHp);
+  });
+
+  it('includes all 7 material archetypes and Kitchen theme metadata in ROOM_PRESETS.kitchen', () => {
+    const kitchen = ROOM_PRESETS.kitchen;
+    expect(kitchen.theme).toBe('kitchen');
+    expect(kitchen.bossId).toBe('odie');
+    expect(kitchen.hasCeilingFan).toBe(false);
+    expect(kitchen.hasLitterBox).toBe(false);
+    expect(kitchen.hasBlowingCurtains).toBe(false);
+    expect(kitchen.shelves).toEqual([]);
+    expect(kitchen.desk.width).toBe(320);
+    expect(kitchen.desk.height).toBe(200);
+    expect(kitchen.desk.y + kitchen.desk.height * 0.5).toBe(FLOOR_Y);
+
+    const presentMaterials = new Set(kitchen.props.map((prop) => prop.material));
+    for (const material of ALL_SEVEN_MATERIALS) {
+      expect(presentMaterials.has(material)).toBe(true);
+    }
+    expect(presentMaterials.size).toBe(7);
   });
 
   it('configures breakable and lamp materials with shatter thresholds and effects, while solid materials stay unbreakable', () => {
@@ -158,6 +183,7 @@ describe('config defaults & Zod schema validation', () => {
       'classic_bedroom',
       'super_stink_arena',
       'chaos_stress_test',
+      'kitchen',
     ];
     const SEED_COUNT = 30;
 
@@ -344,6 +370,26 @@ describe('config defaults & Zod schema validation', () => {
               `${presetId} seed=${seed}: desk tabletop apron overlaps prop "${prop.id}"`,
             ).toBe(false);
           }
+        }
+      }
+    });
+
+    it('generates Zod-valid Kitchen rooms across 30 seeds with all 7 materials, grounded 320x200 table, and Odie metadata', () => {
+      for (let seed = 1; seed <= SEED_COUNT; seed++) {
+        const kitchen = generateRandomizedRoomPreset('kitchen', createSeededRng(seed));
+        expect(kitchen.theme).toBe('kitchen');
+        expect(kitchen.bossId).toBe('odie');
+        expect(kitchen.hasCeilingFan).toBe(false);
+        expect(kitchen.hasLitterBox).toBe(false);
+        expect(kitchen.hasBlowingCurtains).toBe(false);
+        expect(kitchen.shelves).toEqual([]);
+        expect(kitchen.desk.width).toBe(320);
+        expect(kitchen.desk.height).toBe(200);
+        expect(kitchen.desk.y + kitchen.desk.height * 0.5).toBe(FLOOR_Y);
+
+        const mats = new Set(kitchen.props.map((p) => p.material));
+        for (const material of ALL_SEVEN_MATERIALS) {
+          expect(mats.has(material), `kitchen seed=${seed} missing ${material}`).toBe(true);
         }
       }
     });

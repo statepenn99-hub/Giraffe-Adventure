@@ -64,6 +64,7 @@ import {
 } from '../types/game.ts';
 import {
   addConsumableItem,
+  advanceDiaperCharge,
   applyDamage,
   applyFanAcceleration,
   applyPersistentUpgrade,
@@ -74,6 +75,7 @@ import {
   classifyHairballHit,
   classifyLitterBitHit,
   computeBffKittenNextX,
+  computeDiaperBlastVelocity,
   computeKittenGuardJumpVelocity,
   computeKittenNextX,
   computeLevelBossHp,
@@ -90,8 +92,12 @@ import {
   getCounterMoveLabel,
   getFanSpeedMultiplier,
   getHealthBarColor,
+  getLevelDefaultPreset,
   getNextPlanningStep,
   getPrevPlanningStep,
+  isDiaperReady,
+  isInsideOdieShakeZone,
+  isLivLivUnlocked,
   pickLitterBoxEffect,
   pickRandomPowerUpDrop,
   shouldShatterProp,
@@ -133,6 +139,32 @@ const KITTEN_HOP_DURATION_SEC = 0.68;
 const KITTEN_HOP_ARC_HEIGHT_PX = 62;
 const GIRAFFE_DISPLAY_HEIGHT_PX = 156;
 const DR_CLAW_DISPLAY_HEIGHT_PX = 146;
+const ODIE_DISPLAY_HEIGHT_PX = 176;
+const LIVLIV_DISPLAY_HEIGHT_PX = 94;
+const LIVLIV_ACTION_DISPLAY_HEIGHT_PX = 102;
+const LIVLIV_DIAPER_PULL_SEC = 0.95;
+const LIVLIV_DIAPER_THROW_SEC = 1.18;
+const LIVLIV_DIAPER_RELEASE_SEC = 1.32;
+const LIVLIV_DIAPER_THROW_HOLD_SEC = 0.62;
+const IDLE_FIDGET_MIN_COOLDOWN_SEC = 3.2;
+const IDLE_FIDGET_MAX_COOLDOWN_SEC = 6.8;
+const ODIE_WAG_FIDGET_DURATION_SEC = 1.4;
+const PINKY_SNIFF_TOGGLE_SEC = 0.18;
+const ODIE_WAG_TOGGLE_SEC = 0.14;
+const DIAPER_PROJECTILE_ID = 'livliv_diaper';
+const DIAPER_PROJECTILE_RADIUS_PX = 20;
+const DIAPER_PROJECTILE_WIDTH_PX = 52;
+const DIAPER_PROJECTILE_HEIGHT_PX = 36;
+const DIAPER_PROJECTILE_SPIN_RAD_PER_SEC = 18;
+const DIAPER_PROJECTILE_LIFETIME_SEC = 4.0;
+const ODIE_BARK_WINDUP_SEC = 0.55;
+const ODIE_BARK_HOLD_SEC = 0.36;
+const SONIC_BARK_RADIUS_PX = 30;
+const SONIC_BARK_LIFETIME_SEC = 2.4;
+const ODIE_SHAKE_GRAB_SEC = 0.24;
+const ODIE_SHAKE_HIT_TIMES = [0.45, 0.95, 1.45] as const;
+const ODIE_SHAKE_DROP_SEC = 1.85;
+const ODIE_SHAKE_END_SEC = 2.05;
 const KITTEN_DISPLAY_HEIGHT_PX = 48;
 const KITTEN_SWIPE_DISPLAY_HEIGHT_PX = 58;
 const KITTEN_BFF_DISPLAY_HEIGHT_PX = 54;
@@ -365,9 +397,78 @@ interface HpBarVisual {
 
 type GiraffePose = 'idle' | 'kick' | 'hammer';
 type DrClawPose = 'idle' | 'cough' | 'spit';
+type OdiePose = 'idle' | 'bark' | 'shake_stinky' | 'shake_pinky' | 'shake_livliv';
+type LivLivPose = 'idle' | 'diaper_pull' | 'throw';
+
+type IdleFidgetId = 'giraffe' | 'stinky' | 'pinky' | 'livliv' | 'boss';
+
+interface IdleFidgetState {
+  active: boolean;
+  cooldownSec: number;
+  activeElapsedSec: number;
+  durationSec: number;
+  lastToggleStep: number;
+}
+
+const IDLE_FIDGET_DURATIONS_SEC: Record<IdleFidgetId, number> = {
+  giraffe: 1.45,
+  stinky: 1.55,
+  pinky: 1.3,
+  livliv: 1.75,
+  boss: 1.75,
+};
+
+function randomIdleFidgetCooldownSec(): number {
+  return (
+    IDLE_FIDGET_MIN_COOLDOWN_SEC +
+    Math.random() * (IDLE_FIDGET_MAX_COOLDOWN_SEC - IDLE_FIDGET_MIN_COOLDOWN_SEC)
+  );
+}
+
+function createInitialIdleFidgets(): Record<IdleFidgetId, IdleFidgetState> {
+  // Staggered initial cooldowns (1.2s..4.5s) so characters naturally animate one after another
+  const jitter = () => Math.random() * 0.45;
+  return {
+    giraffe: {
+      active: false,
+      cooldownSec: 1.25 + jitter(),
+      activeElapsedSec: 0,
+      durationSec: IDLE_FIDGET_DURATIONS_SEC.giraffe,
+      lastToggleStep: -1,
+    },
+    boss: {
+      active: false,
+      cooldownSec: 1.95 + jitter(),
+      activeElapsedSec: 0,
+      durationSec: IDLE_FIDGET_DURATIONS_SEC.boss,
+      lastToggleStep: -1,
+    },
+    stinky: {
+      active: false,
+      cooldownSec: 2.65 + jitter(),
+      activeElapsedSec: 0,
+      durationSec: IDLE_FIDGET_DURATIONS_SEC.stinky,
+      lastToggleStep: -1,
+    },
+    pinky: {
+      active: false,
+      cooldownSec: 3.35 + jitter(),
+      activeElapsedSec: 0,
+      durationSec: IDLE_FIDGET_DURATIONS_SEC.pinky,
+      lastToggleStep: -1,
+    },
+    livliv: {
+      active: false,
+      cooldownSec: 4.0 + jitter(),
+      activeElapsedSec: 0,
+      durationSec: IDLE_FIDGET_DURATIONS_SEC.livliv,
+      lastToggleStep: -1,
+    },
+  };
+}
 
 interface ActiveLaunchAnim {
-  kind: 'pinky_kick' | 'stinky_hammer';
+  kind: 'pinky_kick' | 'stinky_hammer' | 'livliv_diaper';
   compId: CompanionId;
   elapsed: number;
   startPos: Vec2;
@@ -376,6 +477,34 @@ interface ActiveLaunchAnim {
   curled: boolean;
   balled: boolean;
   spinSwooshCount: number;
+  diaperPulled?: boolean;
+  diaperThrowTriggered?: boolean;
+  diaperPuffCount?: number;
+}
+
+interface DiaperProjectileRuntime {
+  id: string;
+  container: Phaser.GameObjects.Container;
+  sprite: Phaser.GameObjects.Image | null;
+  exploded: boolean;
+  lifeLeft: number;
+}
+
+interface SonicBarkRuntime {
+  id: string;
+  container: Phaser.GameObjects.Container;
+  graphics: Phaser.GameObjects.Graphics;
+  elapsed: number;
+  lifeLeft: number;
+  destroyed: boolean;
+}
+
+interface OdieShakeRuntime {
+  compId: CompanionId;
+  elapsed: number;
+  grabbed: boolean;
+  shakesApplied: number;
+  dropped: boolean;
 }
 
 interface CompanionRuntime {
@@ -523,6 +652,7 @@ function mergeTuning(
     ...patch,
     stinky: patch.stinky ? { ...base.stinky, ...patch.stinky } : { ...base.stinky },
     pinky: patch.pinky ? { ...base.pinky, ...patch.pinky } : { ...base.pinky },
+    livliv: patch.livliv ? { ...base.livliv, ...patch.livliv } : { ...base.livliv },
     materials: nextMaterials,
   };
 }
@@ -534,13 +664,19 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
   const giraffeMaxHp = tuning.giraffeMaxHp + stats.maxHpBonus;
   const stinkyMaxHp = tuning.stinky.maxHp + stats.maxHpBonus;
   const pinkyMaxHp = tuning.pinky.maxHp + stats.maxHpBonus;
-  const bossMaxHp = computeLevelBossHp(tuning.drClawMaxHp, saved.levelNumber);
+  const livlivMaxHp = tuning.livliv.maxHp + stats.maxHpBonus;
+  const roomTheme = preset.theme ?? 'bedroom';
+  const bossId = preset.bossId ?? 'dr_claw';
+  const bossName = bossId === 'odie' ? 'Odie' : 'Dr. Claw';
+  const baseBossHp = bossId === 'odie' ? tuning.odieMaxHp : tuning.drClawMaxHp;
+  const bossMaxHp = computeLevelBossHp(baseBossHp, saved.levelNumber);
+  const livLivUnlocked = isLivLivUnlocked(saved.levelNumber, tuning.roomPreset);
 
   const targets: TargetInfo[] = [
     {
       id: 'dr_claw',
-      label: 'Dr. Claw',
-      icon: '😼',
+      label: bossName,
+      icon: bossId === 'odie' ? '🐶' : '😼',
       kind: 'boss',
       x: preset.drClawPos.x,
       y: preset.drClawPos.y,
@@ -594,6 +730,7 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
       cssColor: tuning.stinky.cssColor,
       hp: stinkyMaxHp,
       maxHp: stinkyMaxHp,
+      unlocked: true,
       sittingOut: false,
       poisonTurnsLeft: 0,
       activeOnField: false,
@@ -610,6 +747,28 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
       cssColor: tuning.pinky.cssColor,
       hp: pinkyMaxHp,
       maxHp: pinkyMaxHp,
+      unlocked: true,
+      sittingOut: false,
+      poisonTurnsLeft: 0,
+      activeOnField: false,
+      hoppingBack: false,
+      queuedIndex: -1,
+      targetId: 'dr_claw',
+      arcValue: DEFAULT_ARC_VALUE,
+      powerValue: DEFAULT_POWER_VALUE,
+    },
+    {
+      id: 'livliv',
+      name: tuning.livliv.name,
+      icon: tuning.livliv.icon,
+      cssColor: tuning.livliv.cssColor,
+      hp: livlivMaxHp,
+      maxHp: livlivMaxHp,
+      unlocked: livLivUnlocked,
+      isArtillery: true,
+      diaperCharge: 0,
+      diaperMaxCharge: tuning.livLivDiaperChargeTurns,
+      diaperReady: false,
       sittingOut: false,
       poisonTurnsLeft: 0,
       activeOnField: false,
@@ -629,6 +788,9 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
     statusIcon: '🦒',
     giraffeHp: giraffeMaxHp,
     giraffeMaxHp,
+    bossId,
+    bossName,
+    roomTheme,
     drClawHp: bossMaxHp,
     drClawMaxHp: bossMaxHp,
     drClawStunnedTurns: 0,
@@ -811,6 +973,10 @@ export class GiraffeGameController implements GameCommandBridge {
     this.scene?.useConsumable(id);
   }
 
+  public fillLivLivDiaper(): void {
+    this.scene?.fillLivLivDiaper();
+  }
+
   public grantTestInventory(): void {
     this.scene?.grantTestInventory();
   }
@@ -905,10 +1071,27 @@ export class BedroomScene extends Phaser.Scene {
   private drClawBaseScaleX = 1;
   private drClawBaseScaleY = 1;
   private drClawPose: DrClawPose = 'idle';
+  private odiePose: OdiePose = 'idle';
   private drClawPoseTimer = 0;
   private drClawHpBar: HpBarVisual | null = null;
   private drClawStunBadge: Phaser.GameObjects.Text | null = null;
+  private odieMatSprite: Phaser.GameObjects.Image | null = null;
+  private odieMatFallback: Phaser.GameObjects.Graphics | null = null;
+  private odieShakeFxGraphics: Phaser.GameObjects.Graphics | null = null;
+  private idleFidgets: Record<IdleFidgetId, IdleFidgetState> =
+    createInitialIdleFidgets();
+  private odieBarkPendingFire = false;
+  private odieBarkWindupLeft = 0;
+  private activeSonicBark: SonicBarkRuntime | null = null;
+  private activeOdieShake: OdieShakeRuntime | null = null;
   private activeLaunchAnim: ActiveLaunchAnim | null = null;
+
+  private livLivDiaperCharge = 0;
+  private livLivPose: LivLivPose = 'idle';
+  private livLivPoseTimer = 0;
+  private livLivStinkWavesGraphics: Phaser.GameObjects.Graphics | null = null;
+  private livLivReadyBadge: Phaser.GameObjects.Text | null = null;
+  private activeDiaperProjectile: DiaperProjectileRuntime | null = null;
 
   private fanContainer: Phaser.GameObjects.Container | null = null;
   private fanAuraGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -966,16 +1149,32 @@ export class BedroomScene extends Phaser.Scene {
 
   public preload(): void {
     this.load.image('bg_bedroom', '/assets/bg-bedroom.jpg');
+    this.load.image('bg_kitchen', '/assets/bg-kitchen.jpg');
     this.load.image('giraffe', '/assets/sprites/giraffe.png');
     this.load.image('giraffe_kick', '/assets/sprites/giraffe_kick.png');
     this.load.image('giraffe_hammer', '/assets/sprites/giraffe_hammer.png');
+    this.load.image('giraffe_idle_scratch', '/assets/sprites/giraffe_idle_scratch.png');
     this.load.image('stinky', '/assets/sprites/stinky.png');
+    this.load.image('stinky_idle_yawn', '/assets/sprites/stinky_idle_yawn.png');
     this.load.image('pinky', '/assets/sprites/pinky.png');
     this.load.image('pinky_curl', '/assets/sprites/pinky_curl.png');
     this.load.image('pinky_ball', '/assets/sprites/pinky_ball.png');
+    this.load.image('pinky_idle_sniff', '/assets/sprites/pinky_idle_sniff.png');
+    this.load.image('livliv', '/assets/sprites/livliv.png');
+    this.load.image('livliv_diaper_pull', '/assets/sprites/livliv_diaper_pull.png');
+    this.load.image('livliv_throw', '/assets/sprites/livliv_throw.png');
+    this.load.image('livliv_idle_thumb', '/assets/sprites/livliv_idle_thumb.png');
+    this.load.image('diaper_projectile', '/assets/sprites/diaper_projectile.png');
     this.load.image('dr_claw', '/assets/sprites/dr_claw.png');
     this.load.image('dr_claw_cough', '/assets/sprites/dr_claw_cough.png');
     this.load.image('dr_claw_spit', '/assets/sprites/dr_claw_spit.png');
+    this.load.image('dr_claw_idle_lick', '/assets/sprites/dr_claw_idle_lick.png');
+    this.load.image('odie', '/assets/sprites/odie.png');
+    this.load.image('odie_bark', '/assets/sprites/odie_bark.png');
+    this.load.image('odie_idle_wag', '/assets/sprites/odie_idle_wag.png');
+    this.load.image('odie_shake_stinky', '/assets/sprites/odie_shake_stinky.png');
+    this.load.image('odie_shake_pinky', '/assets/sprites/odie_shake_pinky.png');
+    this.load.image('odie_shake_livliv', '/assets/sprites/odie_shake_livliv.png');
     this.load.image('kitten', '/assets/sprites/kitten.png');
     this.load.image('kitten_swipe', '/assets/sprites/kitten_swipe.png');
     this.load.image('kitten_bff', '/assets/sprites/kitten_bff.png');
@@ -989,10 +1188,20 @@ export class BedroomScene extends Phaser.Scene {
     this.load.image('prop_heart_jar', '/assets/sprites/prop_heart_jar.png');
     this.load.image('prop_gift_box', '/assets/sprites/prop_gift_box.png');
     this.load.image('prop_lamp', '/assets/sprites/prop_lamp.png');
+    this.load.image('prop_kitchen_toaster', '/assets/sprites/prop_kitchen_toaster.png');
+    this.load.image('prop_kitchen_cookie_jar', '/assets/sprites/prop_kitchen_cookie_jar.png');
+    this.load.image('prop_kitchen_milk', '/assets/sprites/prop_kitchen_milk.png');
+    this.load.image('prop_kitchen_stockpot', '/assets/sprites/prop_kitchen_stockpot.png');
+    this.load.image('prop_kitchen_cutting_board', '/assets/sprites/prop_kitchen_cutting_board.png');
+    this.load.image('prop_kitchen_oven_mitt', '/assets/sprites/prop_kitchen_oven_mitt.png');
+    this.load.image('prop_kitchen_tennis_ball', '/assets/sprites/prop_kitchen_tennis_ball.png');
+    this.load.image('prop_kitchen_cereal', '/assets/sprites/prop_kitchen_cereal.png');
     this.load.image('fixture_fan', '/assets/sprites/fixture_fan.png');
     this.load.image('fixture_switch', '/assets/sprites/fixture_switch.png');
     this.load.image('fixture_litter_box', '/assets/sprites/fixture_litter_box.png');
     this.load.image('fixture_desk', '/assets/sprites/fixture_desk.png');
+    this.load.image('kitchen_table', '/assets/sprites/kitchen_table.png');
+    this.load.image('fixture_kitchen_mat', '/assets/sprites/fixture_kitchen_mat.png');
   }
 
   public create(): void {
@@ -1044,6 +1253,8 @@ export class BedroomScene extends Phaser.Scene {
     this.updateFanAnimation(dt);
     this.updateCurtainAnimation(dt);
     this.updateLitterBoxStinkVisuals();
+    this.updateLivLivStinkWaves();
+    this.updateActiveDiaperProjectile(dt);
 
     switch (this.phase) {
       case 'player_setup':
@@ -1068,7 +1279,7 @@ export class BedroomScene extends Phaser.Scene {
         break;
     }
 
-    this.updateLivingBreathing();
+    this.updateIdleFidgets(rawDt);
     this.drawAimOverlays();
 
     this.snapshotEmitCooldown -= rawDt;
@@ -1101,6 +1312,12 @@ export class BedroomScene extends Phaser.Scene {
     }
     const comp = this.companions.get(id);
     if (!comp) {
+      return;
+    }
+    if (
+      id === 'livliv' &&
+      (!this.isLivLivCurrentlyUnlocked() || !this.isLivLivDiaperReady())
+    ) {
       return;
     }
 
@@ -1388,7 +1605,16 @@ export class BedroomScene extends Phaser.Scene {
     }
     const validQueue = this.launchQueue.filter((id) => {
       const comp = this.companions.get(id);
-      return comp !== undefined && !comp.sittingOut;
+      if (!comp || comp.sittingOut) {
+        return false;
+      }
+      if (
+        id === 'livliv' &&
+        (!this.isLivLivCurrentlyUnlocked() || !this.isLivLivDiaperReady())
+      ) {
+        return false;
+      }
+      return true;
     });
     if (validQueue.length === 0) {
       return;
@@ -1439,7 +1665,16 @@ export class BedroomScene extends Phaser.Scene {
 
     const availableQueue = this.lastTurnMemory.queue.filter((id) => {
       const comp = this.companions.get(id);
-      return comp !== undefined && !comp.sittingOut;
+      if (!comp || comp.sittingOut) {
+        return false;
+      }
+      if (
+        id === 'livliv' &&
+        (!this.isLivLivCurrentlyUnlocked() || !this.isLivLivDiaperReady())
+      ) {
+        return false;
+      }
+      return true;
     });
     if (availableQueue.length === 0) {
       return;
@@ -1477,11 +1712,18 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     const available: CompanionId[] = [];
-    for (const id of ['stinky', 'pinky'] as const) {
+    for (const id of ['stinky', 'pinky', 'livliv'] as const) {
       const comp = this.companions.get(id);
-      if (comp && !comp.sittingOut) {
-        available.push(id);
+      if (!comp || comp.sittingOut) {
+        continue;
       }
+      if (
+        id === 'livliv' &&
+        (!this.isLivLivCurrentlyUnlocked() || !this.isLivLivDiaperReady())
+      ) {
+        continue;
+      }
+      available.push(id);
     }
     if (available.length === 0) {
       return;
@@ -1553,6 +1795,11 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     this.activeModifiers = createEmptyTurnModifiers();
+    this.tuning = {
+      ...this.tuning,
+      roomPreset: getLevelDefaultPreset(this.levelNumber),
+    };
+    this.bridge.syncTuningFromScene(this.tuning);
     this.persistProgress();
     this.rebuildBattle(true);
     this.sfx.playPowerUp();
@@ -1760,7 +2007,7 @@ export class BedroomScene extends Phaser.Scene {
           meta.accentHex,
           meta.glowHex,
         );
-        this.pushLog('❄️ Freeze Ray froze Dr. Claw & all kittens!');
+        this.pushLog(`❄️ Freeze Ray froze ${this.getBossName()} & all kittens!`);
         break;
 
       case 'weak_enemies':
@@ -2162,6 +2409,33 @@ export class BedroomScene extends Phaser.Scene {
     });
   }
 
+  public fillLivLivDiaper(): void {
+    this.livLivDiaperCharge = Math.max(
+      1,
+      Math.floor(this.tuning.livLivDiaperChargeTurns),
+    );
+    const livliv = this.companions.get('livliv');
+    if (livliv) {
+      this.spawnBurstRing(
+        livliv.container.x,
+        livliv.container.y - 16,
+        56,
+        0xbef264,
+        0x65a30d,
+      );
+      this.spawnFloatingText(
+        livliv.container.x,
+        livliv.container.y - 68,
+        '💨 DIAPER FULL!',
+        '#65a30d',
+        22,
+      );
+    }
+    this.sfx.playDiaperPull();
+    this.pushLog("👶 Liv Liv's Dirty Diaper is FULL and ready to blast!");
+    this.emitSnapshot();
+  }
+
   public grantTestInventory(): void {
     this.upgrades = applyPersistentUpgrade(this.upgrades, 'damage_boost');
     this.upgrades = applyPersistentUpgrade(this.upgrades, 'velocity_boost');
@@ -2203,6 +2477,8 @@ export class BedroomScene extends Phaser.Scene {
     const prevGravity = this.tuning.gravityY;
     const prevGiraffeMax = this.tuning.giraffeMaxHp;
     const prevClawMax = this.tuning.drClawMaxHp;
+    const prevOdieMax = this.tuning.odieMaxHp;
+    const prevOdieRadius = this.tuning.odieShakeRadiusPx;
 
     this.tuning = mergeTuning(this.tuning, patch);
     this.bridge.syncTuningFromScene(this.tuning);
@@ -2220,12 +2496,18 @@ export class BedroomScene extends Phaser.Scene {
       this.giraffeHp = clamp(this.giraffeHp, 0, this.getEffectiveGiraffeMaxHp());
       this.updateGiraffeHpBar();
     }
-    if (this.tuning.drClawMaxHp !== prevClawMax) {
+    if (
+      this.tuning.drClawMaxHp !== prevClawMax ||
+      this.tuning.odieMaxHp !== prevOdieMax
+    ) {
       this.drClawHp = clamp(this.drClawHp, 0, this.getEffectiveDrClawMaxHp());
       this.updateDrClawHpBar();
     }
+    if (this.isOdieBoss() && this.tuning.odieShakeRadiusPx !== prevOdieRadius) {
+      this.updateOdieKitchenMat();
+    }
 
-    for (const id of ['stinky', 'pinky'] as const) {
+    for (const id of ['stinky', 'pinky', 'livliv'] as const) {
       const comp = this.companions.get(id);
       const cfg = this.getCompanionConfig(id);
       if (comp) {
@@ -2278,9 +2560,36 @@ export class BedroomScene extends Phaser.Scene {
     this.drClawBaseScaleX = 1;
     this.drClawBaseScaleY = 1;
     this.drClawPose = 'idle';
+    this.odiePose = 'idle';
     this.drClawPoseTimer = 0;
     this.drClawHpBar = null;
     this.drClawStunBadge = null;
+
+    this.odieMatSprite?.destroy();
+    this.odieMatSprite = null;
+    this.odieMatFallback?.destroy();
+    this.odieMatFallback = null;
+    this.odieShakeFxGraphics?.destroy();
+    this.odieShakeFxGraphics = null;
+    this.idleFidgets = createInitialIdleFidgets();
+    this.odieBarkPendingFire = false;
+    this.odieBarkWindupLeft = 0;
+    this.activeOdieShake = null;
+
+    if (this.activeSonicBark) {
+      this.activeSonicBark.container.destroy(true);
+      this.activeSonicBark = null;
+    }
+
+    if (this.activeDiaperProjectile) {
+      this.activeDiaperProjectile.container.destroy(true);
+      this.activeDiaperProjectile = null;
+    }
+
+    this.livLivPose = 'idle';
+    this.livLivPoseTimer = 0;
+    this.livLivStinkWavesGraphics = null;
+    this.livLivReadyBadge = null;
 
     this.activeLaunchAnim = null;
     this.hairballCoughStage = 0;
@@ -2377,6 +2686,7 @@ export class BedroomScene extends Phaser.Scene {
     const effectiveClawMax = this.getEffectiveDrClawMaxHp();
     const effectiveStinkyMax = this.getEffectiveCompanionMaxHp('stinky');
     const effectivePinkyMax = this.getEffectiveCompanionMaxHp('pinky');
+    const effectiveLivLivMax = this.getEffectiveCompanionMaxHp('livliv');
 
     const preservedGiraffeHp = fullReset ? effectiveGiraffeMax : this.giraffeHp;
     const preservedClawHp = fullReset ? effectiveClawMax : this.drClawHp;
@@ -2402,6 +2712,15 @@ export class BedroomScene extends Phaser.Scene {
           ? 0
           : (this.companions.get('pinky')?.poisonTurnsLeft ?? 0),
       },
+      livliv: {
+        hp: fullReset
+          ? effectiveLivLivMax
+          : (this.companions.get('livliv')?.hp ?? effectiveLivLivMax),
+        sittingOut: fullReset ? false : (this.companions.get('livliv')?.sittingOut ?? false),
+        poisonTurnsLeft: fullReset
+          ? 0
+          : (this.companions.get('livliv')?.poisonTurnsLeft ?? 0),
+      },
     };
 
     this.teardownWorld();
@@ -2409,6 +2728,8 @@ export class BedroomScene extends Phaser.Scene {
     this.preset = this.tuning.randomizeRoomLayout
       ? generateRandomizedRoomPreset(this.tuning.roomPreset)
       : getRoomPreset(this.tuning.roomPreset);
+    const effectiveBossMax = this.getEffectiveDrClawMaxHp();
+    const nextBossHp = fullReset ? effectiveBossMax : preservedClawHp;
     this.physicsWorld = new PhysicsWorld(
       this.tuning.gravityY,
       this.tuning.pixelsPerMeter,
@@ -2431,6 +2752,9 @@ export class BedroomScene extends Phaser.Scene {
     this.hairballPendingFire = false;
     this.hairballWindupLeft = 0;
     this.hairballCoughStage = 0;
+    this.odieBarkPendingFire = false;
+    this.odieBarkWindupLeft = 0;
+    this.activeOdieShake = null;
     this.activeLaunchAnim = null;
     this.launchQueue = [];
     this.activeAimCompanion = null;
@@ -2439,27 +2763,58 @@ export class BedroomScene extends Phaser.Scene {
     if (fullReset) {
       this.turnNumber = 1;
       this.drClawStunnedTurns = 0;
+      this.livLivDiaperCharge = 0;
       this.lastTurnMemory = null;
       this.activeModifiers = createEmptyTurnModifiers();
       this.eventLog = [];
       this.pushLog(`🏠 Level ${this.levelNumber} — ${this.preset.name}!`);
     } else {
-      this.pushLog('🧹 Reset bedroom props!');
+      this.pushLog(
+        this.isKitchenTheme() ? '🧹 Reset kitchen props!' : '🧹 Reset bedroom props!',
+      );
     }
 
     this.giraffeHp = clamp(preservedGiraffeHp, 1, effectiveGiraffeMax);
-    this.drClawHp = clamp(preservedClawHp, 1, effectiveClawMax);
+    this.drClawHp = clamp(nextBossHp, 1, effectiveBossMax);
 
     this.drawBedroomBackground();
     this.createRoomBoundsAndShelves();
     this.createBedroomDesk();
-    this.createWindowCurtain();
-    this.createCeilingFanAndSwitch();
-    this.createLitterBox();
+    if (this.preset.hasBlowingCurtains !== false) {
+      this.createWindowCurtain();
+    }
+    if (this.preset.hasCeilingFan !== false) {
+      this.createCeilingFanAndSwitch();
+    }
+    if (this.preset.hasLitterBox !== false) {
+      this.createLitterBox();
+    }
     this.createGiraffe();
     this.createDrClaw();
     this.createCompanions(preservedCompHp);
     this.createRoomProps();
+
+    // Charge Liv Liv's Diaper Blast (+1 per completed turn when unlocked & awake!)
+    if (this.isLivLivCurrentlyUnlocked()) {
+      const livliv = this.companions.get('livliv');
+      if (livliv && !livliv.sittingOut) {
+        const wasReady = this.isLivLivDiaperReady();
+        this.livLivDiaperCharge = advanceDiaperCharge(
+          this.livLivDiaperCharge,
+          this.tuning.livLivDiaperChargeTurns,
+        );
+        if (!wasReady && this.isLivLivDiaperReady()) {
+          this.spawnFloatingText(
+            livliv.restPos.x,
+            livliv.restPos.y - 78,
+            '💨 DIAPER READY!',
+            '#65a30d',
+            22,
+          );
+          this.pushLog('💨 Liv Liv\'s Dirty Diaper is fully charged and READY!');
+        }
+      }
+    }
 
     this.ensureDefaultTargetSelected();
     this.updateSetupBanner();
@@ -2476,16 +2831,17 @@ export class BedroomScene extends Phaser.Scene {
     }
     g.clear();
 
-    if (this.textures.exists('bg_bedroom')) {
+    const bgKey = this.isKitchenTheme() ? 'bg_kitchen' : 'bg_bedroom';
+    if (this.textures.exists(bgKey)) {
       this.bgImage = this.add
-        .image(WORLD_WIDTH * 0.5, WORLD_HEIGHT * 0.5, 'bg_bedroom')
+        .image(WORLD_WIDTH * 0.5, WORLD_HEIGHT * 0.5, bgKey)
         .setDisplaySize(WORLD_WIDTH, WORLD_HEIGHT)
         .setDepth(DEPTH_BG);
     } else {
-      // Safe fallback bedroom fill if texture ever fails to load
-      g.fillStyle(0xdff2ff, 1);
+      // Safe fallback room fill if texture ever fails to load
+      g.fillStyle(this.isKitchenTheme() ? 0xfef9c3 : 0xdff2ff, 1);
       g.fillRect(0, 0, WORLD_WIDTH, FLOOR_Y);
-      g.fillStyle(0xd6a676, 1);
+      g.fillStyle(this.isKitchenTheme() ? 0xe2e8f0 : 0xd6a676, 1);
       g.fillRect(0, FLOOR_Y, WORLD_WIDTH, WORLD_HEIGHT - FLOOR_Y);
     }
 
@@ -2513,6 +2869,9 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     // Thick hand-drawn Sharpie dashed conduit wire from Wall Switch along ceiling to Ceiling Fan
+    if (this.preset.hasCeilingFan === false) {
+      return;
+    }
     const fan = this.preset.ceilingFan;
     const sw = this.preset.wallSwitch;
     const wireY = 18;
@@ -2641,9 +3000,10 @@ export class BedroomScene extends Phaser.Scene {
       .container(desk.x, desk.y)
       .setDepth(DEPTH_ENTITIES - 1);
 
-    if (this.textures.exists('fixture_desk')) {
+    const tableKey = this.isKitchenTheme() ? 'kitchen_table' : 'fixture_desk';
+    if (this.textures.exists(tableKey)) {
       const sprite = this.add
-        .image(0, 0, 'fixture_desk')
+        .image(0, 0, tableKey)
         .setOrigin(0.5, 0.5)
         .setDisplaySize(desk.width + 6, desk.height + 6);
       container.add(sprite);
@@ -3040,6 +3400,9 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   private updateCurtainAnimation(dt: number): void {
+    if (this.preset.hasBlowingCurtains === false) {
+      return;
+    }
     const prevPhase = this.curtainWind.phase;
     this.curtainWind = stepCurtainWindState(this.curtainWind, dt);
 
@@ -3609,6 +3972,9 @@ export class BedroomScene extends Phaser.Scene {
 
   private setGiraffePose(pose: GiraffePose): void {
     this.giraffePose = pose;
+    if (pose !== 'idle') {
+      this.cancelIdleFidget('giraffe', false);
+    }
     if (!this.giraffeSprite) {
       return;
     }
@@ -3624,6 +3990,8 @@ export class BedroomScene extends Phaser.Scene {
       this.giraffeBaseScaleX = this.giraffeSprite.scaleX;
       this.giraffeBaseScaleY = this.giraffeSprite.scaleY;
     }
+    this.giraffeSprite.setRotation(0);
+    this.giraffeSprite.setPosition(0, 0);
     if (pose === 'idle') {
       this.giraffeSprite.setFlipX(false);
       this.giraffeSprite.setScale(this.giraffeBaseScaleX, this.giraffeBaseScaleY);
@@ -3639,8 +4007,9 @@ export class BedroomScene extends Phaser.Scene {
 
   private createDrClaw(): void {
     const { x, y } = this.preset.drClawPos;
-    const width = 94;
-    const height = 128;
+    const isOdie = this.isOdieBoss();
+    const width = isOdie ? 110 : 94;
+    const height = isOdie ? 154 : 128;
 
     this.physicsWorld?.createStaticBox(
       { id: 'dr_claw', kind: 'boss', isStatic: true },
@@ -3660,24 +4029,27 @@ export class BedroomScene extends Phaser.Scene {
     const children: Phaser.GameObjects.GameObject[] = [];
     let sprite: Phaser.GameObjects.Image | null = null;
 
-    if (this.textures.exists('dr_claw')) {
-      sprite = this.add.image(0, 0, 'dr_claw').setOrigin(0.5, 0.5);
-      this.scaleImageToHeight(sprite, DR_CLAW_DISPLAY_HEIGHT_PX);
+    const bossKey = isOdie ? 'odie' : 'dr_claw';
+    const bossDisplayH = isOdie ? ODIE_DISPLAY_HEIGHT_PX : DR_CLAW_DISPLAY_HEIGHT_PX;
+
+    if (this.textures.exists(bossKey)) {
+      sprite = this.add.image(0, 0, bossKey).setOrigin(0.5, 0.5);
+      this.scaleImageToHeight(sprite, bossDisplayH);
       this.drClawBaseScaleX = sprite.scaleX;
       this.drClawBaseScaleY = sprite.scaleY;
       children.push(sprite);
     } else {
       const g = this.add.graphics();
-      g.fillStyle(0x7c3aed, 1);
-      g.fillRoundedRect(-46, -62, 92, 124, 24);
-      g.lineStyle(4, 0x3b0764, 1);
-      g.strokeRoundedRect(-46, -62, 92, 124, 24);
+      g.fillStyle(isOdie ? 0xb45309 : 0x7c3aed, 1);
+      g.fillRoundedRect(-width * 0.5, -height * 0.5, width, height, 24);
+      g.lineStyle(4, isOdie ? 0x451a03 : 0x3b0764, 1);
+      g.strokeRoundedRect(-width * 0.5, -height * 0.5, width, height, 24);
       children.push(g);
     }
 
-    const hpBar = this.createHpBar(96, -88);
+    const hpBar = this.createHpBar(isOdie ? 110 : 96, isOdie ? -104 : -88);
     const stunBadge = this.add
-      .text(0, -108, '⚡ STUNNED!', {
+      .text(0, isOdie ? -124 : -108, '⚡ STUNNED!', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '14px',
         fontStyle: 'bold',
@@ -3701,14 +4073,107 @@ export class BedroomScene extends Phaser.Scene {
     this.drClawContainer = container;
     this.drClawSprite = sprite;
     this.drClawPose = 'idle';
+    this.odiePose = 'idle';
     this.drClawPoseTimer = 0;
     this.drClawHpBar = hpBar;
     this.drClawStunBadge = stunBadge;
     this.updateDrClawHpBar();
+
+    if (isOdie) {
+      this.updateOdieKitchenMat();
+      this.odieShakeFxGraphics = this.add
+        .graphics()
+        .setDepth(DEPTH_EFFECTS_FRONT + 2);
+    }
+  }
+
+  private updateOdieKitchenMat(): void {
+    this.odieMatSprite?.destroy();
+    this.odieMatSprite = null;
+    this.odieMatFallback?.destroy();
+    this.odieMatFallback = null;
+
+    if (!this.isOdieBoss()) {
+      return;
+    }
+
+    const odiePos = this.preset.drClawPos;
+    const matLeftX = clamp(
+      odiePos.x - this.tuning.odieShakeRadiusPx,
+      420,
+      odiePos.x - 100,
+    );
+    const matRightX = Math.min(WORLD_WIDTH - 32, odiePos.x + 36);
+    const matWidth = Math.max(140, matRightX - matLeftX);
+    const matCenterX = (matLeftX + matRightX) * 0.5;
+    const matY = FLOOR_Y - 6;
+
+    if (this.textures.exists('fixture_kitchen_mat')) {
+      this.odieMatSprite = this.add
+        .image(matCenterX, matY, 'fixture_kitchen_mat')
+        .setOrigin(0.5, 0.5)
+        .setDisplaySize(matWidth, 62)
+        .setDepth(DEPTH_BG + 2);
+    } else {
+      const g = this.add.graphics().setDepth(DEPTH_BG + 2);
+      g.fillStyle(0xfdba74, 0.92);
+      g.fillRoundedRect(matLeftX, matY - 20, matWidth, 40, 10);
+      g.lineStyle(4, 0x111827, 1);
+      g.strokeRoundedRect(matLeftX, matY - 20, matWidth, 40, 10);
+      this.odieMatFallback = g;
+    }
+  }
+
+  private setOdiePose(pose: OdiePose): void {
+    this.odiePose = pose;
+    if (pose !== 'idle') {
+      this.cancelIdleFidget('boss', false);
+    }
+    if (!this.drClawSprite || !this.isOdieBoss()) {
+      return;
+    }
+    const key =
+      pose === 'bark'
+        ? 'odie_bark'
+        : pose === 'shake_stinky'
+          ? 'odie_shake_stinky'
+          : pose === 'shake_pinky'
+            ? 'odie_shake_pinky'
+            : pose === 'shake_livliv'
+              ? 'odie_shake_livliv'
+              : 'odie';
+    if (this.textures.exists(key)) {
+      this.drClawSprite.setTexture(key);
+      this.scaleImageToHeight(this.drClawSprite, ODIE_DISPLAY_HEIGHT_PX);
+      this.drClawBaseScaleX = this.drClawSprite.scaleX;
+      this.drClawBaseScaleY = this.drClawSprite.scaleY;
+    }
+    this.drClawSprite.setPosition(0, 0);
+    if (pose === 'idle') {
+      this.drClawSprite.setFlipX(false);
+      this.drClawSprite.setRotation(0);
+      this.drClawSprite.setScale(this.drClawBaseScaleX, this.drClawBaseScaleY);
+      if (this.drClawContainer) {
+        this.drClawContainer.setPosition(
+          this.preset.drClawPos.x,
+          this.preset.drClawPos.y,
+        );
+        this.drClawContainer.setRotation(0);
+      }
+    }
   }
 
   private setDrClawPose(pose: DrClawPose): void {
+    if (this.isOdieBoss()) {
+      if (pose === 'idle') {
+        this.setOdiePose('idle');
+      }
+      return;
+    }
     this.drClawPose = pose;
+    if (pose !== 'idle') {
+      this.cancelIdleFidget('boss', false);
+    }
     if (!this.drClawSprite) {
       return;
     }
@@ -3724,6 +4189,8 @@ export class BedroomScene extends Phaser.Scene {
       this.drClawBaseScaleX = this.drClawSprite.scaleX;
       this.drClawBaseScaleY = this.drClawSprite.scaleY;
     }
+    this.drClawSprite.setRotation(0);
+    this.drClawSprite.setPosition(0, 0);
     if (pose === 'idle') {
       this.drClawSprite.setScale(this.drClawBaseScaleX, this.drClawBaseScaleY);
       if (this.drClawContainer) {
@@ -3733,6 +4200,83 @@ export class BedroomScene extends Phaser.Scene {
         );
         this.drClawContainer.setRotation(0);
       }
+    }
+  }
+
+  private setLivLivPose(pose: LivLivPose): void {
+    this.livLivPose = pose;
+    if (pose !== 'idle') {
+      this.cancelIdleFidget('livliv', false);
+    }
+    const livliv = this.companions.get('livliv');
+    if (!livliv || !livliv.sprite) {
+      return;
+    }
+    const key =
+      pose === 'diaper_pull'
+        ? 'livliv_diaper_pull'
+        : pose === 'throw'
+          ? 'livliv_throw'
+          : 'livliv';
+    const targetH =
+      pose === 'idle'
+        ? LIVLIV_DISPLAY_HEIGHT_PX
+        : LIVLIV_ACTION_DISPLAY_HEIGHT_PX;
+    if (this.textures.exists(key)) {
+      livliv.sprite.setTexture(key);
+      this.scaleImageToHeight(livliv.sprite, targetH);
+      livliv.baseSpriteScaleX = livliv.sprite.scaleX;
+      livliv.baseSpriteScaleY = livliv.sprite.scaleY;
+    }
+    livliv.sprite.setRotation(0);
+    livliv.sprite.setPosition(0, 0);
+    if (pose === 'idle') {
+      livliv.sprite.setScale(livliv.baseSpriteScaleX, livliv.baseSpriteScaleY);
+      livliv.container.setPosition(livliv.restPos.x, livliv.restPos.y);
+      livliv.container.setRotation(0);
+    }
+  }
+
+  private updateLivLivStinkWaves(): void {
+    const g = this.livLivStinkWavesGraphics;
+    const badge = this.livLivReadyBadge;
+    const livliv = this.companions.get('livliv');
+    if (!g || !badge || !livliv) {
+      return;
+    }
+
+    g.clear();
+    const ready =
+      this.isLivLivDiaperReady() &&
+      !livliv.sittingOut &&
+      this.activeLaunchAnim?.compId !== 'livliv';
+
+    badge.setVisible(ready);
+    if (!ready) {
+      return;
+    }
+
+    const t = this.sceneElapsedSec;
+    const pulse = 1 + Math.sin(t * 6.2) * 0.08;
+    badge.setScale(pulse);
+
+    // 3 rising wavy lime-green/chartreuse Sharpie stink waves wafting upward from Liv Liv
+    const baseOffsets = [-22, 0, 22];
+    for (const [idx, bx] of baseOffsets.entries()) {
+      const cycle = (t * 1.35 + idx * 0.34) % 1;
+      const startY = 8 - cycle * 44;
+      const alpha = Math.sin(cycle * Math.PI) * 0.92;
+      const w1 = Math.sin(t * 5.5 + idx * 2.1) * 7;
+      const w2 = Math.cos(t * 5.2 + idx * 1.7) * 7;
+
+      // Dark Sharpie edge + bright lime-green marker wave
+      g.lineStyle(5, 0x111827, alpha * 0.55);
+      g.lineBetween(bx, startY, bx + w1, startY - 14);
+      g.lineBetween(bx + w1, startY - 14, bx - w2, startY - 28);
+
+      g.lineStyle(3, idx === 1 ? 0xbef264 : 0x84cc16, alpha);
+      g.lineBetween(bx, startY, bx + w1, startY - 14);
+      g.lineBetween(bx + w1, startY - 14, bx - w2, startY - 28);
     }
   }
 
@@ -3759,7 +4303,12 @@ export class BedroomScene extends Phaser.Scene {
       }
     }
 
-    if (this.drClawPoseTimer > 0 && !this.hairballPendingFire) {
+    if (
+      this.drClawPoseTimer > 0 &&
+      !this.hairballPendingFire &&
+      !this.odieBarkPendingFire &&
+      !this.activeOdieShake
+    ) {
       this.drClawPoseTimer = Math.max(0, this.drClawPoseTimer - dt);
       if (this.drClawContainer && this.drClawPoseTimer < 0.16) {
         const settleT = clamp(1 - this.drClawPoseTimer / 0.16, 0, 1);
@@ -3769,8 +4318,19 @@ export class BedroomScene extends Phaser.Scene {
           settleT * 0.45,
         );
       }
-      if (this.drClawPoseTimer <= 0 && this.drClawPose !== 'idle') {
-        this.setDrClawPose('idle');
+      if (this.drClawPoseTimer <= 0) {
+        if (this.isOdieBoss() && this.odiePose !== 'idle') {
+          this.setOdiePose('idle');
+        } else if (!this.isOdieBoss() && this.drClawPose !== 'idle') {
+          this.setDrClawPose('idle');
+        }
+      }
+    }
+
+    if (this.livLivPoseTimer > 0 && this.activeLaunchAnim?.compId !== 'livliv') {
+      this.livLivPoseTimer = Math.max(0, this.livLivPoseTimer - dt);
+      if (this.livLivPoseTimer <= 0 && this.livLivPose !== 'idle') {
+        this.setLivLivPose('idle');
       }
     }
   }
@@ -3790,9 +4350,17 @@ export class BedroomScene extends Phaser.Scene {
         x: this.preset.giraffePos.x + 68,
         y: FLOOR_Y - 32,
       },
+      livliv: {
+        x: this.preset.giraffePos.x + 124,
+        y: FLOOR_Y - 46,
+      },
     };
 
-    for (const id of ['stinky', 'pinky'] as const) {
+    const spawnIds: CompanionId[] = this.isLivLivCurrentlyUnlocked()
+      ? ['stinky', 'pinky', 'livliv']
+      : ['stinky', 'pinky'];
+
+    for (const id of spawnIds) {
       const cfg = this.getCompanionConfig(id);
       const restPos = restPositions[id];
       const state = preserved[id];
@@ -3805,10 +4373,17 @@ export class BedroomScene extends Phaser.Scene {
       let bodyGraphics: Phaser.GameObjects.Graphics | null = null;
 
       const children: Phaser.GameObjects.GameObject[] = [poisonGlow];
+      if (id === 'livliv') {
+        this.livLivStinkWavesGraphics = this.add.graphics();
+        children.push(this.livLivStinkWavesGraphics);
+      }
+
       if (this.textures.exists(id)) {
         sprite = this.add.image(0, 0, id).setOrigin(0.5, 0.5);
         if (id === 'stinky') {
           sprite.setDisplaySize(104, 46);
+        } else if (id === 'livliv') {
+          this.scaleImageToHeight(sprite, LIVLIV_DISPLAY_HEIGHT_PX);
         } else {
           this.scaleImageToHeight(sprite, 64);
         }
@@ -3819,7 +4394,8 @@ export class BedroomScene extends Phaser.Scene {
         children.push(bodyGraphics);
       }
 
-      const barOffsetY = id === 'pinky' ? -42 : -cfg.heightPx * 0.5 - 16;
+      const barOffsetY =
+        id === 'livliv' ? -58 : id === 'pinky' ? -42 : -cfg.heightPx * 0.5 - 16;
       const hpBar = this.createHpBar(
         Math.max(48, cfg.widthPx * 0.72),
         barOffsetY,
@@ -3852,10 +4428,27 @@ export class BedroomScene extends Phaser.Scene {
         .setVisible(state.poisonTurnsLeft > 0 && !state.sittingOut);
 
       children.push(hpBar.container, statusTag, poisonBadge);
+
+      if (id === 'livliv') {
+        const readyBadge = this.add
+          .text(0, barOffsetY - 20, '💨 READY!', {
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+            fontSize: '12px',
+            fontStyle: 'bold',
+            color: '#ecfccb',
+            backgroundColor: '#4d7c0f',
+            padding: { x: 5, y: 2 },
+          })
+          .setOrigin(0.5)
+          .setVisible(false);
+        this.livLivReadyBadge = readyBadge;
+        children.push(readyBadge);
+      }
+
       container.add(children);
       container.setSize(
-        Math.max(cfg.widthPx + 16, id === 'stinky' ? 104 : 64),
-        Math.max(cfg.heightPx + 16, id === 'pinky' ? 66 : 50),
+        Math.max(cfg.widthPx + 16, id === 'stinky' ? 104 : id === 'livliv' ? 76 : 64),
+        Math.max(cfg.heightPx + 16, id === 'livliv' ? 96 : id === 'pinky' ? 66 : 50),
       );
       container.setInteractive({ useHandCursor: true });
       container.on('pointerup', () => {
@@ -3917,6 +4510,19 @@ export class BedroomScene extends Phaser.Scene {
     }
     const resolvedMode: 'rest' | 'curl' | 'ball' =
       typeof mode === 'boolean' ? (mode ? 'ball' : 'rest') : mode;
+
+    if (comp.id === 'livliv') {
+      if (this.textures.exists('livliv')) {
+        comp.sprite.setTexture('livliv');
+        this.scaleImageToHeight(comp.sprite, LIVLIV_DISPLAY_HEIGHT_PX);
+        comp.baseSpriteScaleX = comp.sprite.scaleX;
+        comp.baseSpriteScaleY = comp.sprite.scaleY;
+      }
+      if (resolvedMode === 'rest') {
+        comp.sprite.setRotation(0);
+      }
+      return;
+    }
 
     if (comp.id === 'stinky') {
       if (this.textures.exists('stinky')) {
@@ -4011,6 +4617,38 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   private getPropTextureKey(def: RoomPropDef): string {
+    const isKitchenProp = this.isKitchenTheme() || def.id.startsWith('kitchen_');
+    if (isKitchenProp) {
+      switch (def.material) {
+        case 'wood':
+          return 'prop_kitchen_cutting_board';
+        case 'pillow':
+          return 'prop_kitchen_oven_mitt';
+        case 'rubber':
+          return 'prop_kitchen_tennis_ball';
+        case 'heavy_box':
+          return 'prop_kitchen_stockpot';
+        case 'plastic':
+          return 'prop_kitchen_cereal';
+        case 'lamp':
+          return 'prop_kitchen_toaster';
+        case 'breakable':
+          if (def.powerUpDrop === 'heal' || def.id.includes('milk')) {
+            return 'prop_kitchen_milk';
+          }
+          if (def.powerUpDrop === 'revive' || def.id.includes('cookie')) {
+            return 'prop_kitchen_cookie_jar';
+          }
+          if (
+            def.label.toLowerCase().includes('gift') ||
+            def.label.toLowerCase().includes('treat')
+          ) {
+            return 'prop_gift_box';
+          }
+          return 'prop_kitchen_cookie_jar';
+      }
+    }
+
     switch (def.material) {
       case 'wood':
         return 'prop_wood';
@@ -4186,7 +4824,12 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     this.activeLaunchAnim = {
-      kind: comp.id === 'pinky' ? 'pinky_kick' : 'stinky_hammer',
+      kind:
+        comp.id === 'livliv'
+          ? 'livliv_diaper'
+          : comp.id === 'pinky'
+            ? 'pinky_kick'
+            : 'stinky_hammer',
       compId: comp.id,
       elapsed: 0,
       startPos: { x: comp.container.x, y: comp.container.y },
@@ -4195,18 +4838,27 @@ export class BedroomScene extends Phaser.Scene {
       curled: false,
       balled: false,
       spinSwooshCount: 0,
+      diaperPulled: false,
+      diaperThrowTriggered: false,
     };
 
     this.statusIcon = cfg.icon;
     this.statusBanner =
-      comp.id === 'pinky'
-        ? 'Pinky curling up for Giraffe Kick!'
-        : 'Giraffe spinning Stinky Hammer Throw!';
+      comp.id === 'livliv'
+        ? 'Liv Liv pulling off a DIRTY DIAPER!'
+        : comp.id === 'pinky'
+          ? 'Pinky curling up for Giraffe Kick!'
+          : 'Giraffe spinning Stinky Hammer Throw!';
     comp.hpBar.container.setVisible(false);
+
+    this.cancelIdleFidget(comp.id, true);
+    if (comp.id !== 'livliv') {
+      this.cancelIdleFidget('giraffe', true);
+    }
 
     if (comp.id === 'stinky') {
       this.setGiraffePose('hammer');
-    } else {
+    } else if (comp.id === 'pinky') {
       this.setGiraffePose('idle');
     }
   }
@@ -4230,6 +4882,81 @@ export class BedroomScene extends Phaser.Scene {
     const t = anim.elapsed;
     const giraffePos = this.preset.giraffePos;
     const origin = this.getLaunchOrigin();
+
+    if (anim.kind === 'livliv_diaper') {
+      // Phase A (0.00s -> 0.95s): Expressive, hilarious Diaper Removal!
+      if (t < LIVLIV_DIAPER_PULL_SEC) {
+        if (!anim.diaperPulled) {
+          anim.diaperPulled = true;
+          anim.diaperPuffCount = 0;
+          this.setLivLivPose('diaper_pull');
+          this.sfx.playDiaperPull();
+          this.spawnFloatingText(
+            comp.restPos.x,
+            comp.restPos.y - 74,
+            '👶 DIAPER OFF!',
+            '#0891b2',
+            24,
+          );
+        }
+        const puffStage = Math.floor(t / 0.31) + 1;
+        if (puffStage > (anim.diaperPuffCount ?? 0) && puffStage <= 3) {
+          anim.diaperPuffCount = puffStage;
+          const offsetX = (puffStage - 2) * 14;
+          const offsetY = -12 - puffStage * 10;
+          this.spawnBurstRing(
+            comp.restPos.x + 12 + offsetX,
+            comp.restPos.y + offsetY,
+            34 + puffStage * 8,
+            0xbef264,
+            0x65a30d,
+          );
+        }
+        const wiggle = Math.sin(t * 14);
+        comp.container.setPosition(
+          comp.restPos.x,
+          comp.restPos.y - Math.abs(wiggle) * 4,
+        );
+        comp.container.setRotation(wiggle * 0.13);
+        return;
+      }
+
+      // Phase B1 (0.95s -> 1.18s): Brief anticipation lean-back before hurling!
+      if (t < LIVLIV_DIAPER_THROW_SEC) {
+        const leanP = clamp(
+          (t - LIVLIV_DIAPER_PULL_SEC) /
+            (LIVLIV_DIAPER_THROW_SEC - LIVLIV_DIAPER_PULL_SEC),
+          0,
+          1,
+        );
+        comp.container.setPosition(
+          comp.restPos.x - leanP * 10,
+          comp.restPos.y + leanP * 3,
+        );
+        comp.container.setRotation(-leanP * 0.16);
+        return;
+      }
+
+      // Phase B2 (1.18s -> 1.32s): Snap into Artillery Throw & Hurl!
+      if (!anim.diaperThrowTriggered) {
+        anim.diaperThrowTriggered = true;
+        this.setLivLivPose('throw');
+        comp.container.setPosition(comp.restPos.x + 10, comp.restPos.y);
+        comp.container.setRotation(0.08);
+      }
+
+      if (t >= LIVLIV_DIAPER_RELEASE_SEC) {
+        this.launchDiaperProjectile(comp);
+        this.triggerSlowMo(0.55, 0.24, 0.18);
+        this.livLivDiaperCharge = 0;
+        this.livLivPoseTimer = LIVLIV_DIAPER_THROW_HOLD_SEC;
+        comp.hpBar.container.setVisible(true);
+        this.activeLaunchAnim = null;
+        this.advanceLaunchQueueState();
+        this.emitSnapshot();
+      }
+      return;
+    }
 
     if (anim.kind === 'pinky_kick') {
       const kickSpotX = giraffePos.x + 54;
@@ -4613,6 +5340,283 @@ export class BedroomScene extends Phaser.Scene {
     this.spawnFloatingText(origin.x + 28, origin.y - 72, `${cfg.icon} ${cfg.launchVerb}!`, cfg.cssColor);
   }
 
+  private launchDiaperProjectile(comp: CompanionRuntime): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    this.destroyDiaperProjectile();
+
+    const cfg = this.getCompanionConfig('livliv');
+    const origin = this.getLaunchOriginForCompanion('livliv');
+    const targetPos = this.resolveTargetPosition(comp.targetId);
+    const gravityDown = this.getGravityDownPxPerSec2();
+
+    const effectiveArc =
+      this.tuning.aimControlMode === 'strength'
+        ? DEFAULT_ARC_VALUE
+        : comp.arcValue;
+    const effectivePower =
+      this.tuning.aimControlMode === 'arc'
+        ? DEFAULT_POWER_VALUE
+        : comp.powerValue;
+
+    const velocity = computeLaunchVelocity(
+      origin,
+      targetPos,
+      gravityDown,
+      this.getEffectiveCompanionMaxSpeedPx('livliv'),
+      effectiveArc,
+      effectivePower,
+    );
+
+    const meta: PhysicsBodyMeta = {
+      id: DIAPER_PROJECTILE_ID,
+      kind: 'companion',
+      isStatic: false,
+      tag: 'diaper_projectile',
+    };
+    pw.createDynamicCircle(meta, origin.x, origin.y, DIAPER_PROJECTILE_RADIUS_PX, {
+      density: cfg.density,
+      friction: cfg.friction,
+      restitution: cfg.restitution,
+      linearDamping: cfg.linearDamping,
+      angularDamping: 0.1,
+      isBullet: true,
+      categoryBits: COLLISION_CATEGORY.COMPANION,
+      maskBits: COLLISION_MASK.COMPANION,
+    });
+    pw.setBodyVelocityScreen(DIAPER_PROJECTILE_ID, velocity.x, velocity.y);
+
+    const container = this.add.container(origin.x, origin.y).setDepth(DEPTH_ENTITIES + 3);
+    let sprite: Phaser.GameObjects.Image | null = null;
+    if (this.textures.exists('diaper_projectile')) {
+      sprite = this.add
+        .image(0, 0, 'diaper_projectile')
+        .setDisplaySize(DIAPER_PROJECTILE_WIDTH_PX, DIAPER_PROJECTILE_HEIGHT_PX)
+        .setOrigin(0.5, 0.5);
+      container.add(sprite);
+    } else {
+      const g = this.add.graphics();
+      g.fillStyle(0xfef9c3, 1);
+      g.fillRoundedRect(-22, -14, 44, 28, 10);
+      g.lineStyle(3.5, 0x111827, 1);
+      g.strokeRoundedRect(-22, -14, 44, 28, 10);
+      g.fillStyle(0x84cc16, 0.85);
+      g.fillCircle(0, 0, 8);
+      container.add(g);
+    }
+
+    this.activeDiaperProjectile = {
+      id: DIAPER_PROJECTILE_ID,
+      container,
+      sprite,
+      exploded: false,
+      lifeLeft: DIAPER_PROJECTILE_LIFETIME_SEC,
+    };
+
+    // Reset Liv Liv's diaper charge upon firing; Liv Liv stays safely at restPos!
+    this.livLivDiaperCharge = 0;
+    this.livLivReadyBadge?.setVisible(false);
+    this.livLivStinkWavesGraphics?.clear();
+
+    this.statusIcon = '💣';
+    this.statusBanner = 'Liv Liv hurled a Stinky Diaper!';
+    this.sfx.playLaunch('livliv');
+    this.pushLog('👶 Liv Liv launched a Dirty Diaper Blast!');
+    this.spawnFloatingText(origin.x + 26, origin.y - 52, '💨 DIAPER BLAST!', '#0891b2', 22);
+  }
+
+  private updateActiveDiaperProjectile(dt: number): void {
+    const diaper = this.activeDiaperProjectile;
+    if (!diaper || diaper.exploded) {
+      return;
+    }
+    diaper.lifeLeft -= dt;
+    if (diaper.sprite) {
+      diaper.sprite.rotation += DIAPER_PROJECTILE_SPIN_RAD_PER_SEC * dt;
+    } else {
+      diaper.container.rotation += DIAPER_PROJECTILE_SPIN_RAD_PER_SEC * dt;
+    }
+
+    const pos = diaper.container;
+    if (
+      diaper.lifeLeft <= 0 ||
+      pos.x < -80 ||
+      pos.x > WORLD_WIDTH + 80 ||
+      pos.y > WORLD_HEIGHT + 80
+    ) {
+      this.explodeDiaperProjectile(null);
+    }
+  }
+
+  private destroyDiaperProjectile(): void {
+    const diaper = this.activeDiaperProjectile;
+    if (!diaper) {
+      return;
+    }
+    diaper.exploded = true;
+    this.physicsWorld?.destroyBody(diaper.id);
+    if (diaper.container.scene) {
+      diaper.container.destroy(true);
+    }
+    this.activeDiaperProjectile = null;
+  }
+
+  private explodeDiaperProjectile(directHitMeta: PhysicsBodyMeta | null): void {
+    const diaper = this.activeDiaperProjectile;
+    if (!diaper || diaper.exploded) {
+      return;
+    }
+    const origin: Vec2 = { x: diaper.container.x, y: diaper.container.y };
+    const fanBoost = this.fanBoostByBodyId.get(diaper.id) ?? 1;
+    this.fanBoostByBodyId.delete(diaper.id);
+
+    this.destroyDiaperProjectile();
+
+    const blastRadius = Math.max(60, this.tuning.livLivDiaperBlastRadiusPx);
+    const blastForce = Math.max(120, this.tuning.livLivDiaperBlastForce);
+    const livlivComp = this.companions.get('livliv');
+    const poisonDmgMult = livlivComp
+      ? computePoisonedStatMultiplier(
+          livlivComp.poisonTurnsLeft,
+          this.tuning.litterPoisonDamageMultiplier,
+        )
+      : 1;
+    const damageMult =
+      this.getStatMultipliers().damageMultiplier *
+      (this.activeModifiers.doubleDamageActive ? 2 : 1) *
+      poisonDmgMult *
+      (fanBoost > 1 ? Math.min(fanBoost, 5) : 1);
+
+    // Big comical stink-cloud burst visuals & SFX!
+    this.sfx.playDiaperSplat();
+    this.triggerSlowMo(0.45, 0.34, 0.22);
+    this.spawnBurstRing(origin.x, origin.y, blastRadius * 0.95, 0x84cc16, 0x3f6212);
+    this.spawnBurstRing(origin.x, origin.y, blastRadius * 0.62, 0xa16207, 0xfef08a);
+    this.spawnBurstRing(origin.x, origin.y, blastRadius * 0.36, 0xfef08a, 0x111827);
+    this.spawnFloatingText(
+      origin.x,
+      origin.y - 54,
+      fanBoost > 1 ? '💥🌪️ MEGA DIAPER BOOM!!' : '💥 DIAPER BOOM!!',
+      '#65a30d',
+      26,
+    );
+    this.pushLog('💥 Liv Liv\'s Dirty Diaper exploded in a massive stink blast!');
+
+    const pw = this.physicsWorld;
+
+    // 1. Blast & shatter props within blast radius
+    const propsToShatter: PropRuntime[] = [];
+    for (const prop of Array.from(this.props.values())) {
+      if (prop.shattered) {
+        continue;
+      }
+      const pos = { x: prop.container.x, y: prop.container.y };
+      const blastVel = computeDiaperBlastVelocity(origin, pos, blastRadius, blastForce);
+      if (!blastVel) {
+        continue;
+      }
+      if (pw) {
+        const curVel = pw.getBodyVelocityScreen(prop.def.id) ?? { x: 0, y: 0 };
+        pw.setBodyVelocityScreen(
+          prop.def.id,
+          curVel.x + blastVel.x,
+          curVel.y + blastVel.y,
+        );
+      }
+      const isDirect = directHitMeta?.kind === 'prop' && directHitMeta.id === prop.def.id;
+      const dist = Math.hypot(pos.x - origin.x, pos.y - origin.y);
+      if (
+        prop.material.shatterSpeedThreshold > 0 &&
+        (isDirect || dist <= blastRadius * 0.72)
+      ) {
+        propsToShatter.push(prop);
+      }
+    }
+    for (const prop of propsToShatter) {
+      if (!prop.shattered) {
+        this.shatterProp(prop);
+      }
+    }
+
+    // 2. Blast & damage alive enemy kittens within blast radius
+    const baseSplashDmg = Math.max(1, Math.round(this.tuning.livliv.baseDamage * damageMult));
+    for (const kitten of Array.from(this.kittens.values())) {
+      if (kitten.removed || kitten.isBff) {
+        continue;
+      }
+      const pos = { x: kitten.container.x, y: kitten.container.y };
+      const blastVel = computeDiaperBlastVelocity(origin, pos, blastRadius, blastForce * 0.85);
+      if (!blastVel) {
+        continue;
+      }
+      if (pw) {
+        pw.setBodyVelocityScreen(kitten.id, blastVel.x, blastVel.y);
+      }
+      const dist = Math.hypot(pos.x - origin.x, pos.y - origin.y);
+      const falloff = clamp(1 - dist / blastRadius, 0.35, 1);
+      const dmg = Math.max(1, Math.round(baseSplashDmg * falloff));
+      this.damageKitten(kitten, dmg, '💥 Diaper Blast');
+    }
+
+    // 3. Direct or splash damage to Boss (Dr. Claw / Odie)
+    if (this.drClawContainer && this.drClawHp > 0) {
+      const bossPos = { x: this.drClawContainer.x, y: this.drClawContainer.y };
+      const directBoss = directHitMeta?.kind === 'boss';
+      const dist = Math.hypot(bossPos.x - origin.x, bossPos.y - origin.y);
+      if (directBoss || dist <= blastRadius + 46) {
+        const falloff = directBoss
+          ? 1
+          : clamp(1 - Math.max(0, dist - 42) / blastRadius, 0.4, 1);
+        const bossDmg = Math.max(1, Math.round(baseSplashDmg * falloff));
+        this.damageDrClaw(bossDmg, '💥 Diaper Blast');
+      }
+    }
+
+    // 4. Gently knock active non-artillery companions on the field for chaotic chain reactions!
+    for (const comp of this.companions.values()) {
+      if (!comp.activeOnField || comp.sittingOut || comp.id === 'livliv') {
+        continue;
+      }
+      const pos = { x: comp.container.x, y: comp.container.y };
+      const blastVel = computeDiaperBlastVelocity(origin, pos, blastRadius, blastForce * 0.72);
+      if (blastVel && pw) {
+        const curVel = pw.getBodyVelocityScreen(comp.id) ?? { x: 0, y: 0 };
+        pw.setBodyVelocityScreen(comp.id, curVel.x + blastVel.x, curVel.y + blastVel.y);
+      }
+    }
+
+    // 5. Spawn flying green/brown/yellow diaper shrapnel chunks!
+    const shardColors = [0x84cc16, 0xa16207, 0xfef08a, 0x65a30d];
+    const shardCount = Math.min(
+      Math.max(0, Math.floor(this.tuning.livLivDiaperShrapnelCount)),
+      Math.max(0, this.tuning.maxActiveShrapnel - this.shrapnel.size),
+    );
+    const shardDmg = Math.max(
+      1,
+      Math.round(this.tuning.livLivDiaperShrapnelDamage * damageMult),
+    );
+    for (let i = 0; i < shardCount; i += 1) {
+      const angle =
+        (-Math.PI * 0.92) +
+        (Math.PI * 0.84 * (i + 0.5)) / Math.max(1, shardCount) +
+        (Math.random() - 0.5) * 0.16;
+      const speed = 340 + (i % 4) * 105;
+      this.spawnShrapnel(
+        origin.x + Math.cos(angle) * 16,
+        origin.y + Math.sin(angle) * 16,
+        Math.cos(angle) * speed,
+        Math.sin(angle) * speed - 90,
+        shardColors[i % shardColors.length],
+        shardDmg,
+      );
+    }
+
+    this.emitSnapshot();
+  }
+
   private updateLaunchingPhase(dt: number): void {
     if (this.checkAndApplyBattleOutcome()) {
       return;
@@ -4735,6 +5739,7 @@ export class BedroomScene extends Phaser.Scene {
     const angles: Record<CompanionId, number> = {
       stinky: -0.45,
       pinky: -2.55,
+      livliv: -1.1,
     };
 
     for (const id of ['stinky', 'pinky'] as const) {
@@ -4863,11 +5868,43 @@ export class BedroomScene extends Phaser.Scene {
     this.hairballPendingFire = false;
     this.hairballWindupLeft = 0;
     this.hairballCoughStage = 0;
+    this.odieBarkPendingFire = false;
+    this.odieBarkWindupLeft = 0;
+    this.activeOdieShake = null;
+    this.odieShakeFxGraphics?.clear();
     this.drClawPoseTimer = 0;
-    this.setDrClawPose('idle');
+    if (this.isOdieBoss()) {
+      this.setOdiePose('idle');
+    } else {
+      this.setDrClawPose('idle');
+    }
     this.fanBoostByBodyId.clear();
-    this.statusIcon = '😼';
-    this.statusBanner = "Dr. Claw's Turn! Toys hopping back!";
+    const bossName = this.getBossName();
+    this.statusIcon = this.isOdieBoss() ? '🐶' : '😼';
+    this.statusBanner = `${bossName}'s Turn! Toys hopping back!`;
+
+    // Check if Odie catches an active toy inside his Shake Danger Zone!
+    let caughtCompId: CompanionId | null = null;
+    if (this.isOdieBoss() && this.drClawStunnedTurns <= 0 && this.drClawHp > 0) {
+      const odiePos: Vec2 = {
+        x: this.drClawContainer?.x ?? this.preset.drClawPos.x,
+        y: this.drClawContainer?.y ?? this.preset.drClawPos.y,
+      };
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const comp of this.companions.values()) {
+        if (!comp.activeOnField || comp.sittingOut || comp.id === 'livliv') {
+          continue;
+        }
+        const compPos: Vec2 = { x: comp.container.x, y: comp.container.y };
+        if (isInsideOdieShakeZone(compPos, odiePos, this.tuning.odieShakeRadiusPx)) {
+          const dist = Math.hypot(compPos.x - odiePos.x, compPos.y - odiePos.y);
+          if (dist < bestDist) {
+            bestDist = dist;
+            caughtCompId = comp.id;
+          }
+        }
+      }
+    }
 
     // 1. Begin simultaneous hop-back for any active companion on the field & tick poison turns
     for (const comp of this.companions.values()) {
@@ -4878,6 +5915,14 @@ export class BedroomScene extends Phaser.Scene {
         this.updateCompanionPoisonVisuals(comp);
       }
       if (comp.activeOnField && !comp.sittingOut) {
+        if (comp.id === caughtCompId) {
+          comp.hoppingBack = false;
+          comp.pausedForSwipe = false;
+          comp.flightSpinRadPerSec = 0;
+          this.physicsWorld?.setBodyVelocityScreen(comp.id, 0, 0);
+          this.physicsWorld?.setBodyGravityScale(comp.id, 0);
+          continue;
+        }
         comp.hoppingBack = true;
         comp.pausedForSwipe = false;
         comp.flightSpinRadPerSec = 0;
@@ -4966,19 +6011,38 @@ export class BedroomScene extends Phaser.Scene {
       this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
     }
 
-    // 3. Dr. Claw action (stunned check vs spawn kittens + fire hairball)
+    // 3. Boss action (stunned check vs Odie Shake / Sonic Bark OR Dr. Claw Kittens + Hairball)
     if (this.drClawStunnedTurns > 0) {
       this.drClawStunnedTurns -= 1;
       this.drClawStunBadge?.setVisible(this.drClawStunnedTurns > 0);
       this.statusIcon = '⚡';
-      this.statusBanner = '⚡ Dr. Claw is stunned!';
-      this.pushLog('⚡ Dr. Claw is stunned and skips his attack!');
+      this.statusBanner = `⚡ ${bossName} is stunned!`;
+      this.pushLog(`⚡ ${bossName} is stunned and skips his attack!`);
       this.spawnFloatingText(
         this.preset.drClawPos.x,
         this.preset.drClawPos.y - 90,
-        '⚡ Dr. Claw is stunned!',
+        `⚡ ${bossName} is stunned!`,
         '#facc15',
       );
+    } else if (this.isOdieBoss()) {
+      if (caughtCompId) {
+        const caughtCfg = this.getCompanionConfig(caughtCompId);
+        this.activeOdieShake = {
+          compId: caughtCompId,
+          elapsed: 0,
+          grabbed: false,
+          shakesApplied: 0,
+          dropped: false,
+        };
+        this.triggerSlowMo(0.42, 1.9, 0.25);
+        this.statusIcon = '🐶';
+        this.statusBanner = `🐶 ODIE CAUGHT ${caughtCfg.name.toUpperCase()}!!`;
+        this.pushLog(`🐶 Odie snatched ${caughtCfg.name} inside the Shake Zone!`);
+      } else {
+        this.odieBarkPendingFire = true;
+        this.odieBarkWindupLeft = ODIE_BARK_WINDUP_SEC;
+        this.setOdiePose('bark');
+      }
     } else {
       this.spawnTurnKittens();
       this.hairballPendingFire = true;
@@ -5340,6 +6404,41 @@ export class BedroomScene extends Phaser.Scene {
       }
     }
 
+    // Odie Shake Special Attack choreography (runs on rawDt during slow-mo!)
+    if (this.activeOdieShake) {
+      this.updateOdieShake(rawDt);
+    }
+
+    // Odie Sonic Bark windup choreography
+    if (this.odieBarkPendingFire) {
+      this.odieBarkWindupLeft = Math.max(0, this.odieBarkWindupLeft - rawDt);
+      const progress = clamp(1 - this.odieBarkWindupLeft / ODIE_BARK_WINDUP_SEC, 0, 1);
+      const bossPos = this.preset.drClawPos;
+      if (this.drClawSprite) {
+        // Crouch & big deep inhale before the massive WOOF!
+        const inhale = Math.sin(progress * Math.PI * 0.85);
+        this.drClawSprite.setScale(
+          this.drClawBaseScaleX * (1 + 0.14 * inhale),
+          this.drClawBaseScaleY * (1 - 0.12 * inhale),
+        );
+      }
+      if (this.drClawContainer) {
+        this.drClawContainer.setPosition(
+          bossPos.x + progress * 10,
+          bossPos.y + progress * 5,
+        );
+      }
+      if (this.odieBarkWindupLeft <= 0) {
+        this.odieBarkPendingFire = false;
+        this.fireOdieSonicBark();
+      }
+    }
+
+    // Update Odie's Sonic Bark projectile
+    if (this.activeSonicBark && !this.activeSonicBark.destroyed) {
+      this.updateSonicBark(dt);
+    }
+
     // Update simultaneous companion hop-back (pauses in place while a kitten is swiping it)
     let anyCompanionHopping = false;
     const returnSpeed = Math.max(60, this.tuning.companionReturnSpeedPx);
@@ -5455,6 +6554,10 @@ export class BedroomScene extends Phaser.Scene {
     const hairballDone =
       !this.hairballPendingFire &&
       (!this.activeHairball || this.activeHairball.destroyed);
+    const odieDone =
+      !this.activeOdieShake &&
+      !this.odieBarkPendingFire &&
+      (!this.activeSonicBark || this.activeSonicBark.destroyed);
     const dynamicWatchdogSec = Math.max(
       ENEMY_TURN_WATCHDOG_SEC,
       WORLD_WIDTH / Math.max(80, this.tuning.companionReturnSpeedPx) + 2.5,
@@ -5467,13 +6570,354 @@ export class BedroomScene extends Phaser.Scene {
         !anyCompanionHopping &&
         !anyKittenHopping &&
         !anyKittenSwiping &&
-        hairballDone)
+        hairballDone &&
+        odieDone)
     ) {
       if (timedOut) {
         this.forceFinishEnemyTurn();
       }
       this.finishEnemyTurn();
     }
+  }
+
+  private updateOdieShake(rawDt: number): void {
+    const shake = this.activeOdieShake;
+    if (!shake) {
+      return;
+    }
+    const comp = this.companions.get(shake.compId);
+    const odiePos = this.preset.drClawPos;
+    shake.elapsed += rawDt;
+
+    if (!comp) {
+      this.odieShakeFxGraphics?.clear();
+      this.setOdiePose('idle');
+      this.activeOdieShake = null;
+      return;
+    }
+
+    // Phase 1: Lunge toward toy & snatch it into Odie's mouth (0.00 -> 0.24s)
+    if (shake.elapsed < ODIE_SHAKE_GRAB_SEC) {
+      const t = clamp(shake.elapsed / ODIE_SHAKE_GRAB_SEC, 0, 1);
+      if (this.drClawContainer) {
+        const lungeX = Phaser.Math.Linear(
+          odiePos.x,
+          Math.max(odiePos.x - 56, comp.container.x + 28),
+          t,
+        );
+        this.drClawContainer.setPosition(lungeX, odiePos.y);
+      }
+      return;
+    }
+
+    // Grab transition
+    if (!shake.grabbed) {
+      shake.grabbed = true;
+      comp.container.setVisible(false);
+      const shakePose: OdiePose =
+        comp.id === 'stinky'
+          ? 'shake_stinky'
+          : comp.id === 'livliv'
+            ? 'shake_livliv'
+            : 'shake_pinky';
+      this.setOdiePose(shakePose);
+      if (this.drClawContainer) {
+        this.drClawContainer.setPosition(odiePos.x - 24, odiePos.y);
+      }
+      this.spawnFloatingText(
+        odiePos.x - 26,
+        odiePos.y - 118,
+        '🐶 ODIE SHAKE!!',
+        '#dc2626',
+        26,
+      );
+    }
+
+    // Phase 2: Violent comical back-and-forth head shake (0.24 -> 1.85s)
+    if (shake.elapsed < ODIE_SHAKE_DROP_SEC) {
+      const shakeT = shake.elapsed - ODIE_SHAKE_GRAB_SEC;
+      const osc = Math.sin(shakeT * 26);
+      if (this.drClawSprite) {
+        this.drClawSprite.setFlipX(osc > 0);
+        this.drClawSprite.setRotation(osc * 0.42);
+      }
+      if (this.drClawContainer) {
+        this.drClawContainer.setPosition(
+          odiePos.x - 24 + osc * 16,
+          odiePos.y - Math.abs(osc) * 10,
+        );
+      }
+
+      // Draw hand-drawn Sharpie shake-blur arcs around Odie's head
+      const fx = this.odieShakeFxGraphics;
+      if (fx) {
+        fx.clear();
+        const cx = this.drClawContainer?.x ?? odiePos.x - 24;
+        const cy = (this.drClawContainer?.y ?? odiePos.y) - 18;
+        const radii = [74, 92];
+        for (const [idx, r] of radii.entries()) {
+          fx.lineStyle(idx === 0 ? 6 : 4, 0x111827, 0.85);
+          fx.beginPath();
+          fx.arc(cx, cy, r, -2.55 + osc * 0.25, -1.65 + osc * 0.25, false);
+          fx.strokePath();
+          fx.beginPath();
+          fx.arc(cx, cy, r, -1.45 + osc * 0.25, -0.55 + osc * 0.25, false);
+          fx.strokePath();
+
+          fx.lineStyle(idx === 0 ? 3 : 2, 0xfef08a, 0.9);
+          fx.beginPath();
+          fx.arc(cx, cy, r, -2.48 + osc * 0.25, -1.72 + osc * 0.25, false);
+          fx.strokePath();
+          fx.beginPath();
+          fx.arc(cx, cy, r, -1.38 + osc * 0.25, -0.62 + osc * 0.25, false);
+          fx.strokePath();
+        }
+      }
+
+      // Apply 3 discrete shake hits at 0.45s, 0.95s, 1.45s
+      while (
+        shake.shakesApplied < ODIE_SHAKE_HIT_TIMES.length &&
+        shake.elapsed >= ODIE_SHAKE_HIT_TIMES[shake.shakesApplied]
+      ) {
+        shake.shakesApplied += 1;
+        this.sfx.playOdieShake();
+        const rawDmg = this.tuning.odieShakeDamagePerHit;
+        const hitDmg = this.activeModifiers.enemiesWeakenedActive
+          ? Math.max(1, Math.round(rawDmg * WEAK_ENEMIES_SCALE))
+          : rawDmg;
+        const hitX = (this.drClawContainer?.x ?? odiePos.x) - 24;
+        const hitY = (this.drClawContainer?.y ?? odiePos.y) - 20;
+        this.spawnBurstRing(hitX, hitY, 54, 0xfef08a, 0xef4444);
+        this.spawnFloatingText(
+          hitX + (shake.shakesApplied % 2 === 0 ? 22 : -22),
+          hitY - 76,
+          `SHAKE ${shake.shakesApplied}!`,
+          '#f97316',
+          22,
+        );
+        if (!comp.sittingOut) {
+          this.damageCompanion(
+            comp,
+            hitDmg,
+            this.activeModifiers.enemiesWeakenedActive
+              ? 'Weakened Odie Shake'
+              : 'Odie Shake',
+          );
+        }
+        if (this.phase === 'defeat' || this.phase === 'victory') {
+          return;
+        }
+      }
+      return;
+    }
+
+    // Phase 3: Drop toy cleanly & return Odie to idle (1.85 -> 2.05s)
+    if (!shake.dropped) {
+      shake.dropped = true;
+      this.odieShakeFxGraphics?.clear();
+      this.setOdiePose('idle');
+      if (this.drClawContainer) {
+        this.drClawContainer.setPosition(odiePos.x, odiePos.y);
+      }
+      comp.container.setVisible(true);
+
+      if (!comp.sittingOut && comp.activeOnField) {
+        const dropX = clamp(odiePos.x - 125, 260, WORLD_WIDTH - 220);
+        const dropY = FLOOR_Y - 34;
+        this.physicsWorld?.setBodyPositionScreen(comp.id, dropX, dropY, 0);
+        this.physicsWorld?.setBodyVelocityScreen(comp.id, 0, 0);
+        this.physicsWorld?.setBodyGravityScale(comp.id, 0);
+        comp.container.setPosition(dropX, dropY);
+        comp.container.setRotation(0);
+        comp.hoppingBack = true;
+        comp.hopProgress = 0;
+        comp.hopStart = { x: dropX, y: dropY };
+        this.spawnBurstRing(dropX, dropY, 44, 0xfef3c7, 0xd97706);
+      }
+    }
+
+    if (shake.elapsed >= ODIE_SHAKE_END_SEC) {
+      this.activeOdieShake = null;
+    }
+  }
+
+  private fireOdieSonicBark(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    this.destroySonicBark(false);
+
+    const bossPos = this.preset.drClawPos;
+    const startX = bossPos.x - 96;
+    const startY = bossPos.y - 16;
+    if (this.drClawContainer) {
+      this.drClawContainer.setPosition(bossPos.x - 16, bossPos.y);
+    }
+    this.setOdiePose('bark');
+    this.drClawPoseTimer = ODIE_BARK_HOLD_SEC;
+
+    const id = `sonic_bark_${this.nextEntitySeq++}`;
+    pw.createDynamicCircle(
+      { id, kind: 'sonic_bark', isStatic: false },
+      startX,
+      startY,
+      SONIC_BARK_RADIUS_PX,
+      {
+        density: 0.5,
+        friction: 0.1,
+        restitution: 0.1,
+        linearDamping: 0,
+        isBullet: true,
+        gravityScale: 0,
+        categoryBits: COLLISION_CATEGORY.HAIRBALL,
+        maskBits:
+          COLLISION_CATEGORY.PROP |
+          COLLISION_CATEGORY.COMPANION |
+          COLLISION_CATEGORY.GIRAFFE |
+          COLLISION_CATEGORY.WALL,
+      },
+    );
+    pw.setBodyVelocityScreen(id, -Math.max(200, this.tuning.odieSonicBarkSpeedPx), 0);
+
+    const container = this.add.container(startX, startY).setDepth(DEPTH_ENTITIES + 3);
+    const graphics = this.add.graphics();
+    container.add(graphics);
+
+    const bark: SonicBarkRuntime = {
+      id,
+      container,
+      graphics,
+      elapsed: 0,
+      lifeLeft: SONIC_BARK_LIFETIME_SEC,
+      destroyed: false,
+    };
+    this.drawSonicBarkWaves(bark);
+    this.activeSonicBark = bark;
+
+    this.sfx.playSonicBark();
+    this.triggerSlowMo(0.5, 0.28, 0.2);
+    this.spawnBurstRing(startX, startY, 58, 0x67e8f9, 0x0284c7);
+    this.spawnFloatingText(bossPos.x - 36, bossPos.y - 116, '🔊 WOOF!!', '#0284c7', 28);
+    this.pushLog('🐶 Odie unleashed a Sonic Bark!');
+  }
+
+  private updateSonicBark(dt: number): void {
+    const bark = this.activeSonicBark;
+    if (!bark || bark.destroyed) {
+      return;
+    }
+    bark.elapsed += dt;
+    bark.lifeLeft -= dt;
+    this.drawSonicBarkWaves(bark);
+
+    const pos = bark.container;
+    if (
+      bark.lifeLeft <= 0 ||
+      pos.x < -80 ||
+      pos.x > WORLD_WIDTH + 80 ||
+      pos.y < -80 ||
+      pos.y > WORLD_HEIGHT + 80
+    ) {
+      this.destroySonicBark(false);
+    }
+  }
+
+  private drawSonicBarkWaves(bark: SonicBarkRuntime): void {
+    const g = bark.graphics;
+    g.clear();
+    const grow = 1 + Math.min(0.65, bark.elapsed * 0.65);
+    const pulse = 1 + Math.sin(bark.elapsed * 28) * 0.08;
+    const rings = [
+      { xOff: -12, radius: 22 * grow * pulse, width: 6, color: 0xffffff, alpha: 0.96 },
+      { xOff: 4, radius: 31 * grow * pulse, width: 5, color: 0x38bdf8, alpha: 0.9 },
+      { xOff: 22, radius: 40 * grow * pulse, width: 4, color: 0x67e8f9, alpha: 0.78 },
+    ];
+    for (const ring of rings) {
+      // Bold hand-drawn Sharpie black outline behind each curved ((( sonic arc
+      g.lineStyle(ring.width + 4, 0x111827, ring.alpha * 0.88);
+      g.beginPath();
+      g.arc(ring.xOff, 0, ring.radius, Math.PI * 0.68, Math.PI * 1.32, false);
+      g.strokePath();
+
+      g.lineStyle(ring.width, ring.color, ring.alpha);
+      g.beginPath();
+      g.arc(ring.xOff, 0, ring.radius, Math.PI * 0.7, Math.PI * 1.3, false);
+      g.strokePath();
+    }
+  }
+
+  private handleSonicBarkContact(other: PhysicsBodyMeta): void {
+    if (!this.activeSonicBark || this.activeSonicBark.destroyed) {
+      return;
+    }
+    if (other.kind === 'boss') {
+      return;
+    }
+
+    const hitPos = {
+      x: this.activeSonicBark.container.x,
+      y: this.activeSonicBark.container.y,
+    };
+
+    if (other.kind === 'prop') {
+      const prop = this.props.get(other.id);
+      if (prop && !prop.shattered) {
+        const kb = Math.max(250, this.tuning.odieSonicBarkKnockbackPx);
+        this.physicsWorld?.setBodyVelocityScreen(prop.def.id, -kb, -340);
+        this.sfx.playThud();
+        this.spawnFloatingText(hitPos.x, hitPos.y - 34, '🔊 WOOF BLAST!', '#0284c7', 22);
+        this.pushLog(`🔊 Odie's Sonic Bark slammed ${prop.def.label} across the kitchen!`);
+        if (prop.material.shatterSpeedThreshold > 0) {
+          this.shatterProp(prop);
+        }
+      }
+      this.destroySonicBark(true);
+      return;
+    }
+
+    if (other.kind === 'giraffe' || other.kind === 'companion') {
+      const barkDmg = this.activeModifiers.enemiesWeakenedActive
+        ? Math.max(1, Math.round(this.tuning.odieSonicBarkDamage * WEAK_ENEMIES_SCALE))
+        : this.tuning.odieSonicBarkDamage;
+      const barkSource = this.activeModifiers.enemiesWeakenedActive
+        ? 'Weakened Sonic Bark'
+        : 'Sonic Bark';
+      this.spawnFloatingText(hitPos.x, hitPos.y - 44, '🔊 SONIC BARK!', '#0284c7', 22);
+      if (other.kind === 'giraffe') {
+        this.damageGiraffe(barkDmg, barkSource);
+      } else {
+        const comp = this.companions.get(other.id as CompanionId);
+        if (comp && !comp.sittingOut) {
+          this.damageCompanion(comp, barkDmg, barkSource);
+        }
+      }
+      this.destroySonicBark(true);
+      return;
+    }
+
+    if (other.kind === 'wall' || other.kind === 'fan' || other.kind === 'switch' || other.kind === 'litter_box') {
+      this.sfx.playThud();
+      this.spawnFloatingText(hitPos.x, hitPos.y - 24, 'Blocked! 🛡️', '#0284c7');
+      this.destroySonicBark(true);
+    }
+  }
+
+  private destroySonicBark(showBurst: boolean): void {
+    if (!this.activeSonicBark || this.activeSonicBark.destroyed) {
+      return;
+    }
+    const bark = this.activeSonicBark;
+    bark.destroyed = true;
+    if (showBurst) {
+      this.spawnBurstRing(bark.container.x, bark.container.y, 64, 0x38bdf8, 0x0284c7);
+    }
+    this.physicsWorld?.destroyBody(bark.id);
+    if (bark.container.scene) {
+      bark.container.destroy(true);
+    }
+    this.activeSonicBark = null;
   }
 
   private checkCompanionKittenIntercept(comp: CompanionRuntime): void {
@@ -5549,7 +6993,7 @@ export class BedroomScene extends Phaser.Scene {
     this.spawnBurstRing(fxX, fxY, 72, 0xfbcfe8, 0xec4899);
     this.spawnFloatingText(fxX, fxY - 104, '💖 BFF POUNCE!', '#ec4899', 24);
     this.damageDrClaw(dmg, '💖 BFF Pounce');
-    this.pushLog(`💖 BFF Kitten heroically pounced on Dr. Claw for ${dmg} damage!`);
+    this.pushLog(`💖 BFF Kitten heroically pounced on ${this.getBossName()} for ${dmg} damage!`);
     this.removeKitten(kitten);
     this.emitSnapshot();
   }
@@ -5574,10 +7018,27 @@ export class BedroomScene extends Phaser.Scene {
     if (this.activeHairball && !this.activeHairball.destroyed) {
       this.destroyHairball(false);
     }
+    if (this.activeSonicBark && !this.activeSonicBark.destroyed) {
+      this.destroySonicBark(false);
+    }
+    if (this.activeOdieShake) {
+      const caught = this.companions.get(this.activeOdieShake.compId);
+      if (caught) {
+        caught.container.setVisible(true);
+      }
+      this.activeOdieShake = null;
+      this.odieShakeFxGraphics?.clear();
+    }
     this.hairballPendingFire = false;
     this.hairballCoughStage = 0;
+    this.odieBarkPendingFire = false;
+    this.odieBarkWindupLeft = 0;
     this.drClawPoseTimer = 0;
-    this.setDrClawPose('idle');
+    if (this.isOdieBoss()) {
+      this.setOdiePose('idle');
+    } else {
+      this.setDrClawPose('idle');
+    }
 
     for (const kitten of Array.from(this.kittens.values())) {
       if (kitten.removed) {
@@ -5627,6 +7088,28 @@ export class BedroomScene extends Phaser.Scene {
       kitten.guardJumpedThisTurn = false;
       kitten.guardJumping = false;
       kitten.guardJumpTimeLeft = 0;
+    }
+
+    // Charge Liv Liv's Diaper Blast (+1 per completed turn when unlocked & awake!)
+    if (this.isLivLivCurrentlyUnlocked()) {
+      const livliv = this.companions.get('livliv');
+      if (livliv && !livliv.sittingOut) {
+        const wasReady = this.isLivLivDiaperReady();
+        this.livLivDiaperCharge = advanceDiaperCharge(
+          this.livLivDiaperCharge,
+          this.tuning.livLivDiaperChargeTurns,
+        );
+        if (!wasReady && this.isLivLivDiaperReady()) {
+          this.spawnFloatingText(
+            livliv.restPos.x,
+            livliv.restPos.y - 78,
+            '💨 DIAPER READY!',
+            '#65a30d',
+            22,
+          );
+          this.pushLog('💨 Liv Liv\'s Dirty Diaper is fully charged and READY!');
+        }
+      }
     }
 
     this.ensureDefaultTargetSelected();
@@ -5751,6 +7234,29 @@ export class BedroomScene extends Phaser.Scene {
   private handleContactEvents(events: PhysicsContactEvent[]): void {
     for (const ev of events) {
       const { a, b } = ev;
+
+      // 0. Liv Liv's Dirty Diaper Projectile — explodes on first contact!
+      if (a.tag === 'diaper_projectile' || b.tag === 'diaper_projectile') {
+        const other = a.tag === 'diaper_projectile' ? b : a;
+        if (other.kind === 'powerup') {
+          this.collectPhysicalPowerUp(other.id);
+          continue;
+        }
+        if (other.kind === 'switch') {
+          this.handleWallSwitchContact(a.tag === 'diaper_projectile' ? a : b);
+        }
+        if (other.id !== 'livliv') {
+          this.explodeDiaperProjectile(other);
+        }
+        continue;
+      }
+
+      // 0b. Odie's Sonic Bark Shockwave
+      if (a.kind === 'sonic_bark' || b.kind === 'sonic_bark') {
+        const other = a.kind === 'sonic_bark' ? b : a;
+        this.handleSonicBarkContact(other);
+        continue;
+      }
 
       // 1. Hairball interactions
       if (a.kind === 'hairball' || b.kind === 'hairball') {
@@ -7155,9 +8661,10 @@ export class BedroomScene extends Phaser.Scene {
       }
     }
 
+    const shockSourceName = this.isKitchenTheme() ? 'Toaster' : 'Lamp';
     const hitEnemies = findTargetsInShockRadius({ x, y }, radius, candidates);
     if (hitEnemies.length === 0) {
-      this.pushLog('⚡ Lamp zapped! (No enemies in shock radius)');
+      this.pushLog(`⚡ ${shockSourceName} zapped! (No enemies in shock radius)`);
       return;
     }
 
@@ -7168,7 +8675,7 @@ export class BedroomScene extends Phaser.Scene {
           this.tuning.lampShockStunTurns,
         );
         this.drClawStunBadge?.setVisible(this.drClawStunnedTurns > 0);
-        this.damageDrClaw(this.tuning.lampShockDamage, '⚡ Lamp Shock');
+        this.damageDrClaw(this.tuning.lampShockDamage, `⚡ ${shockSourceName} Shock`);
         this.spawnFloatingText(
           target.x,
           target.y - 108,
@@ -7761,7 +9268,7 @@ export class BedroomScene extends Phaser.Scene {
         '#dc2626',
         24,
       );
-      this.pushLog(`🎯 Dr. Claw took ${dealt} damage (${source})!`);
+      this.pushLog(`🎯 ${this.getBossName()} took ${dealt} damage (${source})!`);
     }
 
     this.checkAndApplyBattleOutcome();
@@ -7845,6 +9352,18 @@ export class BedroomScene extends Phaser.Scene {
     this.waitingManualSecondLaunch = false;
     this.superStinkTimeLeft = 0;
     this.activeLaunchAnim = null;
+    this.destroyDiaperProjectile();
+    this.destroySonicBark(false);
+    if (this.activeOdieShake) {
+      const caught = this.companions.get(this.activeOdieShake.compId);
+      if (caught) {
+        caught.container.setVisible(true);
+      }
+      this.activeOdieShake = null;
+    }
+    this.odieShakeFxGraphics?.clear();
+    this.odieBarkPendingFire = false;
+    this.odieBarkWindupLeft = 0;
     this.hairballPendingFire = false;
     this.hairballCoughStage = 0;
     this.activeModifiers = createEmptyTurnModifiers();
@@ -7860,14 +9379,23 @@ export class BedroomScene extends Phaser.Scene {
     this.actionFxGraphics?.clear();
     this.giraffePoseTimer = 0;
     this.drClawPoseTimer = 0;
+    this.livLivPoseTimer = 0;
     this.setGiraffePose('idle');
-    this.setDrClawPose('idle');
+    if (this.isOdieBoss()) {
+      this.setOdiePose('idle');
+    } else {
+      this.setDrClawPose('idle');
+    }
+    this.setLivLivPose('idle');
+
+    const bossName = this.getBossName();
+    const roomLabel = this.isKitchenTheme() ? 'kitchen' : 'bedroom';
 
     if (outcome === 'victory') {
       this.statusIcon = '🏆';
-      this.statusBanner = 'YOU WIN! Dr. Claw ran away!';
+      this.statusBanner = `YOU WIN! ${bossName} ran away!`;
       this.sfx.playVictory();
-      this.pushLog('🏆 VICTORY! Giraffe & friends saved the bedroom!');
+      this.pushLog(`🏆 VICTORY! Giraffe & friends saved the ${roomLabel}!`);
       if (this.drClawContainer) {
         this.spawnBurstRing(
           this.drClawContainer.x,
@@ -7880,12 +9408,12 @@ export class BedroomScene extends Phaser.Scene {
     } else {
       this.statusIcon = '💔';
       this.statusBanner = allCompanionsDown
-        ? 'Stinky and Pinky both need a rest—try again!'
+        ? 'All your toys need a rest—try again!'
         : 'Oh no! Giraffe needs a quick nap—try again!';
       this.sfx.playDefeat();
       this.pushLog(
         allCompanionsDown
-          ? '💔 Both toys are out of health—try again!'
+          ? '💔 All toys are out of health—try again!'
           : '💔 Defeat! Try again!',
       );
     }
@@ -7983,77 +9511,289 @@ export class BedroomScene extends Phaser.Scene {
         this.activeHairball.container.rotation += 0.22;
       }
     }
+
+    if (this.activeDiaperProjectile && !this.activeDiaperProjectile.exploded) {
+      const t = pw.getBodyTransformScreen(this.activeDiaperProjectile.id);
+      if (t) {
+        this.activeDiaperProjectile.container.setPosition(t.x, t.y);
+      }
+    }
+
+    if (this.activeSonicBark && !this.activeSonicBark.destroyed) {
+      const t = pw.getBodyTransformScreen(this.activeSonicBark.id);
+      if (t) {
+        this.activeSonicBark.container.setPosition(t.x, t.y);
+      }
+    }
   }
 
-  private updateLivingBreathing(): void {
-    const t = this.sceneElapsedSec;
-
-    // Giraffe gentle breathing & subtle bob when idle
-    if (
-      !this.activeLaunchAnim &&
-      this.giraffePose === 'idle' &&
-      this.giraffePoseTimer <= 0 &&
-      this.giraffeContainer
-    ) {
-      const b = Math.sin(t * 2.8) * 0.024;
-      this.giraffeContainer.y = this.preset.giraffePos.y + Math.sin(t * 2.8) * 1.6;
-      if (this.giraffeSprite) {
-        this.giraffeSprite.setScale(
-          this.giraffeBaseScaleX * (1 - b * 0.7),
-          this.giraffeBaseScaleY * (1 + b),
-        );
-      }
+  private isCharacterEligibleForIdleFidget(id: IdleFidgetId): boolean {
+    if (this.phase === 'victory' || this.phase === 'defeat') {
+      return false;
     }
-
-    // Dr. Claw chonky breathing & subtle bob when not coughing/spitting
-    if (
-      !this.hairballPendingFire &&
-      this.drClawPose === 'idle' &&
-      this.drClawPoseTimer <= 0 &&
-      this.drClawContainer
-    ) {
-      const b = Math.sin(t * 2.4 + 1.1) * 0.025;
-      this.drClawContainer.y =
-        this.preset.drClawPos.y - Math.sin(t * 2.4 + 1.1) * 1.4;
-      if (this.drClawSprite) {
-        this.drClawSprite.setScale(
-          this.drClawBaseScaleX * (1 + b),
-          this.drClawBaseScaleY * (1 - b * 0.8),
-        );
-      }
+    if (id === 'giraffe') {
+      return (
+        this.giraffeContainer !== null &&
+        this.giraffeSprite !== null &&
+        !this.activeLaunchAnim &&
+        this.giraffePose === 'idle' &&
+        this.giraffePoseTimer <= 0
+      );
     }
-
-    // Resting companions gentle idle breathing
-    for (const comp of this.companions.values()) {
+    if (id === 'boss') {
       if (
-        !comp.activeOnField &&
-        !comp.sittingOut &&
-        this.activeLaunchAnim?.compId !== comp.id &&
-        comp.sprite
+        !this.drClawContainer ||
+        !this.drClawSprite ||
+        this.drClawHp <= 0 ||
+        this.drClawStunnedTurns > 0 ||
+        this.drClawPoseTimer > 0
       ) {
-        const phaseOffset = comp.id === 'stinky' ? 0.5 : 2.1;
-        const b = Math.sin(t * 3.1 + phaseOffset) * 0.025;
-        comp.sprite.setScale(
-          comp.baseSpriteScaleX * (1 - b * 0.6),
-          comp.baseSpriteScaleY * (1 + b),
-        );
+        return false;
       }
+      return this.isOdieBoss()
+        ? this.odiePose === 'idle' &&
+            !this.activeOdieShake &&
+            !this.odieBarkPendingFire
+        : this.drClawPose === 'idle' && !this.hairballPendingFire;
+    }
+    const comp = this.companions.get(id);
+    if (
+      !comp ||
+      !comp.sprite ||
+      comp.activeOnField ||
+      comp.hoppingBack ||
+      comp.sittingOut ||
+      comp.pausedForSwipe ||
+      this.activeLaunchAnim?.compId === id
+    ) {
+      return false;
+    }
+    if (id === 'livliv') {
+      return this.livLivPose === 'idle' && this.livLivPoseTimer <= 0;
+    }
+    return true;
+  }
+
+  private cancelIdleFidget(id: IdleFidgetId, restoreIdleTexture = true): void {
+    const state = this.idleFidgets[id];
+    const wasActive = state.active;
+    state.active = false;
+    state.activeElapsedSec = 0;
+    state.lastToggleStep = -1;
+    state.cooldownSec = randomIdleFidgetCooldownSec();
+
+    if (!wasActive || !restoreIdleTexture) {
+      return;
     }
 
-    // Idle kittens gentle breathing
-    for (const kitten of this.kittens.values()) {
-      if (
-        !kitten.removed &&
-        !kitten.hopping &&
-        !kitten.swiping &&
-        !kitten.befriending &&
-        kitten.sprite
-      ) {
-        const b = Math.sin(t * 3.4 + kitten.hopStartX * 0.03) * 0.025;
-        kitten.sprite.setScale(
-          kitten.baseSpriteScaleX * (1 - b * 0.6),
-          kitten.baseSpriteScaleY * (1 + b),
-        );
+    if (id === 'giraffe') {
+      if (this.giraffeSprite && this.giraffePose === 'idle') {
+        if (this.textures.exists('giraffe')) {
+          this.giraffeSprite.setTexture('giraffe');
+          this.scaleImageToHeight(this.giraffeSprite, GIRAFFE_DISPLAY_HEIGHT_PX);
+          this.giraffeBaseScaleX = this.giraffeSprite.scaleX;
+          this.giraffeBaseScaleY = this.giraffeSprite.scaleY;
+        }
+        this.giraffeSprite.setScale(this.giraffeBaseScaleX, this.giraffeBaseScaleY);
+        this.giraffeSprite.setRotation(0);
+        this.giraffeSprite.setPosition(0, 0);
+      }
+      return;
+    }
+
+    if (id === 'boss') {
+      if (!this.drClawSprite) {
+        return;
+      }
+      if (this.isOdieBoss()) {
+        if (this.odiePose === 'idle') {
+          if (this.textures.exists('odie')) {
+            this.drClawSprite.setTexture('odie');
+            this.scaleImageToHeight(this.drClawSprite, ODIE_DISPLAY_HEIGHT_PX);
+            this.drClawBaseScaleX = this.drClawSprite.scaleX;
+            this.drClawBaseScaleY = this.drClawSprite.scaleY;
+          }
+          this.drClawSprite.setScale(this.drClawBaseScaleX, this.drClawBaseScaleY);
+          this.drClawSprite.setRotation(0);
+          this.drClawSprite.setPosition(0, 0);
+        }
+      } else if (this.drClawPose === 'idle') {
+        if (this.textures.exists('dr_claw')) {
+          this.drClawSprite.setTexture('dr_claw');
+          this.scaleImageToHeight(this.drClawSprite, DR_CLAW_DISPLAY_HEIGHT_PX);
+          this.drClawBaseScaleX = this.drClawSprite.scaleX;
+          this.drClawBaseScaleY = this.drClawSprite.scaleY;
+        }
+        this.drClawSprite.setScale(this.drClawBaseScaleX, this.drClawBaseScaleY);
+        this.drClawSprite.setRotation(0);
+        this.drClawSprite.setPosition(0, 0);
+      }
+      return;
+    }
+
+    const comp = this.companions.get(id);
+    if (!comp || !comp.sprite) {
+      return;
+    }
+    if (!comp.activeOnField && !comp.hoppingBack) {
+      this.setCompanionVisualMode(comp, 'rest');
+      comp.sprite.setScale(comp.baseSpriteScaleX, comp.baseSpriteScaleY);
+      comp.sprite.setRotation(0);
+      comp.sprite.setPosition(0, 0);
+    }
+  }
+
+  private updateIdleFidgets(rawDt: number): void {
+    const ids: readonly IdleFidgetId[] = ['giraffe', 'stinky', 'pinky', 'livliv', 'boss'];
+
+    for (const id of ids) {
+      const state = this.idleFidgets[id];
+      const eligible = this.isCharacterEligibleForIdleFidget(id);
+      if (!eligible) {
+        if (state.active) {
+          this.cancelIdleFidget(id, true);
+        }
+        continue;
+      }
+
+      if (!state.active) {
+        state.cooldownSec -= rawDt;
+        if (state.cooldownSec > 0) {
+          continue;
+        }
+        state.active = true;
+        state.activeElapsedSec = 0;
+        state.lastToggleStep = -1;
+        state.durationSec =
+          id === 'boss' && this.isOdieBoss()
+            ? ODIE_WAG_FIDGET_DURATION_SEC
+            : IDLE_FIDGET_DURATIONS_SEC[id];
+        this.applyIdleFidgetStart(id);
+      }
+
+      state.activeElapsedSec += rawDt;
+      if (state.activeElapsedSec >= state.durationSec) {
+        this.cancelIdleFidget(id, true);
+        continue;
+      }
+
+      this.applyIdleFidgetFrame(id, state);
+    }
+  }
+
+  private applyIdleFidgetStart(id: IdleFidgetId): void {
+    if (id === 'giraffe' && this.giraffeSprite) {
+      if (this.textures.exists('giraffe_idle_scratch')) {
+        this.giraffeSprite.setTexture('giraffe_idle_scratch');
+        this.scaleImageToHeight(this.giraffeSprite, GIRAFFE_DISPLAY_HEIGHT_PX);
+        this.giraffeBaseScaleX = this.giraffeSprite.scaleX;
+        this.giraffeBaseScaleY = this.giraffeSprite.scaleY;
+      }
+      this.giraffeSprite.setPosition(0, 0);
+      return;
+    }
+
+    if (id === 'stinky') {
+      const comp = this.companions.get('stinky');
+      if (comp?.sprite && this.textures.exists('stinky_idle_yawn')) {
+        comp.sprite.setTexture('stinky_idle_yawn').setDisplaySize(104, 52);
+        comp.baseSpriteScaleX = comp.sprite.scaleX;
+        comp.baseSpriteScaleY = comp.sprite.scaleY;
+        comp.sprite.setPosition(0, -3);
+      }
+      return;
+    }
+
+    if (id === 'livliv') {
+      const comp = this.companions.get('livliv');
+      if (comp?.sprite && this.textures.exists('livliv_idle_thumb')) {
+        comp.sprite.setTexture('livliv_idle_thumb');
+        this.scaleImageToHeight(comp.sprite, LIVLIV_DISPLAY_HEIGHT_PX);
+        comp.baseSpriteScaleX = comp.sprite.scaleX;
+        comp.baseSpriteScaleY = comp.sprite.scaleY;
+        comp.sprite.setPosition(0, 0);
+      }
+      return;
+    }
+
+    if (id === 'boss' && this.drClawSprite && !this.isOdieBoss()) {
+      if (this.textures.exists('dr_claw_idle_lick')) {
+        this.drClawSprite.setTexture('dr_claw_idle_lick');
+        this.scaleImageToHeight(this.drClawSprite, DR_CLAW_DISPLAY_HEIGHT_PX);
+        this.drClawBaseScaleX = this.drClawSprite.scaleX;
+        this.drClawBaseScaleY = this.drClawSprite.scaleY;
+        this.drClawSprite.setPosition(0, 0);
+      }
+    }
+  }
+
+  private applyIdleFidgetFrame(id: IdleFidgetId, state: IdleFidgetState): void {
+    const t = state.activeElapsedSec;
+    const p = clamp(t / Math.max(0.01, state.durationSec), 0, 1);
+
+    if (id === 'giraffe' && this.giraffeSprite) {
+      this.giraffeSprite.setPosition(0, 0);
+      this.giraffeSprite.setRotation(0);
+      return;
+    }
+
+    if (id === 'stinky') {
+      const comp = this.companions.get('stinky');
+      if (comp?.sprite) {
+        comp.sprite.setPosition(0, -3);
+        comp.sprite.setRotation(-Math.sin(p * Math.PI) * 0.07);
+      }
+      return;
+    }
+
+    if (id === 'pinky') {
+      const comp = this.companions.get('pinky');
+      if (!comp?.sprite) {
+        return;
+      }
+      const step = Math.floor(t / PINKY_SNIFF_TOGGLE_SEC);
+      if (step !== state.lastToggleStep) {
+        state.lastToggleStep = step;
+        const key = step % 2 === 0 ? 'pinky_idle_sniff' : 'pinky';
+        if (this.textures.exists(key)) {
+          comp.sprite.setTexture(key);
+          this.scaleImageToHeight(comp.sprite, 64);
+          comp.baseSpriteScaleX = comp.sprite.scaleX;
+          comp.baseSpriteScaleY = comp.sprite.scaleY;
+        }
+      }
+      comp.sprite.setPosition(0, 0);
+      comp.sprite.setRotation(Math.sin(t * 28) * 0.035);
+      return;
+    }
+
+    if (id === 'livliv') {
+      const comp = this.companions.get('livliv');
+      if (comp?.sprite) {
+        comp.sprite.setPosition(0, 0);
+        comp.sprite.setRotation(Math.sin(p * Math.PI) * 0.035);
+      }
+      return;
+    }
+
+    if (id === 'boss' && this.drClawSprite) {
+      if (this.isOdieBoss()) {
+        const step = Math.floor(t / ODIE_WAG_TOGGLE_SEC);
+        if (step !== state.lastToggleStep) {
+          state.lastToggleStep = step;
+          const key = step % 2 === 0 ? 'odie_idle_wag' : 'odie';
+          if (this.textures.exists(key)) {
+            this.drClawSprite.setTexture(key);
+            this.scaleImageToHeight(this.drClawSprite, ODIE_DISPLAY_HEIGHT_PX);
+            this.drClawBaseScaleX = this.drClawSprite.scaleX;
+            this.drClawBaseScaleY = this.drClawSprite.scaleY;
+          }
+        }
+        this.drClawSprite.setPosition(0, 0);
+        this.drClawSprite.setRotation(0);
+      } else {
+        this.drClawSprite.setPosition(0, 0);
+        this.drClawSprite.setRotation(0);
       }
     }
   }
@@ -8068,7 +9808,6 @@ export class BedroomScene extends Phaser.Scene {
     trajG.clear();
     ringG.clear();
 
-    const origin = this.getLaunchOrigin();
     const gravityDown = this.getGravityDownPxPerSec2();
     const pulse = 1 + Math.sin(this.sceneElapsedSec * 6.5) * 0.1;
 
@@ -8084,6 +9823,7 @@ export class BedroomScene extends Phaser.Scene {
         return;
       }
       const cfg = this.getCompanionConfig(compId);
+      const origin = this.getLaunchOriginForCompanion(compId);
       const targetPos = this.resolveTargetPosition(comp.targetId);
       const effectiveArc =
         this.tuning.aimControlMode === 'strength'
@@ -8354,7 +10094,13 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   private getCompanionConfig(id: CompanionId): CompanionConfig {
-    return id === 'stinky' ? this.tuning.stinky : this.tuning.pinky;
+    if (id === 'stinky') {
+      return this.tuning.stinky;
+    }
+    if (id === 'livliv') {
+      return this.tuning.livliv;
+    }
+    return this.tuning.pinky;
   }
 
   private getStatMultipliers() {
@@ -8384,8 +10130,29 @@ export class BedroomScene extends Phaser.Scene {
     );
   }
 
+  private isKitchenTheme(): boolean {
+    return this.preset.theme === 'kitchen';
+  }
+
+  private isOdieBoss(): boolean {
+    return this.preset.bossId === 'odie';
+  }
+
+  private getBossName(): string {
+    return this.isOdieBoss() ? 'Odie' : 'Dr. Claw';
+  }
+
+  private isLivLivCurrentlyUnlocked(): boolean {
+    return isLivLivUnlocked(this.levelNumber, this.tuning.roomPreset);
+  }
+
+  private isLivLivDiaperReady(): boolean {
+    return isDiaperReady(this.livLivDiaperCharge, this.tuning.livLivDiaperChargeTurns);
+  }
+
   private getEffectiveDrClawMaxHp(): number {
-    return computeLevelBossHp(this.tuning.drClawMaxHp, this.levelNumber);
+    const baseHp = this.isOdieBoss() ? this.tuning.odieMaxHp : this.tuning.drClawMaxHp;
+    return computeLevelBossHp(baseHp, this.levelNumber);
   }
 
   private persistProgress(): void {
@@ -8401,7 +10168,7 @@ export class BedroomScene extends Phaser.Scene {
     this.giraffeHp = Math.min(giraffeMax, this.giraffeHp + bonusDelta);
     this.updateGiraffeHpBar();
 
-    for (const id of ['stinky', 'pinky'] as const) {
+    for (const id of ['stinky', 'pinky', 'livliv'] as const) {
       const comp = this.companions.get(id);
       const cfg = this.getCompanionConfig(id);
       if (comp) {
@@ -8419,6 +10186,18 @@ export class BedroomScene extends Phaser.Scene {
       x: this.preset.giraffePos.x + LAUNCH_ORIGIN_OFFSET_X,
       y: this.preset.giraffePos.y + LAUNCH_ORIGIN_OFFSET_Y,
     };
+  }
+
+  private getLaunchOriginForCompanion(compId: CompanionId): Vec2 {
+    if (compId === 'livliv') {
+      const livliv = this.companions.get('livliv');
+      const rest = livliv?.restPos ?? {
+        x: this.preset.giraffePos.x + 124,
+        y: FLOOR_Y - 46,
+      };
+      return { x: rest.x + 22, y: rest.y - 16 };
+    }
+    return this.getLaunchOrigin();
   }
 
   private getGravityDownPxPerSec2(): number {
@@ -8564,8 +10343,8 @@ export class BedroomScene extends Phaser.Scene {
     if (this.drClawHp > 0 && this.drClawContainer) {
       targets.push({
         id: 'dr_claw',
-        label: 'Dr. Claw',
-        icon: '😼',
+        label: this.getBossName(),
+        icon: this.isOdieBoss() ? '🐶' : '😼',
         kind: 'boss',
         x: this.drClawContainer.x,
         y: this.drClawContainer.y,
@@ -8801,36 +10580,52 @@ export class BedroomScene extends Phaser.Scene {
     const targets = this.collectTargets();
     const effectiveGiraffeMax = this.getEffectiveGiraffeMaxHp();
     const effectiveClawMax = this.getEffectiveDrClawMaxHp();
-    const companionSnapshots: CompanionSnapshot[] = (['stinky', 'pinky'] as const).map(
-      (id) => {
-        const comp = this.companions.get(id);
-        const cfg = this.getCompanionConfig(id);
-        const effMax = this.getEffectiveCompanionMaxHp(id);
-        return {
-          id,
-          name: cfg.name,
-          icon: cfg.icon,
-          cssColor: cfg.cssColor,
-          hp: comp?.hp ?? effMax,
-          maxHp: comp?.maxHp ?? effMax,
-          sittingOut: comp?.sittingOut ?? false,
-          poisonTurnsLeft: comp?.poisonTurnsLeft ?? 0,
-          activeOnField: comp?.activeOnField ?? false,
-          hoppingBack: comp?.hoppingBack ?? false,
-          queuedIndex: this.launchQueue.indexOf(id),
-          targetId: comp?.targetId ?? null,
-          arcValue: comp?.arcValue ?? DEFAULT_ARC_VALUE,
-          powerValue: comp?.powerValue ?? DEFAULT_POWER_VALUE,
-        };
-      },
-    );
+    const livLivUnlocked = this.isLivLivCurrentlyUnlocked();
+    const livLivMaxCharge = Math.max(1, Math.floor(this.tuning.livLivDiaperChargeTurns));
+    const livLivReady = this.isLivLivDiaperReady();
+
+    const companionSnapshots: CompanionSnapshot[] = (
+      ['stinky', 'pinky', 'livliv'] as const
+    ).map((id) => {
+      const comp = this.companions.get(id);
+      const cfg = this.getCompanionConfig(id);
+      const effMax = this.getEffectiveCompanionMaxHp(id);
+      const isLivLiv = id === 'livliv';
+      return {
+        id,
+        name: cfg.name,
+        icon: cfg.icon,
+        cssColor: cfg.cssColor,
+        hp: comp?.hp ?? effMax,
+        maxHp: comp?.maxHp ?? effMax,
+        unlocked: isLivLiv ? livLivUnlocked : true,
+        isArtillery: isLivLiv,
+        diaperCharge: isLivLiv ? this.livLivDiaperCharge : undefined,
+        diaperMaxCharge: isLivLiv ? livLivMaxCharge : undefined,
+        diaperReady: isLivLiv ? livLivReady : undefined,
+        sittingOut: comp?.sittingOut ?? false,
+        poisonTurnsLeft: comp?.poisonTurnsLeft ?? 0,
+        activeOnField: comp?.activeOnField ?? false,
+        hoppingBack: comp?.hoppingBack ?? false,
+        queuedIndex: this.launchQueue.indexOf(id),
+        targetId: comp?.targetId ?? null,
+        arcValue: comp?.arcValue ?? DEFAULT_ARC_VALUE,
+        powerValue: comp?.powerValue ?? DEFAULT_POWER_VALUE,
+      };
+    });
 
     const canRepeat =
       this.phase === 'player_setup' &&
       this.lastTurnMemory !== null &&
       this.lastTurnMemory.queue.some((id) => {
         const c = this.companions.get(id);
-        return c !== undefined && !c.sittingOut;
+        if (!c || c.sittingOut) {
+          return false;
+        }
+        if (id === 'livliv' && (!livLivUnlocked || !livLivReady)) {
+          return false;
+        }
+        return true;
       });
 
     const aimControlMode: AimControlMode = this.tuning.aimControlMode;
@@ -8841,6 +10636,10 @@ export class BedroomScene extends Phaser.Scene {
       ? this.companions.get(this.launchQueue[0])
       : undefined;
 
+    const roomTheme = this.preset.theme ?? 'bedroom';
+    const bossId = this.preset.bossId ?? 'dr_claw';
+    const bossName = bossId === 'odie' ? 'Odie' : 'Dr. Claw';
+
     const snapshot: GameSnapshot = {
       phase: this.phase,
       planningStep: this.planningStep,
@@ -8849,6 +10648,9 @@ export class BedroomScene extends Phaser.Scene {
       statusIcon: this.statusIcon,
       giraffeHp: this.giraffeHp,
       giraffeMaxHp: effectiveGiraffeMax,
+      bossId,
+      bossName,
+      roomTheme,
       drClawHp: this.drClawHp,
       drClawMaxHp: effectiveClawMax,
       drClawStunnedTurns: this.drClawStunnedTurns,

@@ -71,6 +71,20 @@ interface SandboxBindingsState {
   pinkyRestitution: number;
   pinkyBounceDecayFractionOfMax: number;
 
+  livLivDiaperChargeTurns: number;
+  livLivMaxLaunchSpeedPx: number;
+  livLivBaseDamage: number;
+  livLivDiaperBlastRadiusPx: number;
+  livLivDiaperBlastForce: number;
+  livLivDiaperShrapnelCount: number;
+
+  odieMaxHp: number;
+  odieSonicBarkSpeedPx: number;
+  odieSonicBarkDamage: number;
+  odieSonicBarkKnockbackPx: number;
+  odieShakeRadiusPx: number;
+  odieShakeDamagePerHit: number;
+
   superStinkDurationSec: number;
   superStinkSpeedPx: number;
   superStinkDamagePerHit: number;
@@ -128,6 +142,20 @@ function buildBindingsState(
     pinkyScatterForceMultiplier: tuning.pinky.scatterForceMultiplier,
     pinkyRestitution: tuning.pinky.restitution,
     pinkyBounceDecayFractionOfMax: tuning.pinky.bounceDecayFractionOfMax,
+
+    livLivDiaperChargeTurns: tuning.livLivDiaperChargeTurns,
+    livLivMaxLaunchSpeedPx: tuning.livliv.maxLaunchSpeedPx,
+    livLivBaseDamage: tuning.livliv.baseDamage,
+    livLivDiaperBlastRadiusPx: tuning.livLivDiaperBlastRadiusPx,
+    livLivDiaperBlastForce: tuning.livLivDiaperBlastForce,
+    livLivDiaperShrapnelCount: tuning.livLivDiaperShrapnelCount,
+
+    odieMaxHp: tuning.odieMaxHp,
+    odieSonicBarkSpeedPx: tuning.odieSonicBarkSpeedPx,
+    odieSonicBarkDamage: tuning.odieSonicBarkDamage,
+    odieSonicBarkKnockbackPx: tuning.odieSonicBarkKnockbackPx,
+    odieShakeRadiusPx: tuning.odieShakeRadiusPx,
+    odieShakeDamagePerHit: tuning.odieShakeDamagePerHit,
 
     superStinkDurationSec: tuning.superStinkDurationSec,
     superStinkSpeedPx: tuning.superStinkSpeedPx,
@@ -191,11 +219,12 @@ function formatDebugState(
 ): SandboxDebugState {
   const giraffeHp = Math.max(0, Math.round(snapshot.giraffeHp));
   const bossHp = Math.max(0, Math.round(snapshot.drClawHp));
+  const bossIcon = snapshot.bossId === 'odie' ? '🐶' : '😼';
   return {
     turn: `Turn ${snapshot.turnNumber} · ${snapshot.phase}`,
     fps: `${Math.round(snapshot.fps)} FPS`,
     objects: `${snapshot.activeBodyCount} bodies · ${snapshot.kittenCount} kittens`,
-    hp: `🦒 ${giraffeHp} | 😼 ${bossHp}`,
+    hp: `🦒 ${giraffeHp} | ${bossIcon} ${bossHp}`,
     fan: formatFanDebugLabel(snapshot.fanState, tuning),
   };
 }
@@ -346,6 +375,7 @@ export class SandboxPanel {
         label: 'Room Preset',
         options: {
           'Classic Bedroom': 'classic_bedroom',
+          'Kitchen (Odie + Liv Liv)': 'kitchen',
           'Super Stink Arena': 'super_stink_arena',
           'Chaos Stress (50+)': 'chaos_stress_test',
         },
@@ -602,6 +632,91 @@ export class SandboxPanel {
       })
       .on('change', (ev) => patchPinky({ bounceDecayFractionOfMax: ev.value }));
 
+    // 4b. Liv Liv (Artillery) 👶
+    const livLivFolder = this.pane.addFolder({
+      title: 'Liv Liv (Artillery) 👶',
+      expanded: false,
+    });
+
+    const patchLivLiv = (patch: Partial<GameTuningConfig['livliv']>): void => {
+      if (this.isSyncing) return;
+      const current = this.bridge.getTuning().livliv;
+      this.bridge.updateTuning({
+        livliv: { ...current, ...patch },
+      });
+    };
+
+    livLivFolder
+      .addBinding(this.state, 'livLivDiaperChargeTurns', {
+        label: 'Diaper Charge Turns',
+        min: 1,
+        max: 5,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ livLivDiaperChargeTurns: ev.value });
+      });
+
+    livLivFolder
+      .addBinding(this.state, 'livLivMaxLaunchSpeedPx', {
+        label: 'Diaper Velocity',
+        min: 900,
+        max: 1700,
+        step: 20,
+      })
+      .on('change', (ev) => patchLivLiv({ maxLaunchSpeedPx: ev.value }));
+
+    livLivFolder
+      .addBinding(this.state, 'livLivBaseDamage', {
+        label: 'Diaper Damage',
+        min: 10,
+        max: 60,
+        step: 2,
+      })
+      .on('change', (ev) => patchLivLiv({ baseDamage: ev.value }));
+
+    livLivFolder
+      .addBinding(this.state, 'livLivDiaperBlastRadiusPx', {
+        label: 'Blast Radius',
+        min: 100,
+        max: 360,
+        step: 10,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ livLivDiaperBlastRadiusPx: ev.value });
+      });
+
+    livLivFolder
+      .addBinding(this.state, 'livLivDiaperBlastForce', {
+        label: 'Blast Force',
+        min: 300,
+        max: 1300,
+        step: 20,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ livLivDiaperBlastForce: ev.value });
+      });
+
+    livLivFolder
+      .addBinding(this.state, 'livLivDiaperShrapnelCount', {
+        label: 'Shrapnel Count',
+        min: 4,
+        max: 20,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ livLivDiaperShrapnelCount: ev.value });
+      });
+
+    livLivFolder.addButton({ title: '💨 Fill Liv Liv Diaper' }).on('click', () => {
+      this.bridge.fillLivLivDiaper();
+      this.showToast('💨 Liv Liv diaper is FULL!');
+    });
+
     // 5. Super Stink & Lamp ⚡
     const comboFolder = this.pane.addFolder({
       title: 'Super Stink & Lamp ⚡',
@@ -790,6 +905,84 @@ export class SandboxPanel {
       .on('change', (ev) => {
         if (this.isSyncing) return;
         this.bridge.updateTuning({ kittenSwipeDamage: ev.value });
+      });
+
+    // 7o. Odie (Kitchen Boss) 🐶
+    const odieFolder = this.pane.addFolder({
+      title: 'Odie (Kitchen Boss) 🐶',
+      expanded: false,
+    });
+
+    odieFolder
+      .addBinding(this.state, 'odieMaxHp', {
+        label: 'Odie Max HP',
+        min: 60,
+        max: 300,
+        step: 10,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ odieMaxHp: ev.value });
+      });
+
+    odieFolder
+      .addBinding(this.state, 'odieSonicBarkSpeedPx', {
+        label: 'Sonic Bark Speed',
+        min: 400,
+        max: 1300,
+        step: 20,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ odieSonicBarkSpeedPx: ev.value });
+      });
+
+    odieFolder
+      .addBinding(this.state, 'odieSonicBarkDamage', {
+        label: 'Sonic Bark Damage',
+        min: 5,
+        max: 35,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ odieSonicBarkDamage: ev.value });
+      });
+
+    odieFolder
+      .addBinding(this.state, 'odieSonicBarkKnockbackPx', {
+        label: 'Sonic Bark Knockback',
+        min: 300,
+        max: 1400,
+        step: 20,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ odieSonicBarkKnockbackPx: ev.value });
+      });
+
+    odieFolder
+      .addBinding(this.state, 'odieShakeRadiusPx', {
+        label: 'Odie Shake AoD Radius',
+        min: 120,
+        max: 340,
+        step: 10,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ odieShakeRadiusPx: ev.value });
+      });
+
+    odieFolder
+      .addBinding(this.state, 'odieShakeDamagePerHit', {
+        label: 'Shake Damage (×3)',
+        min: 2,
+        max: 20,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ odieShakeDamagePerHit: ev.value });
       });
 
     // 7a. Litter Box Hazard 🤢

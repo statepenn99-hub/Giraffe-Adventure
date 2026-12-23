@@ -197,6 +197,7 @@ export class InventoryPanel {
 
       btn.append(iconEl, infoWrap, metaWrap);
       btn.addEventListener('click', () => {
+        btn.blur();
         const snap = this.latestSnapshot;
         const count = snap.inventory.consumables[item.id] ?? 0;
         const alreadyActive = isConsumableAlreadyActive(
@@ -288,6 +289,10 @@ export class InventoryPanel {
     this.drawer.hidden = !this.isExpanded;
     this.toggleBtn.setAttribute('aria-expanded', String(this.isExpanded));
     if (!this.isExpanded) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && this.container.contains(activeEl)) {
+        activeEl.blur();
+      }
       this.toggleBtn.blur();
     }
   }
@@ -296,6 +301,13 @@ export class InventoryPanel {
     this.latestSnapshot = snapshot;
     const inv = snapshot.inventory;
     const isSetup = snapshot.phase === 'player_setup';
+
+    if (
+      (snapshot.phase === 'victory' || snapshot.phase === 'defeat') &&
+      this.isExpanded
+    ) {
+      this.setExpanded(false);
+    }
 
     // Single top-center Level text & lower-left large Backpack icon
     this.levelBanner.textContent = `Level ${inv.levelNumber}`;

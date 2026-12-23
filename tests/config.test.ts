@@ -286,5 +286,66 @@ describe('config defaults & Zod schema validation', () => {
         }
       }
     });
+
+    it('eliminates floating shelves and places a properly-scaled open-underneath desk with zero tabletop apron overlaps across all presets and 30 seeds', () => {
+      const getDeskApronBox = (desk: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        topThickness: number;
+      }) => {
+        const deskTopY = desk.y - desk.height * 0.5;
+        return {
+          x: desk.x,
+          y: deskTopY + desk.topThickness * 0.5,
+          width: desk.width,
+          height: desk.topThickness,
+        };
+      };
+
+      for (const presetId of presetIds) {
+        // Static preset check
+        const staticPreset = getRoomPreset(presetId);
+        expect(staticPreset.shelves).toEqual([]);
+        expect(staticPreset.desk.width).toBeGreaterThanOrEqual(300);
+        expect(staticPreset.desk.height).toBeGreaterThanOrEqual(165);
+        expect(staticPreset.desk.topThickness).toBeLessThanOrEqual(56);
+        expect(staticPreset.desk.y + staticPreset.desk.height * 0.5).toBe(FLOOR_Y);
+
+        const staticApron = getDeskApronBox(staticPreset.desk);
+        expect(boxesOverlap(staticApron, staticPreset.litterBox)).toBe(false);
+        for (const prop of staticPreset.props) {
+          expect(
+            boxesOverlap(staticApron, prop),
+            `static ${presetId}: desk tabletop apron overlaps prop "${prop.id}"`,
+          ).toBe(false);
+        }
+
+        // Procedural generator check across 30 seeds
+        for (let seed = 1; seed <= SEED_COUNT; seed++) {
+          const room = generateRandomizedRoomPreset(presetId, createSeededRng(seed));
+          expect(room.shelves).toEqual([]);
+          expect(room.desk).toBeDefined();
+          expect(room.desk.width).toBeGreaterThanOrEqual(300);
+          expect(room.desk.height).toBeGreaterThanOrEqual(165);
+          expect(room.desk.topThickness).toBeLessThanOrEqual(56);
+          expect(room.desk.y + room.desk.height * 0.5).toBe(FLOOR_Y);
+
+          const apron = getDeskApronBox(room.desk);
+          expect(
+            boxesOverlap(apron, room.litterBox),
+            `${presetId} seed=${seed}: desk tabletop apron overlaps litterBox`,
+          ).toBe(false);
+
+          for (const prop of room.props) {
+            expect(
+              boxesOverlap(apron, prop),
+              `${presetId} seed=${seed}: desk tabletop apron overlaps prop "${prop.id}"`,
+            ).toBe(false);
+          }
+        }
+      }
+    });
   });
 });

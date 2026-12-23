@@ -1,6 +1,7 @@
 # ==========================================
 # 1. Secrets, Credentials & AI Agent Configs
 # ==========================================
+art-references/
 .env
 .env.*
 *.env

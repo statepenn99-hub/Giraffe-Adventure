@@ -6,6 +6,7 @@ import {
 } from './defaults.ts';
 import { pickRandomPowerUpDrop } from '../game/rules.ts';
 import type {
+  BedroomDeskDef,
   CeilingFanDef,
   LitterBoxDef,
   MaterialType,
@@ -33,16 +34,24 @@ const SWITCH_Y_MAX = 355;
 const SWITCH_WIDTH = 34;
 const SWITCH_HEIGHT = 56;
 
-const SHELF_HEIGHT = 22;
-const FLOOR_MIN_X = 305;
-const FLOOR_MAX_X = 995;
-const MIN_FLOOR_SLOT_GAP_PX = 16;
+const FLOOR_MIN_X = 285;
+const FLOOR_MAX_X = 1025;
+const MIN_FLOOR_SLOT_GAP_PX = 12;
 const STACK_CLEARANCE_PX = 1;
+
 const LITTER_BOX_WIDTH = 96;
 const LITTER_BOX_HEIGHT = 34;
 const LITTER_BOX_Y = FLOOR_Y - LITTER_BOX_HEIGHT * 0.5;
 
-interface FloorCluster {
+const DESK_WIDTH = 320;
+const DESK_HEIGHT = 200;
+const DESK_TOP_THICKNESS = 44;
+const DESK_Y = FLOOR_Y - DESK_HEIGHT * 0.5;
+const DESK_TOP_Y = FLOOR_Y - DESK_HEIGHT;
+const DESK_X_MIN = 510;
+const DESK_X_MAX = 795;
+
+interface ClusterSlot {
   width: number;
   build: (centerX: number) => RoomPropDef[];
 }
@@ -97,22 +106,24 @@ function createRandomWallSwitch(rng: () => number): WallSwitchDef {
 }
 
 /**
- * Distributes non-overlapping floor clusters left-to-right across [minX, maxX]
+ * Distributes non-overlapping clusters left-to-right across [minX, maxX]
  * with guaranteed `>= minGapPx` horizontal clearance between adjacent clusters.
  */
-function placeFloorClusters(
-  clusters: readonly FloorCluster[],
+function placeClustersInRange(
+  clusters: readonly ClusterSlot[],
   minX: number,
   maxX: number,
   minGapPx: number,
   rng: () => number,
 ): RoomPropDef[] {
+  if (clusters.length === 0) {
+    return [];
+  }
   const ordered = shuffle(clusters, rng);
   const totalWidth = ordered.reduce((sum, c) => sum + c.width, 0);
   const totalMinGaps = Math.max(0, ordered.length - 1) * minGapPx;
   const availableSlack = Math.max(0, maxX - minX - totalWidth - totalMinGaps);
 
-  // Split slack randomly across leading margin, internal gaps, and trailing margin
   const segmentCount = ordered.length + 1;
   const weights: number[] = [];
   let weightSum = 0;
@@ -138,83 +149,130 @@ function placeFloorClusters(
   return props;
 }
 
+function requiredWidth(clusters: readonly ClusterSlot[], minGapPx: number): number {
+  if (clusters.length === 0) {
+    return 0;
+  }
+  return (
+    clusters.reduce((sum, c) => sum + c.width, 0) +
+    Math.max(0, clusters.length - 1) * minGapPx
+  );
+}
+
+/**
+ * Assigns tall clusters (height > 85px) strictly outside the Desk span,
+ * and distributes low clusters (height <= 56px) across the open Under-Desk tunnel
+ * and any remaining open side-floor space with zero overlaps!
+ */
+function placeFloorAroundOpenDesk(
+  deskX: number,
+  tallClusters: readonly ClusterSlot[],
+  lowClusters: readonly ClusterSlot[],
+  rng: () => number,
+): RoomPropDef[] {
+  const leftZone = { minX: FLOOR_MIN_X, maxX: deskX - DESK_WIDTH * 0.5 - 8 };
+  const underZone = {
+    minX: deskX - DESK_WIDTH * 0.5 + 14,
+    maxX: deskX + DESK_WIDTH * 0.5 - 14,
+  };
+  const rightZone = { minX: deskX + DESK_WIDTH * 0.5 + 8, maxX: FLOOR_MAX_X };
+
+  const leftList: ClusterSlot[] = [];
+  const underList: ClusterSlot[] = [];
+  const rightList: ClusterSlot[] = [];
+
+  const canFit = (
+    zone: { minX: number; maxX: number },
+    existing: readonly ClusterSlot[],
+    candidate: ClusterSlot,
+  ): boolean => {
+    const span = zone.maxX - zone.minX;
+    return requiredWidth([...existing, candidate], MIN_FLOOR_SLOT_GAP_PX) <= span;
+  };
+
+  // 1. Place tall clusters strictly outside the desk (LeftZone or RightZone)
+  const shuffledTall = shuffle(tallClusters, rng);
+  for (const cluster of shuffledTall) {
+    const fitsLeft = canFit(leftZone, leftList, cluster);
+    const fitsRight = canFit(rightZone, rightList, cluster);
+    if (fitsLeft && fitsRight) {
+      if (randBool(rng, 0.5)) {
+        leftList.push(cluster);
+      } else {
+        rightList.push(cluster);
+      }
+    } else if (fitsLeft) {
+      leftList.push(cluster);
+    } else if (fitsRight) {
+      rightList.push(cluster);
+    }
+  }
+
+  // 2. Place low clusters in LeftZone, UnderDeskZone, or RightZone (preferring a nice spread!)
+  const shuffledLow = shuffle(lowClusters, rng);
+  for (const cluster of shuffledLow) {
+    const candidates: Array<{
+      zone: { minX: number; maxX: number };
+      list: ClusterSlot[];
+    }> = [];
+    if (canFit(leftZone, leftList, cluster)) {
+      candidates.push({ zone: leftZone, list: leftList });
+    }
+    if (canFit(underZone, underList, cluster)) {
+      candidates.push({ zone: underZone, list: underList });
+    }
+    if (canFit(rightZone, rightList, cluster)) {
+      candidates.push({ zone: rightZone, list: rightList });
+    }
+    if (candidates.length > 0) {
+      const pick = candidates[randInt(0, candidates.length - 1, rng)];
+      pick.list.push(cluster);
+    }
+  }
+
+  return [
+    ...placeClustersInRange(
+      leftList,
+      leftZone.minX,
+      leftZone.maxX,
+      MIN_FLOOR_SLOT_GAP_PX,
+      rng,
+    ),
+    ...placeClustersInRange(
+      underList,
+      underZone.minX,
+      underZone.maxX,
+      MIN_FLOOR_SLOT_GAP_PX,
+      rng,
+    ),
+    ...placeClustersInRange(
+      rightList,
+      rightZone.minX,
+      rightZone.maxX,
+      MIN_FLOOR_SLOT_GAP_PX,
+      rng,
+    ),
+  ];
+}
+
 function buildClassicBedroom(rng: () => number): RoomPresetDef {
   const ceilingFan = createRandomCeilingFan(rng);
   const wallSwitch = createRandomWallSwitch(rng);
+  const deskX = randInt(DESK_X_MIN, DESK_X_MAX, rng);
 
-  // 2 non-overlapping shelves: center-left & right-side near Dr. Claw (clear of wall switch)
-  const centerWidth = randInt(178, 218, rng);
-  const centerX = randInt(505, 655, rng);
-  const centerY = randInt(368, 448, rng);
+  const desk: BedroomDeskDef = {
+    x: deskX,
+    y: DESK_Y,
+    width: DESK_WIDTH,
+    height: DESK_HEIGHT,
+    topThickness: DESK_TOP_THICKNESS,
+  };
 
-  const rightWidth = randInt(154, 188, rng);
-  const centerRightEdge = centerX + centerWidth * 0.5;
-  const minRightX = Math.max(
-    880,
-    Math.ceil(centerRightEdge + 36 + rightWidth * 0.5),
-  );
-  const maxRightX = Math.min(
-    1015,
-    Math.floor(SWITCH_X - SWITCH_WIDTH * 0.5 - 48 - rightWidth * 0.5),
-  );
-  const rightX = randInt(minRightX, Math.max(minRightX, maxRightX), rng);
-  const rightY = randInt(338, 428, rng);
+  let litterBoxX = deskX;
 
-  const shelves = [
-    { x: centerX, y: centerY, width: centerWidth, height: SHELF_HEIGHT },
-    { x: rightX, y: rightY, width: rightWidth, height: SHELF_HEIGHT },
-  ];
-
-  // Floor clusters (guaranteed non-overlapping)
-  const includeSecondPillow = randBool(rng, 0.55);
-  const extraFloorCluster: FloorCluster = includeSecondPillow
-    ? {
-        width: 82,
-        build: (cx) => [
-          {
-            id: 'pillow_extra',
-            label: 'Beanbag Pillow',
-            material: 'pillow',
-            x: cx,
-            y: FLOOR_Y - 22 - STACK_CLEARANCE_PX,
-            width: 82,
-            height: 44,
-          },
-        ],
-      }
-    : {
-        width: 44,
-        build: (cx) => [
-          {
-            id: 'bouncy_ball_floor',
-            label: 'Bouncy Ball',
-            material: 'rubber',
-            x: cx,
-            y: FLOOR_Y - 22 - STACK_CLEARANCE_PX,
-            width: 44,
-            height: 44,
-          },
-        ],
-      };
-
-  let litterBoxX = 760;
-  const floorClusters: FloorCluster[] = [
+  const tallClusters: ClusterSlot[] = [
     {
-      width: 86,
-      build: (cx) => [
-        {
-          id: 'pillow_shield',
-          label: 'Fluffy Pillow',
-          material: 'pillow',
-          x: cx,
-          y: FLOOR_Y - 23 - STACK_CLEARANCE_PX,
-          width: 86,
-          height: 46,
-        },
-      ],
-    },
-    {
-      width: 84,
+      width: 82,
       build: (cx) => {
         const chestH = 70;
         const chestY = FLOOR_Y - chestH * 0.5 - STACK_CLEARANCE_PX;
@@ -228,7 +286,7 @@ function buildClassicBedroom(rng: () => number): RoomPresetDef {
             material: 'heavy_box',
             x: cx,
             y: chestY,
-            width: 84,
+            width: 82,
             height: chestH,
           },
           {
@@ -245,18 +303,15 @@ function buildClassicBedroom(rng: () => number): RoomPresetDef {
       },
     },
     {
-      width: 124,
+      width: 112,
       build: (cx) => {
-        const baseW = 56;
+        const baseW = 50;
         const baseH = 54;
-        const gap = 12;
+        const gap = 10;
         const baseY = FLOOR_Y - baseH * 0.5 - STACK_CLEARANCE_PX;
         const baseTop = baseY - baseH * 0.5;
         const topH = 40;
         const topY = baseTop - topH * 0.5 - STACK_CLEARANCE_PX;
-        const topSurface = topY - topH * 0.5;
-        const giftH = 44;
-        const giftY = topSurface - giftH * 0.5 - STACK_CLEARANCE_PX;
         const offset = baseW * 0.5 + gap * 0.5;
         return [
           {
@@ -283,21 +338,28 @@ function buildClassicBedroom(rng: () => number): RoomPresetDef {
             material: 'wood',
             x: cx,
             y: topY,
-            width: 112,
+            width: 104,
             height: topH,
-          },
-          {
-            id: 'gift_box',
-            label: 'Gift Box',
-            material: 'breakable',
-            x: cx,
-            y: giftY,
-            width: 44,
-            height: giftH,
-            powerUpDrop: pickRandomPowerUpDrop(rng),
           },
         ];
       },
+    },
+  ];
+
+  const lowClusters: ClusterSlot[] = [
+    {
+      width: 82,
+      build: (cx) => [
+        {
+          id: 'pillow_shield',
+          label: 'Fluffy Pillow',
+          material: 'pillow',
+          x: cx,
+          y: FLOOR_Y - 23 - STACK_CLEARANCE_PX,
+          width: 82,
+          height: 46,
+        },
+      ],
     },
     {
       width: 54,
@@ -321,16 +383,109 @@ function buildClassicBedroom(rng: () => number): RoomPresetDef {
         return [];
       },
     },
-    extraFloorCluster,
   ];
 
-  const props = placeFloorClusters(
-    floorClusters,
-    FLOOR_MIN_X,
-    FLOOR_MAX_X,
-    MIN_FLOOR_SLOT_GAP_PX,
+  const floorProps = placeFloorAroundOpenDesk(
+    deskX,
+    tallClusters,
+    lowClusters,
     rng,
   );
+
+  // Wide 320px Desk tabletop stations (Lamp, Bouncy Ball, 3-Cup Pyramid, Gift Box)
+  const deskStations: ClusterSlot[] = [
+    {
+      width: 48,
+      build: (cx) => [
+        {
+          id: 'bedroom_lamp',
+          label: 'Bedroom Lamp',
+          material: 'lamp',
+          x: cx,
+          y: DESK_TOP_Y - 32 - STACK_CLEARANCE_PX,
+          width: 48,
+          height: 64,
+        },
+      ],
+    },
+    {
+      width: 44,
+      build: (cx) => [
+        {
+          id: 'bouncy_ball',
+          label: 'Bouncy Ball',
+          material: 'rubber',
+          x: cx,
+          y: DESK_TOP_Y - 22 - STACK_CLEARANCE_PX,
+          width: 44,
+          height: 44,
+        },
+      ],
+    },
+    {
+      width: 74,
+      build: (cx) => {
+        const cupW = 34;
+        const cupH = 38;
+        const topCupH = 36;
+        const baseY = DESK_TOP_Y - cupH * 0.5 - STACK_CLEARANCE_PX;
+        const topY = baseY - cupH * 0.5 - topCupH * 0.5 - STACK_CLEARANCE_PX;
+        return [
+          {
+            id: 'cup_1',
+            label: 'Toy Cup',
+            material: 'plastic',
+            x: cx - 19,
+            y: baseY,
+            width: cupW,
+            height: cupH,
+          },
+          {
+            id: 'cup_2',
+            label: 'Toy Cup',
+            material: 'plastic',
+            x: cx + 19,
+            y: baseY,
+            width: cupW,
+            height: cupH,
+          },
+          {
+            id: 'cup_3',
+            label: 'Toy Cup',
+            material: 'plastic',
+            x: cx,
+            y: topY,
+            width: cupW,
+            height: topCupH,
+          },
+        ];
+      },
+    },
+    {
+      width: 44,
+      build: (cx) => [
+        {
+          id: 'gift_box',
+          label: 'Gift Box',
+          material: 'breakable',
+          x: cx,
+          y: DESK_TOP_Y - 22 - STACK_CLEARANCE_PX,
+          width: 44,
+          height: 44,
+          powerUpDrop: pickRandomPowerUpDrop(rng),
+        },
+      ],
+    },
+  ];
+
+  const tabletopProps = placeClustersInRange(
+    deskStations,
+    deskX - DESK_WIDTH * 0.5 + 10,
+    deskX + DESK_WIDTH * 0.5 - 10,
+    12,
+    rng,
+  );
+
   const litterBox: LitterBoxDef = {
     x: litterBoxX,
     y: LITTER_BOX_Y,
@@ -338,138 +493,40 @@ function buildClassicBedroom(rng: () => number): RoomPresetDef {
     height: LITTER_BOX_HEIGHT,
   };
 
-  // Center shelf props: 3 stacked Plastic Cups + 1 Bouncy Ball (swappable left/right)
-  const centerShelfTop = centerY - SHELF_HEIGHT * 0.5;
-  const cupsOnLeft = randBool(rng, 0.5);
-  const cupW = 36;
-  const cupH = 40;
-  const cupGap = 10;
-  const cupBaseY = centerShelfTop - cupH * 0.5 - STACK_CLEARANCE_PX;
-  const cupTopY = cupBaseY - cupH * 0.5 - 38 * 0.5 - STACK_CLEARANCE_PX;
-  const ballSize = 44;
-  const ballY = centerShelfTop - ballSize * 0.5 - STACK_CLEARANCE_PX;
-
-  const cupGroupCenter = cupsOnLeft ? centerX - 34 : centerX + 34;
-  const ballCenter = cupsOnLeft ? centerX + 52 : centerX - 52;
-  const cupHalfOffset = cupW * 0.5 + cupGap * 0.5;
-
-  props.push(
-    {
-      id: 'cup_1',
-      label: 'Toy Cup',
-      material: 'plastic',
-      x: cupGroupCenter - cupHalfOffset,
-      y: cupBaseY,
-      width: cupW,
-      height: cupH,
-    },
-    {
-      id: 'cup_2',
-      label: 'Toy Cup',
-      material: 'plastic',
-      x: cupGroupCenter + cupHalfOffset,
-      y: cupBaseY,
-      width: cupW,
-      height: cupH,
-    },
-    {
-      id: 'cup_3',
-      label: 'Toy Cup',
-      material: 'plastic',
-      x: cupGroupCenter,
-      y: cupTopY,
-      width: cupW,
-      height: 38,
-    },
-    {
-      id: 'bouncy_ball',
-      label: 'Bouncy Ball',
-      material: 'rubber',
-      x: ballCenter,
-      y: ballY,
-      width: ballSize,
-      height: ballSize,
-    },
-  );
-
-  // Right shelf props: Bedroom Lamp near Dr. Claw + bonus Plastic Cup
-  const rightShelfTop = rightY - SHELF_HEIGHT * 0.5;
-  const lampOnRight = randBool(rng, 0.65);
-  const lampW = 48;
-  const lampH = 64;
-  const lampX = lampOnRight ? rightX + 26 : rightX - 26;
-  const cup4X = lampOnRight ? rightX - 36 : rightX + 36;
-
-  props.push(
-    {
-      id: 'bedroom_lamp',
-      label: 'Bedroom Lamp',
-      material: 'lamp',
-      x: lampX,
-      y: rightShelfTop - lampH * 0.5 - STACK_CLEARANCE_PX,
-      width: lampW,
-      height: lampH,
-    },
-    {
-      id: 'cup_4',
-      label: 'Toy Cup',
-      material: 'plastic',
-      x: cup4X,
-      y: rightShelfTop - 19 - STACK_CLEARANCE_PX,
-      width: 34,
-      height: 38,
-    },
-  );
-
   return {
     id: 'classic_bedroom',
     name: 'Classic Kids Bedroom',
     description:
-      'Blocks, pillows, bouncy ball, piggy bank, ceiling fan, litter box, and a shock lamp near Dr. Claw.',
+      'Open-underneath desk, blocks, pillows, bouncy ball, piggy bank, ceiling fan, litter box, and a shock lamp.',
     giraffePos: { ...GIRAFFE_POS },
     drClawPos: { ...DR_CLAW_POS },
     ceilingFan,
     wallSwitch,
     litterBox,
-    shelves,
-    props,
+    desk,
+    shelves: [],
+    props: [...floorProps, ...tabletopProps],
   };
 }
 
 function buildSuperStinkArena(rng: () => number): RoomPresetDef {
   const ceilingFan = createRandomCeilingFan(rng);
   const wallSwitch = createRandomWallSwitch(rng);
+  const deskX = randInt(DESK_X_MIN, DESK_X_MAX, rng);
 
-  const twoShelves = randBool(rng, 0.55);
-  const rightWidth = randInt(174, 206, rng);
-  const maxRightX = Math.min(
-    995,
-    Math.floor(SWITCH_X - SWITCH_WIDTH * 0.5 - 48 - rightWidth * 0.5),
-  );
-  const rightX = randInt(860, Math.max(860, maxRightX), rng);
-  const rightY = randInt(355, 435, rng);
+  const desk: BedroomDeskDef = {
+    x: deskX,
+    y: DESK_Y,
+    width: DESK_WIDTH,
+    height: DESK_HEIGHT,
+    topThickness: DESK_TOP_THICKNESS,
+  };
 
-  const shelves: Array<{ x: number; y: number; width: number; height: number }> = [
-    { x: rightX, y: rightY, width: rightWidth, height: SHELF_HEIGHT },
-  ];
+  let litterBoxX = deskX;
 
-  let leftShelf: { x: number; y: number; width: number; height: number } | null = null;
-  if (twoShelves) {
-    const leftWidth = randInt(156, 186, rng);
-    const maxLeftX = Math.min(
-      620,
-      Math.floor(rightX - rightWidth * 0.5 - 42 - leftWidth * 0.5),
-    );
-    const leftX = randInt(460, Math.max(460, maxLeftX), rng);
-    const leftY = randInt(385, 450, rng);
-    leftShelf = { x: leftX, y: leftY, width: leftWidth, height: SHELF_HEIGHT };
-    shelves.unshift(leftShelf);
-  }
-
-  let litterBoxX = 820;
-  const floorClusters: FloorCluster[] = [
+  const lowClusters: ClusterSlot[] = [
     {
-      width: 96,
+      width: 92,
       build: (cx) => [
         {
           id: 'arena_pillow',
@@ -477,7 +534,7 @@ function buildSuperStinkArena(rng: () => number): RoomPresetDef {
           material: 'pillow',
           x: cx,
           y: FLOOR_Y - 24 - STACK_CLEARANCE_PX,
-          width: 96,
+          width: 92,
           height: 48,
         },
       ],
@@ -526,21 +583,6 @@ function buildSuperStinkArena(rng: () => number): RoomPresetDef {
       ],
     },
     {
-      width: 46,
-      build: (cx) => [
-        {
-          id: 'arena_gift_box',
-          label: 'Gift Box',
-          material: 'breakable',
-          x: cx,
-          y: FLOOR_Y - 23 - STACK_CLEARANCE_PX,
-          width: 46,
-          height: 46,
-          powerUpDrop: pickRandomPowerUpDrop(rng),
-        },
-      ],
-    },
-    {
       width: LITTER_BOX_WIDTH,
       build: (cx) => {
         litterBoxX = cx;
@@ -549,8 +591,24 @@ function buildSuperStinkArena(rng: () => number): RoomPresetDef {
     },
   ];
 
-  if (!leftShelf) {
-    floorClusters.push({
+  const floorProps = placeFloorAroundOpenDesk(deskX, [], lowClusters, rng);
+
+  const deskStations: ClusterSlot[] = [
+    {
+      width: 48,
+      build: (cx) => [
+        {
+          id: 'arena_lamp_1',
+          label: 'Shock Lamp',
+          material: 'lamp',
+          x: cx,
+          y: DESK_TOP_Y - 32 - STACK_CLEARANCE_PX,
+          width: 48,
+          height: 64,
+        },
+      ],
+    },
+    {
       width: 44,
       build: (cx) => [
         {
@@ -558,22 +616,66 @@ function buildSuperStinkArena(rng: () => number): RoomPresetDef {
           label: 'Heart Jar',
           material: 'breakable',
           x: cx,
-          y: FLOOR_Y - 22 - STACK_CLEARANCE_PX,
+          y: DESK_TOP_Y - 22 - STACK_CLEARANCE_PX,
           width: 44,
           height: 44,
           powerUpDrop: 'heal',
         },
       ],
-    });
-  }
+    },
+    {
+      width: 46,
+      build: (cx) => [
+        {
+          id: 'arena_gift_box',
+          label: 'Gift Box',
+          material: 'breakable',
+          x: cx,
+          y: DESK_TOP_Y - 23 - STACK_CLEARANCE_PX,
+          width: 46,
+          height: 46,
+          powerUpDrop: pickRandomPowerUpDrop(rng),
+        },
+      ],
+    },
+    {
+      width: 36,
+      build: (cx) => {
+        const cupH = 38;
+        const cup1Y = DESK_TOP_Y - cupH * 0.5 - STACK_CLEARANCE_PX;
+        const cup2Y = cup1Y - cupH - STACK_CLEARANCE_PX;
+        return [
+          {
+            id: 'arena_cup_1',
+            label: 'Toy Cup',
+            material: 'plastic',
+            x: cx,
+            y: cup1Y,
+            width: 36,
+            height: cupH,
+          },
+          {
+            id: 'arena_cup_2',
+            label: 'Toy Cup',
+            material: 'plastic',
+            x: cx,
+            y: cup2Y,
+            width: 36,
+            height: cupH,
+          },
+        ];
+      },
+    },
+  ];
 
-  const props = placeFloorClusters(
-    floorClusters,
-    FLOOR_MIN_X,
-    FLOOR_MAX_X,
-    MIN_FLOOR_SLOT_GAP_PX,
+  const tabletopProps = placeClustersInRange(
+    deskStations,
+    deskX - DESK_WIDTH * 0.5 + 12,
+    deskX + DESK_WIDTH * 0.5 - 12,
+    14,
     rng,
   );
+
   const litterBox: LitterBoxDef = {
     x: litterBoxX,
     y: LITTER_BOX_Y,
@@ -581,199 +683,355 @@ function buildSuperStinkArena(rng: () => number): RoomPresetDef {
     height: LITTER_BOX_HEIGHT,
   };
 
-  // Right shelf: Shock Lamp flanked by 2 Toy Cups
-  const rightTop = rightY - SHELF_HEIGHT * 0.5;
-  props.push(
-    {
-      id: 'arena_lamp_1',
-      label: 'Shock Lamp',
-      material: 'lamp',
-      x: rightX,
-      y: rightTop - 32 - STACK_CLEARANCE_PX,
-      width: 48,
-      height: 64,
-    },
-    {
-      id: 'arena_cup_1',
-      label: 'Toy Cup',
-      material: 'plastic',
-      x: rightX - 56,
-      y: rightTop - 21 - STACK_CLEARANCE_PX,
-      width: 36,
-      height: 42,
-    },
-    {
-      id: 'arena_cup_2',
-      label: 'Toy Cup',
-      material: 'plastic',
-      x: rightX + 56,
-      y: rightTop - 21 - STACK_CLEARANCE_PX,
-      width: 36,
-      height: 42,
-    },
-  );
-
-  // Optional left shelf: 3rd Bouncy Ball + Heart Jar
-  if (leftShelf) {
-    const leftTop = leftShelf.y - SHELF_HEIGHT * 0.5;
-    const swap = randBool(rng, 0.5);
-    props.push(
-      {
-        id: 'arena_ball_3',
-        label: 'Bouncy Ball 3',
-        material: 'rubber',
-        x: leftShelf.x + (swap ? -36 : 36),
-        y: leftTop - 22 - STACK_CLEARANCE_PX,
-        width: 44,
-        height: 44,
-      },
-      {
-        id: 'arena_heart_jar',
-        label: 'Heart Jar',
-        material: 'breakable',
-        x: leftShelf.x + (swap ? 36 : -36),
-        y: leftTop - 22 - STACK_CLEARANCE_PX,
-        width: 44,
-        height: 44,
-        powerUpDrop: 'heal',
-      },
-    );
-  }
-
   return {
     id: 'super_stink_arena',
     name: 'Super Stink Playground',
     description:
-      'Wide-open bouncy room built for testing Stinky + Pinky combos, fan boosts, litter box, and lamp shocks.',
+      'Wide-open bouncy room with fly-under desk built for Stinky + Pinky combos, fan boosts, litter box, and lamp shocks.',
     giraffePos: { ...GIRAFFE_POS },
     drClawPos: { ...DR_CLAW_POS },
     ceilingFan,
     wallSwitch,
     litterBox,
-    shelves,
-    props,
+    desk,
+    shelves: [],
+    props: [...floorProps, ...tabletopProps],
   };
 }
 
 function buildChaosStressTest(rng: () => number): RoomPresetDef {
   const ceilingFan = createRandomCeilingFan(rng);
   const wallSwitch = createRandomWallSwitch(rng);
+
+  const deskX = randInt(600, 650, rng);
+  const litterOnLeftOfTunnel = randBool(rng, 0.5);
+  const litterBoxX = litterOnLeftOfTunnel ? deskX - 74 : deskX + 74;
+
+  const desk: BedroomDeskDef = {
+    x: deskX,
+    y: DESK_Y,
+    width: DESK_WIDTH,
+    height: DESK_HEIGHT,
+    topThickness: DESK_TOP_THICKNESS,
+  };
   const litterBox: LitterBoxDef = {
-    x: randInt(768, 780, rng),
+    x: litterBoxX,
     y: LITTER_BOX_Y,
     width: LITTER_BOX_WIDTH,
     height: LITTER_BOX_HEIGHT,
   };
 
-  const shelves = [
-    { x: 560, y: 390, width: 420, height: 20 },
-    { x: 660, y: 230, width: 380, height: 20 },
-    { x: 860, y: 470, width: 140, height: 20 },
-  ];
-
   const props: RoomPropDef[] = [];
-  const gridMaterials: MaterialType[] = shuffle(
-    Array.from({ length: 30 }, (_, idx) =>
-      idx % 3 === 0 ? 'plastic' : idx % 4 === 0 ? 'pillow' : 'wood',
+
+  // Band 1 (Left of Desk, x = 306..406): 3 cols x 5 rows = 15 props
+  const leftCols = [306, 356, 406];
+  const leftRowH = 42;
+  const leftMaterials: MaterialType[] = shuffle(
+    Array.from({ length: 13 }, (_, i) =>
+      i % 3 === 0 ? 'plastic' : i % 4 === 0 ? 'pillow' : 'wood',
     ),
     rng,
   );
+  let leftMatIdx = 0;
+  let gridSeq = 1;
 
-  let idx = 0;
-  for (let col = 0; col < 6; col += 1) {
+  leftCols.forEach((colX, col) => {
+    if (col === 0) {
+      const chestH = 68;
+      const chestY = FLOOR_Y - chestH * 0.5 - STACK_CLEARANCE_PX;
+      const chestTop = chestY - chestH * 0.5;
+      const blkY1 = chestTop - leftRowH * 0.5 - STACK_CLEARANCE_PX;
+      const blkY2 = blkY1 - leftRowH - STACK_CLEARANCE_PX;
+      const blkY3 = blkY2 - leftRowH - STACK_CLEARANCE_PX;
+      const lampH = 58;
+      const lampY = blkY3 - leftRowH * 0.5 - lampH * 0.5 - STACK_CLEARANCE_PX;
+      props.push(
+        {
+          id: 'chaos_chest_1',
+          label: 'Toy Chest 1',
+          material: 'heavy_box',
+          x: colX,
+          y: chestY,
+          width: 48,
+          height: chestH,
+        },
+        ...[blkY1, blkY2, blkY3].map((by) => {
+          const mat = leftMaterials[leftMatIdx++];
+          return {
+            id: `chaos_grid_${gridSeq++}`,
+            label: mat === 'plastic' ? 'Cup' : mat === 'pillow' ? 'Pillow' : 'Block',
+            material: mat,
+            x: colX,
+            y: by,
+            width: 42,
+            height: leftRowH,
+          };
+        }),
+        {
+          id: 'chaos_lamp_4',
+          label: 'Lamp 4',
+          material: 'lamp',
+          x: colX,
+          y: lampY,
+          width: 42,
+          height: lampH,
+        },
+      );
+      return;
+    }
+
     for (let row = 0; row < 5; row += 1) {
-      const mat = gridMaterials[idx];
-      idx += 1;
+      const mat = leftMaterials[leftMatIdx++];
       props.push({
-        id: `chaos_grid_${idx}`,
+        id: `chaos_grid_${gridSeq++}`,
         label: mat === 'plastic' ? 'Cup' : mat === 'pillow' ? 'Pillow' : 'Block',
         material: mat,
-        x: 394 + col * 58,
-        y: FLOOR_Y - 23 - row * 46,
-        width: 48,
-        height: 44,
+        x: colX,
+        y:
+          FLOOR_Y -
+          leftRowH * 0.5 -
+          STACK_CLEARANCE_PX -
+          row * (leftRowH + STACK_CLEARANCE_PX),
+        width: 44,
+        height: leftRowH,
       });
     }
-  }
+  });
 
-  // 6 Bouncy balls perched along upper mid-air/shelf band
-  const upperShelfTop = shelves[1].y - shelves[1].height * 0.5;
-  for (let i = 0; i < 6; i += 1) {
-    props.push({
-      id: `chaos_ball_${i + 1}`,
-      label: `Bouncy Ball ${i + 1}`,
-      material: 'rubber',
-      x: 495 + i * 64,
-      y: upperShelfTop - 20 - STACK_CLEARANCE_PX,
-      width: 40,
-      height: 40,
-    });
-  }
-
-  // 4 Shock Lamps on the right floor (cleanly right of the Litter Box)
-  for (let i = 0; i < 4; i += 1) {
-    props.push({
-      id: `chaos_lamp_${i + 1}`,
-      label: `Lamp ${i + 1}`,
-      material: 'lamp',
-      x: 862 + i * 56,
-      y: FLOOR_Y - 29 - STACK_CLEARANCE_PX,
-      width: 42,
-      height: 58,
-    });
-  }
-
-  // 4 Piggy Banks above upper shelf with shuffled revive/heal drops
+  // Band 2 (Wide 320px Desk tabletop): 6 cols x 4 rows = 24 props
+  const deskCols = [
+    deskX - 125,
+    deskX - 75,
+    deskX - 25,
+    deskX + 25,
+    deskX + 75,
+    deskX + 125,
+  ];
   const bankDrops = shuffle(['revive', 'heal', 'revive', 'heal'] as const, rng);
-  for (let i = 0; i < 4; i += 1) {
-    props.push({
-      id: `chaos_bank_${i + 1}`,
-      label: `Piggy Bank ${i + 1}`,
-      material: 'breakable',
-      x: 525 + i * 90,
-      y: upperShelfTop - 66 - STACK_CLEARANCE_PX,
-      width: 44,
-      height: 42,
-      powerUpDrop: bankDrops[i],
-    });
-  }
+  const r1Slots = shuffle(
+    ['breakable', 'breakable', 'breakable', 'breakable', 'wood', 'wood'] as const,
+    rng,
+  );
+  const r2Slots = shuffle(
+    ['rubber', 'rubber', 'rubber', 'rubber', 'wood', 'wood'] as const,
+    rng,
+  );
 
-  // 8 Plastic cups on lower center shelf
-  const lowerShelfTop = shelves[0].y - shelves[0].height * 0.5;
-  for (let i = 0; i < 8; i += 1) {
-    props.push({
-      id: `chaos_cup_${i + 1}`,
-      label: `Cup ${i + 1}`,
-      material: 'plastic',
-      x: 385 + i * 48,
-      y: lowerShelfTop - 18 - STACK_CLEARANCE_PX,
-      width: 34,
-      height: 36,
-    });
-  }
+  const r0H = 36;
+  const r1H = 38;
+  const r2H = 40;
+  const r3H = 36;
+  const r0Y = DESK_TOP_Y - r0H * 0.5 - STACK_CLEARANCE_PX;
+  const r1Y = r0Y - r0H * 0.5 - r1H * 0.5 - STACK_CLEARANCE_PX;
+  const r2Y = r1Y - r1H * 0.5 - r2H * 0.5 - STACK_CLEARANCE_PX;
+  const r3Y = r2Y - r2H * 0.5 - r3H * 0.5 - STACK_CLEARANCE_PX;
 
-  // 2 Heavy toy chests (floor left + right shelf)
-  const rightShelfTop = shelves[2].y - shelves[2].height * 0.5;
+  let ballSeq = 1;
+  let bankSeq = 1;
+  let cupSeq = 1;
+  let deskBlkSeq = 1;
+
+  deskCols.forEach((cx, colIdx) => {
+    const r1Mat = r1Slots[colIdx];
+    const r2Mat = r2Slots[colIdx];
+    props.push(
+      {
+        id: `chaos_cup_${cupSeq++}`,
+        label: `Cup ${cupSeq - 1}`,
+        material: 'plastic',
+        x: cx,
+        y: r0Y,
+        width: 34,
+        height: r0H,
+      },
+      r1Mat === 'breakable'
+        ? {
+            id: `chaos_bank_${bankSeq}`,
+            label: `Piggy Bank ${bankSeq}`,
+            material: 'breakable',
+            x: cx,
+            y: r1Y,
+            width: 40,
+            height: r1H,
+            powerUpDrop: bankDrops[(bankSeq++ - 1) % bankDrops.length],
+          }
+        : {
+            id: `chaos_desk_blk_${deskBlkSeq++}`,
+            label: 'Block',
+            material: 'wood',
+            x: cx,
+            y: r1Y,
+            width: 40,
+            height: r1H,
+          },
+      r2Mat === 'rubber'
+        ? {
+            id: `chaos_ball_${ballSeq++}`,
+            label: `Bouncy Ball ${ballSeq - 1}`,
+            material: 'rubber',
+            x: cx,
+            y: r2Y,
+            width: 40,
+            height: r2H,
+          }
+        : {
+            id: `chaos_desk_blk_${deskBlkSeq++}`,
+            label: 'Block',
+            material: 'wood',
+            x: cx,
+            y: r2Y,
+            width: 40,
+            height: r2H,
+          },
+      {
+        id: `chaos_cup_${cupSeq++}`,
+        label: `Cup ${cupSeq - 1}`,
+        material: 'plastic',
+        x: cx,
+        y: r3Y,
+        width: 34,
+        height: r3H,
+      },
+    );
+  });
+
+  // Band 3 (Underneath open 122px Desk tunnel, strictly below deskApronBottomY): 5 props
+  const lowCols = litterOnLeftOfTunnel
+    ? [deskX + 14, deskX + 68, deskX + 118]
+    : [deskX - 118, deskX - 68, deskX - 14];
   props.push(
     {
-      id: 'chaos_chest_1',
-      label: 'Toy Chest 1',
-      material: 'heavy_box',
-      x: 316,
-      y: FLOOR_Y - 35 - STACK_CLEARANCE_PX,
-      width: 70,
-      height: 70,
+      id: 'chaos_under_pillow_1',
+      label: 'Pillow',
+      material: 'pillow',
+      x: lowCols[0],
+      y: FLOOR_Y - 21 - STACK_CLEARANCE_PX,
+      width: 44,
+      height: 42,
     },
+    {
+      id: `chaos_ball_${ballSeq++}`,
+      label: `Bouncy Ball ${ballSeq - 1}`,
+      material: 'rubber',
+      x: lowCols[0],
+      y: FLOOR_Y - 42 - 20 - STACK_CLEARANCE_PX * 2,
+      width: 40,
+      height: 40,
+    },
+    {
+      id: 'chaos_under_pillow_2',
+      label: 'Pillow',
+      material: 'pillow',
+      x: lowCols[1],
+      y: FLOOR_Y - 21 - STACK_CLEARANCE_PX,
+      width: 44,
+      height: 42,
+    },
+    {
+      id: `chaos_ball_${ballSeq++}`,
+      label: `Bouncy Ball ${ballSeq - 1}`,
+      material: 'rubber',
+      x: lowCols[1],
+      y: FLOOR_Y - 42 - 20 - STACK_CLEARANCE_PX * 2,
+      width: 40,
+      height: 40,
+    },
+    {
+      id: 'chaos_under_cup_1',
+      label: 'Cup',
+      material: 'plastic',
+      x: lowCols[2],
+      y: FLOOR_Y - 19 - STACK_CLEARANCE_PX,
+      width: 36,
+      height: 38,
+    },
+  );
+
+  // Band 4 (Right of Desk, x = 844..1000): 4 cols x 3 rows = 12 props (56 total!)
+  const rightCols = [844, 896, 948, 1000];
+  const lampH = 58;
+  const chest2H = 64;
+  const chest2Y = FLOOR_Y - chest2H * 0.5 - STACK_CLEARANCE_PX;
+  const chest2Top = chest2Y - chest2H * 0.5;
+  const lamp1Y = chest2Top - lampH * 0.5 - STACK_CLEARANCE_PX;
+  const cupTop1Y = lamp1Y - lampH * 0.5 - 18 - STACK_CLEARANCE_PX;
+
+  props.push(
     {
       id: 'chaos_chest_2',
       label: 'Toy Chest 2',
       material: 'heavy_box',
-      x: shelves[2].x,
-      y: rightShelfTop - 32 - STACK_CLEARANCE_PX,
-      width: 72,
-      height: 64,
+      x: rightCols[0],
+      y: chest2Y,
+      width: 46,
+      height: chest2H,
+    },
+    {
+      id: 'chaos_lamp_1',
+      label: 'Lamp 1',
+      material: 'lamp',
+      x: rightCols[0],
+      y: lamp1Y,
+      width: 42,
+      height: lampH,
+    },
+    {
+      id: `chaos_cup_${cupSeq++}`,
+      label: `Cup ${cupSeq - 1}`,
+      material: 'plastic',
+      x: rightCols[0],
+      y: cupTop1Y,
+      width: 34,
+      height: 36,
     },
   );
+
+  for (let i = 1; i < rightCols.length; i += 1) {
+    const rx = rightCols[i];
+    const baseY = FLOOR_Y - 21 - STACK_CLEARANCE_PX;
+    const midY = FLOOR_Y - 42 - 21 - STACK_CLEARANCE_PX * 2;
+    const topY =
+      FLOOR_Y - 84 - (i <= 2 ? lampH * 0.5 : 18) - STACK_CLEARANCE_PX * 3;
+    props.push(
+      {
+        id: `chaos_grid_${gridSeq++}`,
+        label: 'Block',
+        material: 'wood',
+        x: rx,
+        y: baseY,
+        width: 44,
+        height: 42,
+      },
+      {
+        id: `chaos_grid_${gridSeq++}`,
+        label: i % 2 === 0 ? 'Pillow' : 'Block',
+        material: i % 2 === 0 ? 'pillow' : 'wood',
+        x: rx,
+        y: midY,
+        width: 44,
+        height: 42,
+      },
+      i <= 2
+        ? {
+            id: `chaos_lamp_${i + 1}`,
+            label: `Lamp ${i + 1}`,
+            material: 'lamp',
+            x: rx,
+            y: topY,
+            width: 42,
+            height: lampH,
+          }
+        : {
+            id: `chaos_cup_${cupSeq++}`,
+            label: `Cup ${cupSeq - 1}`,
+            material: 'plastic',
+            x: rx,
+            y: topY,
+            width: 34,
+            height: 36,
+          },
+    );
+  }
 
   return {
     id: 'chaos_stress_test',
@@ -785,7 +1043,8 @@ function buildChaosStressTest(rng: () => number): RoomPresetDef {
     ceilingFan,
     wallSwitch,
     litterBox,
-    shelves,
+    desk,
+    shelves: [],
     props,
   };
 }
@@ -798,18 +1057,18 @@ export function generateRandomizedRoomPreset(
   presetId: RoomPresetId,
   rng: () => number = Math.random,
 ): RoomPresetDef {
-  let preset: RoomPresetDef;
+  let raw: RoomPresetDef;
   switch (presetId) {
     case 'classic_bedroom':
-      preset = buildClassicBedroom(rng);
+      raw = buildClassicBedroom(rng);
       break;
     case 'super_stink_arena':
-      preset = buildSuperStinkArena(rng);
+      raw = buildSuperStinkArena(rng);
       break;
     case 'chaos_stress_test':
-      preset = buildChaosStressTest(rng);
+      raw = buildChaosStressTest(rng);
       break;
   }
 
-  return RoomPresetSchema.parse(preset);
+  return RoomPresetSchema.parse(raw);
 }

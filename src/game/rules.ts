@@ -865,3 +865,400 @@ export function computePoisonedStatMultiplier(
     : MAX_POISON_STAT_MULTIPLIER;
   return clamp(safeMult, MIN_POISON_STAT_MULTIPLIER, MAX_POISON_STAT_MULTIPLIER);
 }
+
+const GUARD_MIN_PROJECTILE_VX = 120;
+const GUARD_APPROACH_MIN_OFFSET_X = 440;
+const GUARD_APPROACH_MAX_OFFSET_X = 36;
+const GUARD_INTERCEPT_BOSS_OFFSET_X = 76;
+const GUARD_LEAD_MIN_SEC = 0.14;
+const GUARD_LEAD_MAX_SEC = 0.34;
+const GUARD_MIN_TARGET_Y = 165;
+const GUARD_MIN_JUMP_LIFT_PX = 26;
+const GUARD_MAX_LEFT_REACH_PX = 115;
+const GUARD_BOSS_FRONT_CLEARANCE_PX = 54;
+const GUARD_MAX_ABS_VX = 260;
+const GUARD_MIN_VY = -780;
+const GUARD_MAX_VY = -340;
+
+/**
+ * Computes the ballistic leap velocity for a minion kitten jumping up to intercept
+ * an incoming rightward attack headed toward Dr. Claw, or `null` if out of intercept range.
+ */
+export function computeKittenGuardJumpVelocity(
+  kittenPos: Vec2,
+  projectilePos: Vec2,
+  projectileVel: Vec2,
+  drClawX: number,
+  gravityDownPxPerSec2: number,
+): Vec2 | null {
+  if (
+    !Number.isFinite(projectileVel.x) ||
+    !Number.isFinite(projectileVel.y) ||
+    !Number.isFinite(projectilePos.x) ||
+    !Number.isFinite(projectilePos.y) ||
+    !Number.isFinite(kittenPos.x) ||
+    !Number.isFinite(kittenPos.y) ||
+    !Number.isFinite(drClawX) ||
+    !Number.isFinite(gravityDownPxPerSec2)
+  ) {
+    return null;
+  }
+
+  if (projectileVel.x < GUARD_MIN_PROJECTILE_VX) {
+    return null;
+  }
+
+  if (
+    projectilePos.x < drClawX - GUARD_APPROACH_MIN_OFFSET_X ||
+    projectilePos.x > drClawX - GUARD_APPROACH_MAX_OFFSET_X
+  ) {
+    return null;
+  }
+
+  const g = Math.max(0, gravityDownPxPerSec2);
+  const leadSec = clamp(
+    (drClawX - GUARD_INTERCEPT_BOSS_OFFSET_X - projectilePos.x) /
+      Math.max(180, projectileVel.x),
+    GUARD_LEAD_MIN_SEC,
+    GUARD_LEAD_MAX_SEC,
+  );
+
+  const minTargetX = kittenPos.x - GUARD_MAX_LEFT_REACH_PX;
+  const maxTargetX = Math.max(minTargetX, drClawX - GUARD_BOSS_FRONT_CLEARANCE_PX);
+  const targetX = clamp(
+    projectilePos.x + projectileVel.x * leadSec,
+    minTargetX,
+    maxTargetX,
+  );
+
+  const maxTargetY = Math.max(
+    GUARD_MIN_TARGET_Y,
+    kittenPos.y - GUARD_MIN_JUMP_LIFT_PX,
+  );
+  const targetY = clamp(
+    projectilePos.y + projectileVel.y * leadSec + 0.5 * g * leadSec * leadSec,
+    GUARD_MIN_TARGET_Y,
+    maxTargetY,
+  );
+
+  const vx = clamp(
+    (targetX - kittenPos.x) / leadSec,
+    -GUARD_MAX_ABS_VX,
+    GUARD_MAX_ABS_VX,
+  );
+  const vy = clamp(
+    (targetY - kittenPos.y - 0.5 * g * leadSec * leadSec) / leadSec,
+    GUARD_MIN_VY,
+    GUARD_MAX_VY,
+  );
+
+  return { x: vx, y: vy };
+}
+
+export type CurtainWindPhase =
+  | 'resting'
+  | 'blowing_out'
+  | 'billowing'
+  | 'falling_back';
+
+export interface CurtainWindState {
+  phase: CurtainWindPhase;
+  phaseElapsedSec: number;
+  phaseDurationSec: number;
+  /** 0 = resting flush on wall, 1 = fully blown out into playing field */
+  billow: number;
+  /** Peak gust intensity for the current blow-out cycle (0.76..1.0) */
+  peakIntensity: number;
+  /** Continuous traveling cloth wave phase (radians) */
+  wavePhase: number;
+  /** Decaying ripple impulse triggered when a projectile hits the curtain */
+  impactRipple: number;
+}
+
+const CURTAIN_INITIAL_REST_MIN_SEC = 1.8;
+const CURTAIN_INITIAL_REST_MAX_SEC = 4.2;
+const CURTAIN_REST_MIN_SEC = 2.5;
+const CURTAIN_REST_MAX_SEC = 6.5;
+const CURTAIN_BLOW_OUT_MIN_SEC = 1.0;
+const CURTAIN_BLOW_OUT_MAX_SEC = 1.45;
+const CURTAIN_BILLOW_MIN_SEC = 3.0;
+const CURTAIN_BILLOW_MAX_SEC = 7.0;
+const CURTAIN_FALL_BACK_MIN_SEC = 1.2;
+const CURTAIN_FALL_BACK_MAX_SEC = 1.75;
+const CURTAIN_PEAK_MIN = 0.76;
+const CURTAIN_PEAK_MAX = 1.0;
+
+function randRange(min: number, max: number, rng: () => number): number {
+  const raw = rng();
+  const u = Number.isFinite(raw) ? clamp(raw, 0, 1 - Number.EPSILON) : 0;
+  return min + u * (max - min);
+}
+
+function easeInOutCubic(t: number): number {
+  const c = clamp(t, 0, 1);
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
+
+/**
+ * Creates the initial window curtain wind state: resting flush against the wall
+ * with a short randomized wait before its first breeze cycle.
+ */
+export function createInitialCurtainWindState(
+  rng: () => number = Math.random,
+): CurtainWindState {
+  return {
+    phase: 'resting',
+    phaseElapsedSec: 0,
+    phaseDurationSec: randRange(
+      CURTAIN_INITIAL_REST_MIN_SEC,
+      CURTAIN_INITIAL_REST_MAX_SEC,
+      rng,
+    ),
+    billow: 0,
+    peakIntensity: randRange(CURTAIN_PEAK_MIN, CURTAIN_PEAK_MAX, rng),
+    wavePhase: randRange(0, Math.PI * 2, rng),
+    impactRipple: 0,
+  };
+}
+
+/**
+ * Advances the organic window-curtain wind cycle by `dt` seconds:
+ * resting -> blowing_out -> billowing -> falling_back -> resting.
+ */
+export function stepCurtainWindState(
+  state: CurtainWindState,
+  dt: number,
+  rng: () => number = Math.random,
+): CurtainWindState {
+  const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
+  const wavePhase = state.wavePhase + safeDt * (2.6 + state.billow * 5.4);
+  const decayedRipple = state.impactRipple * Math.exp(-safeDt * 4.5);
+  const impactRipple = decayedRipple < 0.002 ? 0 : decayedRipple;
+
+  const elapsed = state.phaseElapsedSec + safeDt;
+  const duration = Math.max(0.05, state.phaseDurationSec);
+
+  switch (state.phase) {
+    case 'resting': {
+      if (elapsed >= duration) {
+        return {
+          phase: 'blowing_out',
+          phaseElapsedSec: 0,
+          phaseDurationSec: randRange(
+            CURTAIN_BLOW_OUT_MIN_SEC,
+            CURTAIN_BLOW_OUT_MAX_SEC,
+            rng,
+          ),
+          billow: 0,
+          peakIntensity: randRange(CURTAIN_PEAK_MIN, CURTAIN_PEAK_MAX, rng),
+          wavePhase,
+          impactRipple,
+        };
+      }
+      return {
+        ...state,
+        phaseElapsedSec: elapsed,
+        billow: 0,
+        wavePhase,
+        impactRipple,
+      };
+    }
+
+    case 'blowing_out': {
+      if (elapsed >= duration) {
+        return {
+          phase: 'billowing',
+          phaseElapsedSec: 0,
+          phaseDurationSec: randRange(
+            CURTAIN_BILLOW_MIN_SEC,
+            CURTAIN_BILLOW_MAX_SEC,
+            rng,
+          ),
+          billow: state.peakIntensity,
+          peakIntensity: state.peakIntensity,
+          wavePhase,
+          impactRipple,
+        };
+      }
+      const p = clamp(elapsed / duration, 0, 1);
+      return {
+        ...state,
+        phaseElapsedSec: elapsed,
+        billow: state.peakIntensity * easeInOutCubic(p),
+        wavePhase,
+        impactRipple,
+      };
+    }
+
+    case 'billowing': {
+      if (elapsed >= duration) {
+        return {
+          phase: 'falling_back',
+          phaseElapsedSec: 0,
+          phaseDurationSec: randRange(
+            CURTAIN_FALL_BACK_MIN_SEC,
+            CURTAIN_FALL_BACK_MAX_SEC,
+            rng,
+          ),
+          billow: state.billow,
+          peakIntensity: state.peakIntensity,
+          wavePhase,
+          impactRipple,
+        };
+      }
+      const breath = 0.9 + 0.1 * Math.sin(wavePhase * 0.42);
+      return {
+        ...state,
+        phaseElapsedSec: elapsed,
+        billow: clamp(state.peakIntensity * breath, 0, 1),
+        wavePhase,
+        impactRipple,
+      };
+    }
+
+    case 'falling_back': {
+      if (elapsed >= duration) {
+        return {
+          phase: 'resting',
+          phaseElapsedSec: 0,
+          phaseDurationSec: randRange(
+            CURTAIN_REST_MIN_SEC,
+            CURTAIN_REST_MAX_SEC,
+            rng,
+          ),
+          billow: 0,
+          peakIntensity: state.peakIntensity,
+          wavePhase,
+          impactRipple,
+        };
+      }
+      const p = clamp(elapsed / duration, 0, 1);
+      return {
+        ...state,
+        phaseElapsedSec: elapsed,
+        billow: state.peakIntensity * (1 - easeInOutCubic(p)),
+        wavePhase,
+        impactRipple,
+      };
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Brief Reaction Slow-Motion Controller
+// ---------------------------------------------------------------------------
+
+export interface ReactionSlowMoState {
+  /** Slow-motion multiplier during hold (e.g. 0.35 = 35% speed) */
+  targetScale: number;
+  /** Remaining real-time seconds at full slow-mo before smoothly easing back */
+  holdRemainingSec: number;
+  /** Remaining real-time seconds of smooth ramp-back to 1.0x */
+  easeOutRemainingSec: number;
+  /** Total ease-out window duration */
+  easeOutDurationSec: number;
+  /** Current active timeScale in [0.2, 1.0] */
+  currentScale: number;
+}
+
+const MIN_REACTION_SLOW_MO_SCALE = 0.2;
+
+export function createInitialSlowMoState(): ReactionSlowMoState {
+  return {
+    targetScale: 1,
+    holdRemainingSec: 0,
+    easeOutRemainingSec: 0,
+    easeOutDurationSec: 0.24,
+    currentScale: 1,
+  };
+}
+
+/**
+ * Triggers or extends a brief slow-motion spotlight window for a hero/enemy reaction
+ * (e.g., kitten paw swipe, counter tail whip / head butt / kick, bodyguard leap, or hairball spit).
+ */
+export function triggerReactionSlowMo(
+  state: ReactionSlowMoState,
+  targetScale = 0.35,
+  holdSec = 0.72,
+  easeOutSec = 0.24,
+): ReactionSlowMoState {
+  const safeScale = Number.isFinite(targetScale)
+    ? clamp(targetScale, MIN_REACTION_SLOW_MO_SCALE, 1)
+    : 0.35;
+  const safeHold = Number.isFinite(holdSec) ? Math.max(0.05, holdSec) : 0.72;
+  const safeEase = Number.isFinite(easeOutSec) ? Math.max(0.05, easeOutSec) : 0.24;
+
+  const isAlreadySlow =
+    state.holdRemainingSec > 0 || state.easeOutRemainingSec > 0;
+  const nextTarget = isAlreadySlow
+    ? Math.min(state.targetScale, safeScale)
+    : safeScale;
+
+  return {
+    targetScale: nextTarget,
+    holdRemainingSec: Math.max(state.holdRemainingSec, safeHold),
+    easeOutRemainingSec: Math.max(state.easeOutRemainingSec, safeEase),
+    easeOutDurationSec: Math.max(state.easeOutDurationSec, safeEase),
+    currentScale: Math.min(state.currentScale, nextTarget),
+  };
+}
+
+/**
+ * Advances slow-motion on REAL (unscaled) delta time so it always eases cleanly back to 1.0x.
+ */
+export function stepReactionSlowMo(
+  state: ReactionSlowMoState,
+  rawDtSec: number,
+): ReactionSlowMoState {
+  const dt = Number.isFinite(rawDtSec) && rawDtSec > 0 ? rawDtSec : 0;
+  if (
+    dt === 0 ||
+    (state.holdRemainingSec <= 0 && state.easeOutRemainingSec <= 0)
+  ) {
+    return state.currentScale === 1
+      ? state
+      : createInitialSlowMoState();
+  }
+
+  let holdLeft = state.holdRemainingSec;
+  let easeLeft = state.easeOutRemainingSec;
+  let remainingDt = dt;
+
+  if (holdLeft > 0) {
+    const used = Math.min(holdLeft, remainingDt);
+    holdLeft -= used;
+    remainingDt -= used;
+    if (holdLeft > 0) {
+      return {
+        ...state,
+        holdRemainingSec: holdLeft,
+        currentScale: state.targetScale,
+      };
+    }
+  }
+
+  if (easeLeft > 0 && remainingDt > 0) {
+    easeLeft = Math.max(0, easeLeft - remainingDt);
+  }
+
+  if (easeLeft <= 0) {
+    return createInitialSlowMoState();
+  }
+
+  const easeDur = Math.max(0.05, state.easeOutDurationSec);
+  const progress = clamp(1 - easeLeft / easeDur, 0, 1);
+  const eased = easeInOutCubic(progress);
+  const nextScale = clamp(
+    state.targetScale + (1 - state.targetScale) * eased,
+    MIN_REACTION_SLOW_MO_SCALE,
+    1,
+  );
+
+  return {
+    ...state,
+    holdRemainingSec: 0,
+    easeOutRemainingSec: easeLeft,
+    currentScale: nextScale,
+  };
+}

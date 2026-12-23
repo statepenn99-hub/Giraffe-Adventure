@@ -270,6 +270,15 @@ export interface LitterBoxDef {
   height: number;
 }
 
+export interface BedroomDeskDef {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Thickness of the solid tabletop + top drawer apron; space below is open for toys to fly under! */
+  topThickness: number;
+}
+
 export interface RoomPresetDef {
   id: RoomPresetId;
   name: string;
@@ -279,6 +288,7 @@ export interface RoomPresetDef {
   ceilingFan: CeilingFanDef;
   wallSwitch: WallSwitchDef;
   litterBox: LitterBoxDef;
+  desk: BedroomDeskDef;
   shelves: Array<{ x: number; y: number; width: number; height: number }>;
   props: RoomPropDef[];
 }

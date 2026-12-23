@@ -114,6 +114,38 @@ export class SynthSfx {
     this.noiseBurst(ctx, now + 0.03, 0.12, 700, 0.08);
   }
 
+  public playHammerSpin(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    this.tone(ctx, 'triangle', 175, 485, now, 0.14, 0.12);
+    this.tone(ctx, 'sine', 240, 560, now + 0.02, 0.11, 0.07);
+    this.noiseBurst(ctx, now, 0.13, 980, 0.07);
+  }
+
+  public playPawSwipe(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    this.noiseBurst(ctx, now, 0.09, 2600, 0.15);
+    this.tone(ctx, 'sawtooth', 880, 250, now, 0.08, 0.1);
+  }
+
+  public playHairballCough(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    this.tone(ctx, 'sawtooth', 170, 86, now, 0.13, 0.11);
+    this.noiseBurst(ctx, now + 0.01, 0.11, 520, 0.1);
+    this.tone(ctx, 'triangle', 122, 72, now + 0.06, 0.11, 0.09);
+  }
+
   public playPowerUp(): void {
     const ctx = this.getContext();
     if (!ctx) {

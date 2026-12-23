@@ -47,6 +47,14 @@ export const RoomPropSchema = z.object({
     .optional(),
 });
 
+export const BedroomDeskSchema = z.object({
+  x: z.number().min(240).max(WORLD_WIDTH - 240),
+  y: z.number().min(FLOOR_Y - 160).max(FLOOR_Y),
+  width: z.number().min(200).max(400),
+  height: z.number().min(120).max(220),
+  topThickness: z.number().min(24).max(72),
+});
+
 export const RoomPresetSchema = z.object({
   id: z.enum(['classic_bedroom', 'super_stink_arena', 'chaos_stress_test']),
   name: z.string().min(1),
@@ -71,6 +79,7 @@ export const RoomPresetSchema = z.object({
     width: z.number().min(68).max(140),
     height: z.number().min(22).max(52),
   }),
+  desk: BedroomDeskSchema,
   shelves: z.array(
     z.object({
       x: z.number(),
@@ -332,13 +341,77 @@ export function createDefaultTuningConfig(): GameTuningConfig {
   };
 }
 
-function buildChaosStressProps(): RoomPropDef[] {
+function buildChaosStressProps(deskX: number): RoomPropDef[] {
   const props: RoomPropDef[] = [];
-  let idx = 1;
+  const deskHeight = 200;
+  const deskTopY = FLOOR_Y - deskHeight;
+  const clear = 1;
 
-  // 4x6 wooden block & plastic cup grid in the middle
-  for (let col = 0; col < 6; col++) {
-    for (let row = 0; row < 5; row++) {
+  // Band 1 (Left of Desk): 3 grounded columns x 5 rows = 15 props
+  const leftCols = [306, 356, 406];
+  const leftRowH = 42;
+  let gridIdx = 1;
+  leftCols.forEach((colX, col) => {
+    if (col === 0) {
+      const chestH = 68;
+      const chestY = FLOOR_Y - chestH * 0.5 - clear;
+      const chestTop = chestY - chestH * 0.5;
+      const blkY1 = chestTop - leftRowH * 0.5 - clear;
+      const blkY2 = blkY1 - leftRowH - clear;
+      const blkY3 = blkY2 - leftRowH - clear;
+      const lampH = 58;
+      const lampY = blkY3 - leftRowH * 0.5 - lampH * 0.5 - clear;
+      props.push(
+        {
+          id: 'chaos_chest_1',
+          label: 'Toy Chest 1',
+          material: 'heavy_box',
+          x: colX,
+          y: chestY,
+          width: 48,
+          height: chestH,
+        },
+        {
+          id: `chaos_grid_${gridIdx++}`,
+          label: 'Block',
+          material: 'wood',
+          x: colX,
+          y: blkY1,
+          width: 44,
+          height: leftRowH,
+        },
+        {
+          id: `chaos_grid_${gridIdx++}`,
+          label: 'Cup',
+          material: 'plastic',
+          x: colX,
+          y: blkY2,
+          width: 40,
+          height: leftRowH,
+        },
+        {
+          id: `chaos_grid_${gridIdx++}`,
+          label: 'Pillow',
+          material: 'pillow',
+          x: colX,
+          y: blkY3,
+          width: 44,
+          height: leftRowH,
+        },
+        {
+          id: 'chaos_lamp_4',
+          label: 'Lamp 4',
+          material: 'lamp',
+          x: colX,
+          y: lampY,
+          width: 42,
+          height: lampH,
+        },
+      );
+      return;
+    }
+
+    for (let row = 0; row < 5; row += 1) {
       const mat: MaterialType =
         (col + row) % 3 === 0
           ? 'plastic'
@@ -346,89 +419,237 @@ function buildChaosStressProps(): RoomPropDef[] {
             ? 'pillow'
             : 'wood';
       props.push({
-        id: `chaos_grid_${idx++}`,
+        id: `chaos_grid_${gridIdx++}`,
         label: mat === 'plastic' ? 'Cup' : mat === 'pillow' ? 'Pillow' : 'Block',
         material: mat,
-        x: 420 + col * 66,
-        y: FLOOR_Y - 26 - row * 48,
-        width: 48,
-        height: 44,
+        x: colX,
+        y: FLOOR_Y - leftRowH * 0.5 - clear - row * (leftRowH + clear),
+        width: 44,
+        height: leftRowH,
       });
     }
-  }
+  });
 
-  // Bouncy balls on top
-  for (let i = 0; i < 6; i++) {
-    props.push({
-      id: `chaos_ball_${i + 1}`,
-      label: `Bouncy Ball ${i + 1}`,
-      material: 'rubber',
-      x: 450 + i * 78,
-      y: 260,
-      width: 40,
-      height: 40,
-    });
-  }
+  // Band 2 (On top of wide 320px Desk): 6 columns x 4 rows = 24 props
+  const deskCols = [
+    deskX - 125,
+    deskX - 75,
+    deskX - 25,
+    deskX + 25,
+    deskX + 75,
+    deskX + 125,
+  ];
+  const r0H = 36;
+  const r1H = 38;
+  const r2H = 40;
+  const r3H = 36;
+  const r0Y = deskTopY - r0H * 0.5 - clear;
+  const r1Y = r0Y - r0H * 0.5 - r1H * 0.5 - clear;
+  const r2Y = r1Y - r1H * 0.5 - r2H * 0.5 - clear;
+  const r3Y = r2Y - r2H * 0.5 - r3H * 0.5 - clear;
 
-  // Shatterables & Lamps on shelves + floor
-  for (let i = 0; i < 4; i++) {
-    props.push({
-      id: `chaos_lamp_${i + 1}`,
-      label: `Lamp ${i + 1}`,
-      material: 'lamp',
-      x: 780 + i * 64,
-      y: FLOOR_Y - 34,
-      width: 42,
-      height: 58,
-    });
-  }
-  for (let i = 0; i < 4; i++) {
-    props.push({
-      id: `chaos_bank_${i + 1}`,
-      label: `Piggy Bank ${i + 1}`,
-      material: 'breakable',
-      x: 520 + i * 95,
-      y: 190,
-      width: 44,
-      height: 42,
-      powerUpDrop: i % 2 === 0 ? 'revive' : 'heal',
-    });
-  }
+  let ballSeq = 1;
+  let bankSeq = 1;
+  let cupSeq = 1;
+  let deskBlkSeq = 1;
+  deskCols.forEach((cx, colIdx) => {
+    props.push(
+      {
+        id: `chaos_cup_${cupSeq++}`,
+        label: `Cup ${cupSeq - 1}`,
+        material: 'plastic',
+        x: cx,
+        y: r0Y,
+        width: 34,
+        height: r0H,
+      },
+      colIdx < 4
+        ? {
+            id: `chaos_bank_${bankSeq++}`,
+            label: `Piggy Bank ${bankSeq - 1}`,
+            material: 'breakable',
+            x: cx,
+            y: r1Y,
+            width: 40,
+            height: r1H,
+            powerUpDrop: colIdx % 2 === 0 ? 'revive' : 'heal',
+          }
+        : {
+            id: `chaos_desk_blk_${deskBlkSeq++}`,
+            label: 'Block',
+            material: 'wood',
+            x: cx,
+            y: r1Y,
+            width: 40,
+            height: r1H,
+          },
+      colIdx % 2 === 0 || colIdx === 5
+        ? {
+            id: `chaos_ball_${ballSeq++}`,
+            label: `Bouncy Ball ${ballSeq - 1}`,
+            material: 'rubber',
+            x: cx,
+            y: r2Y,
+            width: 40,
+            height: r2H,
+          }
+        : {
+            id: `chaos_desk_blk_${deskBlkSeq++}`,
+            label: 'Block',
+            material: 'wood',
+            x: cx,
+            y: r2Y,
+            width: 40,
+            height: r2H,
+          },
+      {
+        id: `chaos_cup_${cupSeq++}`,
+        label: `Cup ${cupSeq - 1}`,
+        material: 'plastic',
+        x: cx,
+        y: r3Y,
+        width: 34,
+        height: r3H,
+      },
+    );
+  });
 
-  // Extra plastic cups on the shelf
-  for (let i = 0; i < 8; i++) {
-    props.push({
-      id: `chaos_cup_${i + 1}`,
-      label: `Cup ${i + 1}`,
-      material: 'plastic',
-      x: 380 + i * 50,
-      y: 355,
-      width: 34,
-      height: 36,
-    });
-  }
-
-  // Heavy toy boxes
+  // Band 3 (Underneath open 122px Desk tunnel, strictly below deskApronBottomY):
+  // Litter Box sits at deskX - 74 (width 96 -> [deskX - 122 .. deskX - 26]);
+  // 3 low stacks sit cleanly right of Litter Box inside [deskX - 12 .. deskX + 136] = 5 props
+  const lowCols = [deskX + 14, deskX + 68, deskX + 118];
   props.push(
     {
-      id: 'chaos_chest_1',
-      label: 'Toy Chest 1',
-      material: 'heavy_box',
-      x: 345,
-      y: FLOOR_Y - 40,
-      width: 74,
-      height: 70,
+      id: 'chaos_under_pillow_1',
+      label: 'Pillow',
+      material: 'pillow',
+      x: lowCols[0],
+      y: FLOOR_Y - 21 - clear,
+      width: 44,
+      height: 42,
     },
+    {
+      id: `chaos_ball_${ballSeq++}`,
+      label: `Bouncy Ball ${ballSeq - 1}`,
+      material: 'rubber',
+      x: lowCols[0],
+      y: FLOOR_Y - 42 - 20 - clear * 2,
+      width: 40,
+      height: 40,
+    },
+    {
+      id: 'chaos_under_pillow_2',
+      label: 'Pillow',
+      material: 'pillow',
+      x: lowCols[1],
+      y: FLOOR_Y - 21 - clear,
+      width: 44,
+      height: 42,
+    },
+    {
+      id: `chaos_ball_${ballSeq++}`,
+      label: `Bouncy Ball ${ballSeq - 1}`,
+      material: 'rubber',
+      x: lowCols[1],
+      y: FLOOR_Y - 42 - 20 - clear * 2,
+      width: 40,
+      height: 40,
+    },
+    {
+      id: `chaos_under_cup_1`,
+      label: 'Cup',
+      material: 'plastic',
+      x: lowCols[2],
+      y: FLOOR_Y - 19 - clear,
+      width: 36,
+      height: 38,
+    },
+  );
+
+  // Band 4 (Right of Desk, x = 844..1000): 4 columns x 3 rows = 12 props (56 total!)
+  const rightCols = [844, 896, 948, 1000];
+  const lampH = 58;
+  const chest2H = 64;
+  const chest2Y = FLOOR_Y - chest2H * 0.5 - clear;
+  const chest2Top = chest2Y - chest2H * 0.5;
+  const lamp1Y = chest2Top - lampH * 0.5 - clear;
+  const cupTop1Y = lamp1Y - lampH * 0.5 - 18 - clear;
+
+  props.push(
     {
       id: 'chaos_chest_2',
       label: 'Toy Chest 2',
       material: 'heavy_box',
-      x: 840,
-      y: 420,
-      width: 72,
-      height: 64,
+      x: rightCols[0],
+      y: chest2Y,
+      width: 46,
+      height: chest2H,
+    },
+    {
+      id: 'chaos_lamp_1',
+      label: 'Lamp 1',
+      material: 'lamp',
+      x: rightCols[0],
+      y: lamp1Y,
+      width: 42,
+      height: lampH,
+    },
+    {
+      id: `chaos_cup_${cupSeq++}`,
+      label: `Cup ${cupSeq - 1}`,
+      material: 'plastic',
+      x: rightCols[0],
+      y: cupTop1Y,
+      width: 34,
+      height: 36,
     },
   );
+
+  for (let i = 1; i < rightCols.length; i += 1) {
+    const rx = rightCols[i];
+    const baseY = FLOOR_Y - 21 - clear;
+    const midY = FLOOR_Y - 42 - 21 - clear * 2;
+    const topY = FLOOR_Y - 84 - (i <= 2 ? lampH * 0.5 : 18) - clear * 3;
+    props.push(
+      {
+        id: `chaos_grid_${gridIdx++}`,
+        label: 'Block',
+        material: 'wood',
+        x: rx,
+        y: baseY,
+        width: 44,
+        height: 42,
+      },
+      {
+        id: `chaos_grid_${gridIdx++}`,
+        label: i % 2 === 0 ? 'Pillow' : 'Block',
+        material: i % 2 === 0 ? 'pillow' : 'wood',
+        x: rx,
+        y: midY,
+        width: 44,
+        height: 42,
+      },
+      i <= 2
+        ? {
+            id: `chaos_lamp_${i + 1}`,
+            label: `Lamp ${i + 1}`,
+            material: 'lamp',
+            x: rx,
+            y: topY,
+            width: 42,
+            height: lampH,
+          }
+        : {
+            id: `chaos_cup_${cupSeq++}`,
+            label: `Cup ${cupSeq - 1}`,
+            material: 'plastic',
+            x: rx,
+            y: topY,
+            width: 34,
+            height: 36,
+          },
+    );
+  }
 
   return props;
 }
@@ -437,130 +658,126 @@ export const ROOM_PRESETS: Record<RoomPresetId, RoomPresetDef> = {
   classic_bedroom: {
     id: 'classic_bedroom',
     name: 'Classic Kids Bedroom',
-    description: 'Blocks, pillows, bouncy ball, piggy bank, and a shock lamp near Dr. Claw.',
+    description: 'Open-underneath desk, blocks, pillows, bouncy ball, piggy bank, and a shock lamp near Dr. Claw.',
     giraffePos: { x: 145, y: FLOOR_Y - 78 },
     drClawPos: { x: 1115, y: FLOOR_Y - 68 },
     ceilingFan: { x: 640, y: 98, width: 170, height: 28 },
     wallSwitch: { x: WORLD_WIDTH - WALL_THICKNESS - 20, y: 268, width: 34, height: 56 },
-    litterBox: { x: 925, y: FLOOR_Y - 17, width: 96, height: 34 },
-    shelves: [
-      { x: 640, y: 420, width: 210, height: 22 },
-      { x: 985, y: 390, width: 170, height: 22 },
-    ],
+    litterBox: { x: 740, y: FLOOR_Y - 17, width: 96, height: 34 },
+    desk: { x: 675, y: FLOOR_Y - 100, width: 320, height: 200, topThickness: 44 },
+    shelves: [],
     props: [
-      // Hairball cover near Giraffe / mid-left
-      {
-        id: 'pillow_shield',
-        label: 'Fluffy Pillow',
-        material: 'pillow',
-        x: 350,
-        y: FLOOR_Y - 30,
-        width: 86,
-        height: 46,
-      },
+      // Left of Desk (tall floor clusters cleanly outside [515..835])
       {
         id: 'toy_chest',
         label: 'Toy Chest',
         material: 'heavy_box',
-        x: 465,
-        y: FLOOR_Y - 38,
-        width: 84,
+        x: 342,
+        y: FLOOR_Y - 36,
+        width: 82,
         height: 70,
       },
-      // Wooden block tower in center
+      {
+        id: 'toy_jar',
+        label: 'Heart Jar',
+        material: 'breakable',
+        x: 342,
+        y: FLOOR_Y - 94,
+        width: 44,
+        height: 44,
+        powerUpDrop: 'heal',
+      },
+      // Right of Desk (tall wood block tower outside [515..835])
       {
         id: 'wood_1',
         label: 'Wood Block',
         material: 'wood',
-        x: 600,
-        y: FLOOR_Y - 30,
-        width: 58,
+        x: 896,
+        y: FLOOR_Y - 28,
+        width: 52,
         height: 54,
       },
       {
         id: 'wood_2',
         label: 'Wood Block',
         material: 'wood',
-        x: 668,
-        y: FLOOR_Y - 30,
-        width: 58,
+        x: 958,
+        y: FLOOR_Y - 28,
+        width: 52,
         height: 54,
       },
       {
         id: 'wood_3',
         label: 'Wood Block',
         material: 'wood',
-        x: 634,
-        y: FLOOR_Y - 86,
-        width: 110,
-        height: 42,
+        x: 927,
+        y: FLOOR_Y - 76,
+        width: 106,
+        height: 40,
       },
-      // Plastic cups stacked on center shelf
+      // Low floor props cleanly underneath the wide open 320x170 desk (plenty of fly-under room above!)
+      {
+        id: 'pillow_shield',
+        label: 'Fluffy Pillow',
+        material: 'pillow',
+        x: 454,
+        y: FLOOR_Y - 24,
+        width: 82,
+        height: 46,
+      },
+      {
+        id: 'piggy_bank',
+        label: 'Piggy Bank',
+        material: 'breakable',
+        x: 615,
+        y: FLOOR_Y - 25,
+        width: 54,
+        height: 48,
+        powerUpDrop: 'revive',
+      },
+      // Props perched right on top of the wide 320px Desk (deskTopY = FLOOR_Y - 200 = 460)
+      {
+        id: 'bouncy_ball',
+        label: 'Bouncy Ball',
+        material: 'rubber',
+        x: 562,
+        y: FLOOR_Y - 200 - 23,
+        width: 44,
+        height: 44,
+      },
       {
         id: 'cup_1',
         label: 'Toy Cup',
         material: 'plastic',
-        x: 590,
-        y: 388,
-        width: 36,
-        height: 42,
+        x: 642,
+        y: FLOOR_Y - 200 - 20,
+        width: 34,
+        height: 38,
       },
       {
         id: 'cup_2',
         label: 'Toy Cup',
         material: 'plastic',
-        x: 635,
-        y: 388,
-        width: 36,
-        height: 42,
+        x: 682,
+        y: FLOOR_Y - 200 - 20,
+        width: 34,
+        height: 38,
       },
       {
         id: 'cup_3',
         label: 'Toy Cup',
         material: 'plastic',
-        x: 612,
-        y: 344,
-        width: 36,
-        height: 40,
+        x: 662,
+        y: FLOOR_Y - 200 - 58,
+        width: 34,
+        height: 36,
       },
-      // Bouncy ball perched ready to pinball!
-      {
-        id: 'bouncy_ball',
-        label: 'Bouncy Ball',
-        material: 'rubber',
-        x: 705,
-        y: 386,
-        width: 44,
-        height: 44,
-      },
-      // Shatterable Piggy Bank (Revive / Heal drop!)
-      {
-        id: 'piggy_bank',
-        label: 'Piggy Bank',
-        material: 'breakable',
-        x: 815,
-        y: FLOOR_Y - 32,
-        width: 54,
-        height: 48,
-        powerUpDrop: 'revive',
-      },
-      {
-        id: 'toy_jar',
-        label: 'Heart Jar',
-        material: 'breakable',
-        x: 465,
-        y: FLOOR_Y - 96,
-        width: 44,
-        height: 44,
-        powerUpDrop: 'heal',
-      },
-      // Shock Lamp on shelf right near Dr. Claw!
       {
         id: 'bedroom_lamp',
         label: 'Bedroom Lamp',
         material: 'lamp',
-        x: 985,
-        y: 348,
+        x: 782,
+        y: FLOOR_Y - 200 - 33,
         width: 48,
         height: 64,
       },
@@ -570,77 +787,79 @@ export const ROOM_PRESETS: Record<RoomPresetId, RoomPresetDef> = {
   super_stink_arena: {
     id: 'super_stink_arena',
     name: 'Super Stink Playground',
-    description: 'Wide-open bouncy room built for testing Stinky + Pinky combos and lamp shocks.',
+    description: 'Wide-open bouncy room with fly-under desk built for Stinky + Pinky combos and lamp shocks.',
     giraffePos: { x: 145, y: FLOOR_Y - 78 },
     drClawPos: { x: 1115, y: FLOOR_Y - 68 },
     ceilingFan: { x: 640, y: 98, width: 180, height: 28 },
     wallSwitch: { x: WORLD_WIDTH - WALL_THICKNESS - 20, y: 256, width: 34, height: 56 },
-    litterBox: { x: 880, y: FLOOR_Y - 17, width: 96, height: 34 },
-    shelves: [{ x: 880, y: 420, width: 190, height: 22 }],
+    litterBox: { x: 932, y: FLOOR_Y - 17, width: 96, height: 34 },
+    desk: { x: 660, y: FLOOR_Y - 100, width: 320, height: 200, topThickness: 44 },
+    shelves: [],
     props: [
-      {
-        id: 'arena_ball_1',
-        label: 'Bouncy Ball 1',
-        material: 'rubber',
-        x: 520,
-        y: FLOOR_Y - 30,
-        width: 48,
-        height: 48,
-      },
-      {
-        id: 'arena_ball_2',
-        label: 'Bouncy Ball 2',
-        material: 'rubber',
-        x: 720,
-        y: FLOOR_Y - 30,
-        width: 48,
-        height: 48,
-      },
       {
         id: 'arena_pillow',
         label: 'Beanbag Pillow',
         material: 'pillow',
-        x: 375,
-        y: FLOOR_Y - 30,
-        width: 96,
+        x: 360,
+        y: FLOOR_Y - 25,
+        width: 92,
         height: 48,
       },
       {
-        id: 'arena_lamp_1',
-        label: 'Shock Lamp',
-        material: 'lamp',
-        x: 880,
-        y: 378,
+        id: 'arena_ball_1',
+        label: 'Bouncy Ball 1',
+        material: 'rubber',
+        x: 575,
+        y: FLOOR_Y - 25,
         width: 48,
-        height: 64,
+        height: 48,
       },
       {
         id: 'arena_bank',
         label: 'Revive Bank',
         material: 'breakable',
-        x: 620,
-        y: FLOOR_Y - 32,
+        x: 668,
+        y: FLOOR_Y - 25,
         width: 54,
         height: 48,
         powerUpDrop: 'revive',
       },
       {
+        id: 'arena_ball_2',
+        label: 'Bouncy Ball 2',
+        material: 'rubber',
+        x: 758,
+        y: FLOOR_Y - 25,
+        width: 48,
+        height: 48,
+      },
+      // Grounded wide 320px Desk tabletop props (deskTopY = FLOOR_Y - 200)
+      {
         id: 'arena_cup_1',
         label: 'Toy Cup',
         material: 'plastic',
-        x: 830,
-        y: 386,
+        x: 560,
+        y: FLOOR_Y - 200 - 20,
         width: 36,
-        height: 42,
+        height: 38,
+      },
+      {
+        id: 'arena_lamp_1',
+        label: 'Shock Lamp',
+        material: 'lamp',
+        x: 660,
+        y: FLOOR_Y - 200 - 33,
+        width: 48,
+        height: 64,
       },
       {
         id: 'arena_cup_2',
         label: 'Toy Cup',
         material: 'plastic',
-        x: 930,
-        y: 386,
+        x: 760,
+        y: FLOOR_Y - 200 - 20,
         width: 36,
-        height: 42,
+        height: 38,
       },
     ],
   },
@@ -653,13 +872,10 @@ export const ROOM_PRESETS: Record<RoomPresetId, RoomPresetDef> = {
     drClawPos: { x: 1125, y: FLOOR_Y - 68 },
     ceilingFan: { x: 640, y: 94, width: 170, height: 28 },
     wallSwitch: { x: WORLD_WIDTH - WALL_THICKNESS - 20, y: 248, width: 34, height: 56 },
-    litterBox: { x: 985, y: FLOOR_Y - 17, width: 96, height: 34 },
-    shelves: [
-      { x: 560, y: 390, width: 420, height: 20 },
-      { x: 660, y: 230, width: 380, height: 20 },
-      { x: 860, y: 470, width: 140, height: 20 },
-    ],
-    props: buildChaosStressProps(),
+    litterBox: { x: 551, y: FLOOR_Y - 17, width: 96, height: 34 },
+    desk: { x: 625, y: FLOOR_Y - 100, width: 320, height: 200, topThickness: 44 },
+    shelves: [],
+    props: buildChaosStressProps(625),
   },
 };
 

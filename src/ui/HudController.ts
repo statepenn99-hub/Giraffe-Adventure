@@ -11,7 +11,6 @@ interface PickSquareRefs {
   card: HTMLDivElement;
   orderBadge: HTMLSpanElement;
   poisonBadge: HTMLSpanElement;
-  emoji: HTMLDivElement;
   name: HTMLDivElement;
   hpFill: HTMLDivElement;
   hpText: HTMLDivElement;
@@ -83,7 +82,8 @@ export class HudController {
   // Victory / Defeat Overlay (#stage-overlay-root)
   private readonly endBackdrop: HTMLDivElement;
   private readonly endCard: HTMLDivElement;
-  private readonly endEmoji: HTMLDivElement;
+  private readonly endEmojiLeft: HTMLSpanElement;
+  private readonly endEmojiRight: HTMLSpanElement;
   private readonly endTitle: HTMLHeadingElement;
   private readonly endSubtitle: HTMLParagraphElement;
   private readonly endActionBtn: HTMLButtonElement;
@@ -118,8 +118,18 @@ export class HudController {
     pickHeader.append(pickTitle);
 
     const pickCardsRow = createEl('div', 'stage-pick-cards');
-    const stinkySquare = this.buildPickSquareCard('stinky', '1', '🐊', 'Stinky');
-    const pinkySquare = this.buildPickSquareCard('pinky', '2', '🐷', 'Pinky');
+    const stinkySquare = this.buildPickSquareCard(
+      'stinky',
+      '1',
+      '/assets/sprites/stinky.png',
+      'Stinky',
+    );
+    const pinkySquare = this.buildPickSquareCard(
+      'pinky',
+      '2',
+      '/assets/sprites/pinky.png',
+      'Pinky',
+    );
     this.pickCards = { stinky: stinkySquare, pinky: pinkySquare };
     pickCardsRow.append(stinkySquare.card, pinkySquare.card);
 
@@ -337,8 +347,15 @@ export class HudController {
     this.endCard.setAttribute('aria-modal', 'true');
     this.endCard.setAttribute('aria-labelledby', 'stage-end-title');
 
-    this.endEmoji = createEl('div', 'stage-end-emoji', '🎉🦒🏆');
-    this.endEmoji.setAttribute('aria-hidden', 'true');
+    const endHero = createEl('div', 'stage-end-hero');
+    endHero.setAttribute('aria-hidden', 'true');
+    this.endEmojiLeft = createEl('span', 'stage-end-emoji', '🎉');
+    const endGiraffeSprite = createEl('img', 'stage-end-sprite');
+    endGiraffeSprite.src = '/assets/sprites/giraffe.png';
+    endGiraffeSprite.alt = '';
+    endGiraffeSprite.setAttribute('aria-hidden', 'true');
+    this.endEmojiRight = createEl('span', 'stage-end-emoji', '🏆');
+    endHero.append(this.endEmojiLeft, endGiraffeSprite, this.endEmojiRight);
 
     this.endTitle = createEl('h2', 'stage-end-title', 'You Beat Dr. Claw!');
     this.endTitle.id = 'stage-end-title';
@@ -355,6 +372,7 @@ export class HudController {
     this.endActionBtn.textContent = '🔄 Play Again!';
     this.endActionBtn.addEventListener('click', (event) => {
       event.stopPropagation();
+      this.endActionBtn.blur();
       if (this.latestSnapshot.phase === 'victory') {
         this.bridge.nextLevel();
       } else {
@@ -363,7 +381,7 @@ export class HudController {
     });
 
     this.endCard.append(
-      this.endEmoji,
+      endHero,
       this.endTitle,
       this.endSubtitle,
       this.endActionBtn,
@@ -413,7 +431,7 @@ export class HudController {
   private buildPickSquareCard(
     id: CompanionId,
     shortcutKey: string,
-    defaultIcon: string,
+    spriteSrc: string,
     defaultName: string,
   ): PickSquareRefs {
     const card = createEl(
@@ -427,8 +445,10 @@ export class HudController {
     const orderBadge = createEl('span', 'pick-order-badge', '');
     orderBadge.hidden = true;
 
-    const emoji = createEl('div', 'pick-square-emoji', defaultIcon);
-    emoji.setAttribute('aria-hidden', 'true');
+    const sprite = createEl('img', 'pick-square-sprite');
+    sprite.src = spriteSrc;
+    sprite.alt = '';
+    sprite.setAttribute('aria-hidden', 'true');
 
     const name = createEl('div', 'pick-square-name', defaultName);
 
@@ -442,14 +462,14 @@ export class HudController {
     const hpText = createEl('div', 'pick-square-hp-text', '45/45');
     hpWrap.append(hpTrack, hpText);
 
-    card.append(keyBadge, orderBadge, emoji, name, poisonBadge, hpWrap);
+    card.append(keyBadge, orderBadge, sprite, name, poisonBadge, hpWrap);
     this.bindClickable(
       card,
       () => this.bridge.toggleCompanionInQueue(id),
       `Select ${defaultName} (Key ${shortcutKey})`,
     );
 
-    return { card, orderBadge, poisonBadge, emoji, name, hpFill, hpText };
+    return { card, orderBadge, poisonBadge, name, hpFill, hpText };
   }
 
   private buildTimingOptionCard(
@@ -574,7 +594,6 @@ export class HudController {
     const maxHp = Math.max(1, Math.round(comp.maxHp));
     const isQueued = comp.queuedIndex >= 0;
 
-    refs.emoji.textContent = comp.icon;
     refs.name.textContent = comp.name;
     refs.hpFill.style.width = `${clampPercent(hp, maxHp)}%`;
     refs.hpFill.style.background = getHealthBarColor(hp, maxHp).css;
@@ -657,7 +676,8 @@ export class HudController {
     this.endCard.classList.toggle('is-defeat', !won);
     this.endActionBtn.classList.toggle('stage-end-btn--next', won);
     this.endActionBtn.textContent = won ? '➡️ Next Level!' : '🔄 Play Again!';
-    this.endEmoji.textContent = won ? '🎉🦒🏆' : '💛🦒✨';
+    this.endEmojiLeft.textContent = won ? '🎉' : '💛';
+    this.endEmojiRight.textContent = won ? '🏆' : '✨';
     this.endTitle.textContent = won
       ? `You Beat Dr. Claw! (Level ${levelNumber})`
       : 'Try Again!';

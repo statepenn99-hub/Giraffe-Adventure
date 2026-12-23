@@ -18,6 +18,7 @@ import {
   classifyHairballHit,
   classifyLitterBitHit,
   computeBffKittenNextX,
+  computeKittenGuardJumpVelocity,
   computeKittenNextX,
   computeLevelBossHp,
   computePersistentStatMultipliers,
@@ -25,6 +26,8 @@ import {
   computeReviveHp,
   consumeInventoryItem,
   countTotalConsumables,
+  createInitialCurtainWindState,
+  createInitialSlowMoState,
   cycleFanState,
   DEFAULT_BFF_KITTEN_REACH_DISTANCE_PX,
   DEFAULT_KITTEN_REACH_DISTANCE_PX,
@@ -42,8 +45,11 @@ import {
   shouldShatterProp,
   shouldTriggerSuperStink,
   stepAimValue,
+  stepCurtainWindState,
   stepDelayMode,
+  stepReactionSlowMo,
   toggleCompanionQueue,
+  triggerReactionSlowMo,
 } from '../src/game/rules.ts';
 import type { CompanionId, EntityKind, TargetInfo } from '../src/types/game.ts';
 
@@ -1005,6 +1011,218 @@ describe('game rules', () => {
       expect(computePoisonedStatMultiplier(2, -1)).toBeCloseTo(0.2, 6);
       expect(computePoisonedStatMultiplier(2, 1.5)).toBeCloseTo(1.0, 6);
       expect(computePoisonedStatMultiplier(2, Number.NaN)).toBeCloseTo(1.0, 6);
+    });
+  });
+
+  describe('computeKittenGuardJumpVelocity', () => {
+    const drClawX = 1115;
+    const gravityDown = 500; // 12.5 * 40 px/s^2
+
+    it('computes an upward ballistic intercept jump for an incoming rightward attack near Dr. Claw', () => {
+      const jump = computeKittenGuardJumpVelocity(
+        { x: 960, y: 646 },
+        { x: 820, y: 420 },
+        { x: 760, y: -120 },
+        drClawX,
+        gravityDown,
+      );
+
+      expect(jump).not.toBeNull();
+      expect(jump!.y).toBeLessThanOrEqual(-340);
+      expect(jump!.y).toBeGreaterThanOrEqual(-780);
+      expect(jump!.x).toBeGreaterThanOrEqual(-260);
+      expect(jump!.x).toBeLessThanOrEqual(260);
+    });
+
+    it('returns null for leftward, slow, too-far, or already-past projectiles and non-finite inputs', () => {
+      // Leftward / slow
+      expect(
+        computeKittenGuardJumpVelocity(
+          { x: 960, y: 646 },
+          { x: 820, y: 420 },
+          { x: -300, y: -50 },
+          drClawX,
+          gravityDown,
+        ),
+      ).toBeNull();
+      expect(
+        computeKittenGuardJumpVelocity(
+          { x: 960, y: 646 },
+          { x: 820, y: 420 },
+          { x: 110, y: -50 },
+          drClawX,
+          gravityDown,
+        ),
+      ).toBeNull();
+
+      // Too far left (< drClawX - 440 = 675)
+      expect(
+        computeKittenGuardJumpVelocity(
+          { x: 960, y: 646 },
+          { x: 600, y: 400 },
+          { x: 800, y: -100 },
+          drClawX,
+          gravityDown,
+        ),
+      ).toBeNull();
+
+      // Already right next to / past Dr. Claw (> drClawX - 36 = 1079)
+      expect(
+        computeKittenGuardJumpVelocity(
+          { x: 960, y: 646 },
+          { x: 1090, y: 500 },
+          { x: 800, y: 0 },
+          drClawX,
+          gravityDown,
+        ),
+      ).toBeNull();
+
+      // Non-finite input
+      expect(
+        computeKittenGuardJumpVelocity(
+          { x: 960, y: 646 },
+          { x: Number.NaN, y: 420 },
+          { x: 700, y: 0 },
+          drClawX,
+          gravityDown,
+        ),
+      ).toBeNull();
+    });
+
+    it('clamps extreme high or low intercept velocities within natural cat-leap bounds', () => {
+      // Very high incoming projectile -> vy clamps at -780
+      const highJump = computeKittenGuardJumpVelocity(
+        { x: 850, y: 646 },
+        { x: 800, y: 120 },
+        { x: 950, y: -400 },
+        drClawX,
+        gravityDown,
+      );
+      expect(highJump).not.toBeNull();
+      expect(highJump!.y).toBe(-780);
+      expect(highJump!.x).toBeGreaterThanOrEqual(-260);
+      expect(highJump!.x).toBeLessThanOrEqual(260);
+
+      // Low ground-skimming projectile -> vy still leaps cleanly upward (<= -340)
+      const lowJump = computeKittenGuardJumpVelocity(
+        { x: 1020, y: 646 },
+        { x: 900, y: 640 },
+        { x: 600, y: 120 },
+        drClawX,
+        gravityDown,
+      );
+      expect(lowJump).not.toBeNull();
+      expect(lowJump!.y).toBeLessThanOrEqual(-340);
+      expect(lowJump!.y).toBeGreaterThanOrEqual(-780);
+    });
+  });
+
+  describe('curtain wind cycle (createInitialCurtainWindState & stepCurtainWindState)', () => {
+    it('starts resting flush on the wall (billow === 0) and cycles cleanly through all 4 phases', () => {
+      const rng = createSeededRng(101);
+      let state = createInitialCurtainWindState(rng);
+
+      expect(state.phase).toBe('resting');
+      expect(state.billow).toBe(0);
+      expect(state.phaseDurationSec).toBeGreaterThanOrEqual(1.8);
+      expect(state.phaseDurationSec).toBeLessThanOrEqual(4.2);
+
+      const phaseOrder: string[] = [state.phase];
+      let sawBillowingHigh = false;
+      let restingStepsChecked = 0;
+
+      // Simulate ~22 seconds at 60 FPS (enough for a full 4-phase loop back to resting)
+      const dt = 1 / 60;
+      for (let i = 0; i < 1400; i += 1) {
+        const next = stepCurtainWindState(state, dt, rng);
+        if (next.phase !== state.phase) {
+          phaseOrder.push(next.phase);
+        }
+        state = next;
+
+        if (state.phase === 'resting') {
+          expect(state.billow).toBe(0);
+          restingStepsChecked += 1;
+        }
+        if (state.phase === 'billowing') {
+          expect(state.billow).toBeGreaterThan(0.6);
+          sawBillowingHigh = true;
+        }
+        expect(state.billow).toBeGreaterThanOrEqual(0);
+        expect(state.billow).toBeLessThanOrEqual(1);
+      }
+
+      expect(restingStepsChecked).toBeGreaterThan(100);
+      expect(sawBillowingHigh).toBe(true);
+      expect(phaseOrder.slice(0, 5)).toEqual([
+        'resting',
+        'blowing_out',
+        'billowing',
+        'falling_back',
+        'resting',
+      ]);
+    });
+
+    it('produces varied rest and billowing durations across different seeds and decays impactRipple', () => {
+      const restDurations = new Set<number>();
+      const blowDurations = new Set<number>();
+
+      for (let seed = 1; seed <= 20; seed++) {
+        const rng = createSeededRng(seed * 17);
+        let state = createInitialCurtainWindState(rng);
+        restDurations.add(Number(state.phaseDurationSec.toFixed(3)));
+
+        // Step until entering billowing to capture randomized blow-out & billowing durations
+        for (let step = 0; step < 600 && state.phase !== 'billowing'; step++) {
+          state = stepCurtainWindState(state, 1 / 60, rng);
+        }
+        expect(state.phase).toBe('billowing');
+        blowDurations.add(Number(state.phaseDurationSec.toFixed(3)));
+      }
+
+      expect(restDurations.size).toBeGreaterThan(10);
+      expect(blowDurations.size).toBeGreaterThan(10);
+
+      // Impact ripple decays smoothly back toward 0
+      const rng = createSeededRng(55);
+      let hitState = { ...createInitialCurtainWindState(rng), impactRipple: 1.0 };
+      for (let i = 0; i < 90; i++) {
+        hitState = stepCurtainWindState(hitState, 1 / 60, rng);
+      }
+      expect(hitState.impactRipple).toBeLessThan(0.05);
+    });
+  });
+
+  describe('reaction slow-motion state machine', () => {
+    it('drops timeScale during reaction hold and smoothly eases back to 1.0x', () => {
+      let state = createInitialSlowMoState();
+      expect(state.currentScale).toBe(1);
+
+      state = triggerReactionSlowMo(state, 0.35, 0.5, 0.25);
+      expect(state.currentScale).toBeCloseTo(0.35, 4);
+
+      // Halfway through hold: stays at 0.35x
+      state = stepReactionSlowMo(state, 0.25);
+      expect(state.currentScale).toBeCloseTo(0.35, 4);
+
+      // Mid-way through ease-out: strictly between 0.35 and 1.0
+      state = stepReactionSlowMo(state, 0.375);
+      expect(state.currentScale).toBeGreaterThan(0.35);
+      expect(state.currentScale).toBeLessThan(1);
+
+      // Past hold + ease-out: returns cleanly to 1.0x
+      state = stepReactionSlowMo(state, 0.3);
+      expect(state.currentScale).toBe(1);
+      expect(state.holdRemainingSec).toBe(0);
+      expect(state.easeOutRemainingSec).toBe(0);
+    });
+
+    it('extends and keeps the stronger slow-mo when overlapping reactions trigger', () => {
+      let state = createInitialSlowMoState();
+      state = triggerReactionSlowMo(state, 0.45, 0.4, 0.2);
+      state = triggerReactionSlowMo(state, 0.32, 0.8, 0.25);
+      expect(state.currentScale).toBeCloseTo(0.32, 4);
+      expect(state.holdRemainingSec).toBeCloseTo(0.8, 4);
     });
   });
 });

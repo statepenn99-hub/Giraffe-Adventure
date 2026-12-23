@@ -74,6 +74,7 @@ import {
   classifyHairballHit,
   classifyLitterBitHit,
   computeBffKittenNextX,
+  computeKittenGuardJumpVelocity,
   computeKittenNextX,
   computeLevelBossHp,
   computePersistentStatMultipliers,
@@ -81,6 +82,8 @@ import {
   computeReviveHp,
   consumeInventoryItem,
   countTotalConsumables,
+  createInitialCurtainWindState,
+  createInitialSlowMoState,
   cycleFanState,
   evaluateBattleOutcome,
   findTargetsInShockRadius,
@@ -94,7 +97,12 @@ import {
   shouldShatterProp,
   shouldTriggerSuperStink,
   stepAimValue,
+  stepCurtainWindState,
+  stepReactionSlowMo,
   toggleCompanionQueue,
+  triggerReactionSlowMo,
+  type CurtainWindState,
+  type ReactionSlowMoState,
 } from './rules.ts';
 
 const DEPTH_BG = 0;
@@ -105,7 +113,7 @@ const DEPTH_EFFECTS_FRONT = 45;
 const DEPTH_FLOATING_TEXT = 60;
 
 const LAUNCH_ORIGIN_OFFSET_X = 42;
-const LAUNCH_ORIGIN_OFFSET_Y = -24;
+const LAUNCH_ORIGIN_OFFSET_Y = 0;
 const NO_DELAY_SECOND_LAUNCH_GAP_SEC = 0.25;
 const SUPER_STINK_RESTITUTION = 0.95;
 const SUPER_STINK_GRAVITY_SCALE = 0.25;
@@ -115,7 +123,7 @@ const SUPER_STINK_EXIT_DAMPING = 0.45;
 const BOUNCE_DECAY_COOLDOWN_SEC = 0.045;
 const DAMAGE_HIT_COOLDOWN_SEC = 0.14;
 const ROOM_SHATTER_GRACE_SEC = 1.1;
-const HAIRBALL_WINDUP_SEC = 0.25;
+const HAIRBALL_WINDUP_SEC = 1.2;
 const HAIRBALL_LIFETIME_SEC = 3.2;
 const HAIRBALL_RADIUS_PX = 16;
 const HAIRBALL_GRAVITY_SCALE = 0.16;
@@ -123,8 +131,34 @@ const KITTEN_WIDTH_PX = 42;
 const KITTEN_HEIGHT_PX = 40;
 const KITTEN_HOP_DURATION_SEC = 0.68;
 const KITTEN_HOP_ARC_HEIGHT_PX = 62;
+const GIRAFFE_DISPLAY_HEIGHT_PX = 156;
+const DR_CLAW_DISPLAY_HEIGHT_PX = 146;
+const KITTEN_DISPLAY_HEIGHT_PX = 48;
+const KITTEN_SWIPE_DISPLAY_HEIGHT_PX = 58;
+const KITTEN_BFF_DISPLAY_HEIGHT_PX = 54;
+const PINKY_CURL_DISPLAY_HEIGHT_PX = 56;
+const PINKY_KICK_PHASE_A_SEC = 0.3;
+const PINKY_KICK_PHASE_B_SEC = 0.58;
+const PINKY_KICK_RELEASE_SEC = 0.64;
+const STINKY_HAMMER_GRAB_SEC = 0.22;
+const STINKY_HAMMER_SPIN_END_SEC = 1.02;
+const STINKY_HAMMER_RELEASE_SEC = 1.1;
+const STINKY_HAMMER_ORBIT_RADIUS_PX = 62;
+const STINKY_HAMMER_REVOLUTIONS = 2.5;
+const KITTEN_SWIPE_REAR_END_SEC = 0.22;
+const KITTEN_SWIPE_LUNGE_END_SEC = 0.34;
+const KITTEN_SWIPE_HIT_SEC = 0.34;
+const KITTEN_SWIPE_COUNTER_SEC = 0.72;
+const GIRAFFE_KICK_HOLD_SEC = 0.52;
+const GIRAFFE_HAMMER_HOLD_SEC = 0.48;
+const GIRAFFE_COUNTER_KICK_HOLD_SEC = 0.65;
+const DR_CLAW_SPIT_HOLD_SEC = 0.56;
+const DR_CLAW_MOUTH_OFFSET_X = -66;
+const DR_CLAW_MOUTH_OFFSET_Y = -6;
+const PINKY_FLIGHT_SPIN_RAD_PER_SEC = 18;
+const STINKY_FLIGHT_SPIN_RAD_PER_SEC = 11;
 const ENEMY_TURN_MIN_SEC = 0.7;
-const ENEMY_TURN_WATCHDOG_SEC = 4.6;
+const ENEMY_TURN_WATCHDOG_SEC = 6.5;
 const SNAPSHOT_POLL_INTERVAL_SEC = 0.15;
 const MAX_EVENT_LOG_ENTRIES = 8;
 const PROP_ENEMY_HIT_MIN_SPEED_MPS = 1.8;
@@ -137,7 +171,8 @@ const DRAG_AIM_SENSITIVITY = 0.24;
 const FAN_BOOST_COOLDOWN_SEC = 0.18;
 const SWITCH_TOGGLE_COOLDOWN_SEC = 0.35;
 const FAN_SLOW_SPIN_RAD_PER_SEC = 7.5;
-const FAN_FAST_SPIN_RAD_PER_SEC = 23.0;
+const FAN_FAST_SPIN_RAD_PER_SEC = 26.0;
+const FAN_REST_ANGLE_RAD = 0.42;
 const FAN_MIN_REFLECT_SPEED_PX = 260;
 const PROGRESS_STORAGE_KEY = 'giraffe_adventure_progress_v1';
 const REVIVE_KIT_FALLBACK_HEAL = 30;
@@ -161,6 +196,28 @@ const BFF_HIGH_FIVE_HEAL = 12;
 const LITTER_BOX_SPAWN_KITTEN_COUNT = 3;
 const LITTER_BIT_SIZE_PX = 10;
 const LITTER_BIT_LIFETIME_SEC = 3.0;
+const FLOATING_TEXT_DURATION_MS = 1900;
+const FLOATING_TEXT_HOLD_MS = 1050;
+const FLOATING_TEXT_FADE_MS = 850;
+const FLOATING_TEXT_RISE_PX = 86;
+const FLOATING_TEXT_RECENT_WINDOW_SEC = 1.2;
+const FLOATING_TEXT_OVERLAP_X_PX = 115;
+const FLOATING_TEXT_OVERLAP_Y_PX = 34;
+const CURTAIN_ROD_Y = 158;
+const CURTAIN_HANG_LEN = 192;
+const CURTAIN_LEFT_ANCHOR_X = 374;
+const CURTAIN_RIGHT_ANCHOR_X = 526;
+const CURTAIN_LEFT_MAX_REACH_PX = 265;
+const CURTAIN_RIGHT_MAX_REACH_PX = 345;
+const CURTAIN_REST_HALF_WIDTH_PX = 22;
+const CURTAIN_SEGMENT_COUNT = 12;
+const CURTAIN_BOUNCE_COOLDOWN_SEC = 0.28;
+const CURTAIN_WIND_NUDGE_VX = 85;
+const CURTAIN_COLLIDER_SHOW_BILLOW = 0.28;
+const CURTAIN_COLLIDER_HIDE_BILLOW = 0.24;
+const KITTEN_GUARD_JUMP_DURATION_SEC = 1.15;
+const KITTEN_GUARD_DEFLECT_DAMP = 0.68;
+const KITTEN_GUARD_DEFLECT_LEFT_VX = -110;
 
 interface SavedProgress {
   levelNumber: number;
@@ -306,6 +363,21 @@ interface HpBarVisual {
   height: number;
 }
 
+type GiraffePose = 'idle' | 'kick' | 'hammer';
+type DrClawPose = 'idle' | 'cough' | 'spit';
+
+interface ActiveLaunchAnim {
+  kind: 'pinky_kick' | 'stinky_hammer';
+  compId: CompanionId;
+  elapsed: number;
+  startPos: Vec2;
+  released: boolean;
+  kickTriggered: boolean;
+  curled: boolean;
+  balled: boolean;
+  spinSwooshCount: number;
+}
+
 interface CompanionRuntime {
   id: CompanionId;
   hp: number;
@@ -315,13 +387,18 @@ interface CompanionRuntime {
   poisonedThisTurn: boolean;
   activeOnField: boolean;
   hoppingBack: boolean;
+  pausedForSwipe: boolean;
+  flightSpinRadPerSec: number;
   targetId: string | null;
   arcValue: number;
   powerValue: number;
   restPos: Vec2;
   container: Phaser.GameObjects.Container;
   poisonGlow: Phaser.GameObjects.Graphics;
-  bodyGraphics: Phaser.GameObjects.Graphics;
+  sprite: Phaser.GameObjects.Image | null;
+  baseSpriteScaleX: number;
+  baseSpriteScaleY: number;
+  bodyGraphics: Phaser.GameObjects.Graphics | null;
   hpBar: HpBarVisual;
   statusTag: Phaser.GameObjects.Text;
   poisonBadge: Phaser.GameObjects.Text;
@@ -351,18 +428,31 @@ interface KittenRuntime {
   isBff: boolean;
   befriending: boolean;
   highFivedThisTurn: boolean;
+  swiping: boolean;
+  swipeElapsed: number;
+  swipeDefender: 'giraffe' | CompanionId | null;
+  swipeHitApplied: boolean;
+  swipeStartPos: Vec2;
+  swipeTargetPos: Vec2;
   container: Phaser.GameObjects.Container;
-  bodyGraphics: Phaser.GameObjects.Graphics;
+  sprite: Phaser.GameObjects.Image | null;
+  baseSpriteScaleX: number;
+  baseSpriteScaleY: number;
+  bodyGraphics: Phaser.GameObjects.Graphics | null;
   hpBar: HpBarVisual;
   stunText: Phaser.GameObjects.Text;
   bffBadge: Phaser.GameObjects.Text;
   hopping: boolean;
   hopStartX: number;
+  hopStartY: number;
   hopTargetX: number;
   hopBaseY: number;
   hopProgress: number;
   hopReachesGiraffe: boolean;
   hopReachesBoss: boolean;
+  guardJumpedThisTurn: boolean;
+  guardJumping: boolean;
+  guardJumpTimeLeft: number;
 }
 
 interface ShrapnelRuntime {
@@ -775,7 +865,7 @@ export class BedroomScene extends Phaser.Scene {
 
   private superStinkTimeLeft = 0;
   private fanState: FanState = 'off';
-  private fanSpinAngle = 0;
+  private fanSpinAngle = FAN_REST_ANGLE_RAD;
   private lastSwitchToggleAtSec = -10;
   private readonly lastFanBoostAtSec = new Map<string, number>();
   private readonly fanBoostByBodyId = new Map<string, number>();
@@ -790,21 +880,35 @@ export class BedroomScene extends Phaser.Scene {
   private enemyTurnElapsed = 0;
   private hairballWindupLeft = 0;
   private hairballPendingFire = false;
+  private hairballCoughStage: 0 | 1 | 2 | 3 = 0;
   private roomElapsedSec = 0;
   private sceneElapsedSec = 0;
   private snapshotEmitCooldown = 0;
   private nextEntitySeq = 1;
 
+  private bgImage: Phaser.GameObjects.Image | null = null;
   private bgGraphics: Phaser.GameObjects.Graphics | null = null;
   private trajectoryGraphics: Phaser.GameObjects.Graphics | null = null;
   private targetRingGraphics: Phaser.GameObjects.Graphics | null = null;
   private trailGraphics: Phaser.GameObjects.Graphics | null = null;
+  private actionFxGraphics: Phaser.GameObjects.Graphics | null = null;
 
   private giraffeContainer: Phaser.GameObjects.Container | null = null;
+  private giraffeSprite: Phaser.GameObjects.Image | null = null;
+  private giraffeBaseScaleX = 1;
+  private giraffeBaseScaleY = 1;
+  private giraffePose: GiraffePose = 'idle';
+  private giraffePoseTimer = 0;
   private giraffeHpBar: HpBarVisual | null = null;
   private drClawContainer: Phaser.GameObjects.Container | null = null;
+  private drClawSprite: Phaser.GameObjects.Image | null = null;
+  private drClawBaseScaleX = 1;
+  private drClawBaseScaleY = 1;
+  private drClawPose: DrClawPose = 'idle';
+  private drClawPoseTimer = 0;
   private drClawHpBar: HpBarVisual | null = null;
   private drClawStunBadge: Phaser.GameObjects.Text | null = null;
+  private activeLaunchAnim: ActiveLaunchAnim | null = null;
 
   private fanContainer: Phaser.GameObjects.Container | null = null;
   private fanAuraGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -814,6 +918,19 @@ export class BedroomScene extends Phaser.Scene {
   private switchGraphics: Phaser.GameObjects.Graphics | null = null;
   private litterBoxContainer: Phaser.GameObjects.Container | null = null;
   private litterBoxStinkGraphics: Phaser.GameObjects.Graphics | null = null;
+  private deskContainer: Phaser.GameObjects.Container | null = null;
+
+  private curtainWind: CurtainWindState = createInitialCurtainWindState();
+  private curtainClothGraphics: Phaser.GameObjects.Graphics | null = null;
+  private curtainWindGraphics: Phaser.GameObjects.Graphics | null = null;
+  private reactionSlowMo: ReactionSlowMoState = createInitialSlowMoState();
+  private readonly activePowerUpPuffs = new Set<Phaser.GameObjects.Container>();
+  private curtainColliderActive = false;
+  private curtainColliderSize: { w: number; h: number } | null = null;
+  private curtainColliderBounds: { x: number; y: number; width: number; height: number } | null =
+    null;
+  private readonly lastCurtainBounceAtSec = new Map<string, number>();
+  private recentFloatingTexts: Array<{ x: number; y: number; timeSec: number }> = [];
 
   private readonly companions = new Map<CompanionId, CompanionRuntime>();
   private readonly props = new Map<string, PropRuntime>();
@@ -847,13 +964,45 @@ export class BedroomScene extends Phaser.Scene {
     this.consumables = saved.consumables;
   }
 
+  public preload(): void {
+    this.load.image('bg_bedroom', '/assets/bg-bedroom.jpg');
+    this.load.image('giraffe', '/assets/sprites/giraffe.png');
+    this.load.image('giraffe_kick', '/assets/sprites/giraffe_kick.png');
+    this.load.image('giraffe_hammer', '/assets/sprites/giraffe_hammer.png');
+    this.load.image('stinky', '/assets/sprites/stinky.png');
+    this.load.image('pinky', '/assets/sprites/pinky.png');
+    this.load.image('pinky_curl', '/assets/sprites/pinky_curl.png');
+    this.load.image('pinky_ball', '/assets/sprites/pinky_ball.png');
+    this.load.image('dr_claw', '/assets/sprites/dr_claw.png');
+    this.load.image('dr_claw_cough', '/assets/sprites/dr_claw_cough.png');
+    this.load.image('dr_claw_spit', '/assets/sprites/dr_claw_spit.png');
+    this.load.image('kitten', '/assets/sprites/kitten.png');
+    this.load.image('kitten_swipe', '/assets/sprites/kitten_swipe.png');
+    this.load.image('kitten_bff', '/assets/sprites/kitten_bff.png');
+    this.load.image('hairball', '/assets/sprites/hairball.png');
+    this.load.image('prop_wood', '/assets/sprites/prop_wood.png');
+    this.load.image('prop_pillow', '/assets/sprites/prop_pillow.png');
+    this.load.image('prop_rubber', '/assets/sprites/prop_rubber.png');
+    this.load.image('prop_heavy_box', '/assets/sprites/prop_heavy_box.png');
+    this.load.image('prop_plastic', '/assets/sprites/prop_plastic.png');
+    this.load.image('prop_breakable', '/assets/sprites/prop_breakable.png');
+    this.load.image('prop_heart_jar', '/assets/sprites/prop_heart_jar.png');
+    this.load.image('prop_gift_box', '/assets/sprites/prop_gift_box.png');
+    this.load.image('prop_lamp', '/assets/sprites/prop_lamp.png');
+    this.load.image('fixture_fan', '/assets/sprites/fixture_fan.png');
+    this.load.image('fixture_switch', '/assets/sprites/fixture_switch.png');
+    this.load.image('fixture_litter_box', '/assets/sprites/fixture_litter_box.png');
+    this.load.image('fixture_desk', '/assets/sprites/fixture_desk.png');
+  }
+
   public create(): void {
     this.bridge.attachScene(this);
 
-    this.bgGraphics = this.add.graphics().setDepth(DEPTH_BG);
+    this.bgGraphics = this.add.graphics().setDepth(DEPTH_BG + 1);
     this.trailGraphics = this.add.graphics().setDepth(DEPTH_EFFECTS_BACK);
-    this.trajectoryGraphics = this.add.graphics().setDepth(DEPTH_EFFECTS_BACK + 1);
+    this.trajectoryGraphics = this.add.graphics().setDepth(DEPTH_ENTITIES + 3);
     this.targetRingGraphics = this.add.graphics().setDepth(DEPTH_TARGET_RING);
+    this.actionFxGraphics = this.add.graphics().setDepth(DEPTH_EFFECTS_FRONT);
 
     this.setupDragAimInput();
 
@@ -870,8 +1019,15 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   public override update(_time: number, deltaMs: number): void {
-    const dt = clamp(deltaMs / 1000, 0, 0.05);
-    this.sceneElapsedSec += dt;
+    const rawDt = clamp(deltaMs / 1000, 0, 0.05);
+    this.reactionSlowMo = stepReactionSlowMo(this.reactionSlowMo, rawDt);
+    const timeScale = this.reactionSlowMo.currentScale;
+    const dt = rawDt * timeScale;
+    if (this.tweens) {
+      this.tweens.timeScale = clamp(timeScale, 0.36, 1);
+    }
+
+    this.sceneElapsedSec += rawDt;
     this.roomElapsedSec += dt;
 
     if (this.physicsWorld) {
@@ -879,43 +1035,60 @@ export class BedroomScene extends Phaser.Scene {
       this.handleContactEvents(contacts);
     }
 
-    this.syncVisualsFromPhysics();
+    this.syncVisualsFromPhysics(dt);
+    this.updatePoseTimers(rawDt);
     this.updateShrapnel(dt);
     this.updateLitterBits(dt);
     this.updateStinkTrails(dt);
     this.updateKickedKittens(dt);
     this.updateFanAnimation(dt);
+    this.updateCurtainAnimation(dt);
     this.updateLitterBoxStinkVisuals();
 
     switch (this.phase) {
       case 'player_setup':
-        this.updateIdleAnimations();
         break;
       case 'player_launching':
-        this.updateLaunchingPhase(dt);
+        this.updateLaunchingPhase(rawDt);
+        this.updateKittenBodyguards(dt);
         break;
       case 'super_stink':
         this.updateSuperStinkPhase(dt);
+        this.updateKittenBodyguards(dt);
         break;
       case 'settling':
         this.updateSettlingPhase(dt);
+        this.updateKittenBodyguards(dt);
         break;
       case 'enemy_turn':
-        this.updateEnemyTurnPhase(dt);
+        this.updateEnemyTurnPhase(dt, rawDt);
         break;
       case 'victory':
       case 'defeat':
-        this.updateIdleAnimations();
         break;
     }
 
+    this.updateLivingBreathing();
     this.drawAimOverlays();
 
-    this.snapshotEmitCooldown -= dt;
+    this.snapshotEmitCooldown -= rawDt;
     if (this.snapshotEmitCooldown <= 0) {
       this.snapshotEmitCooldown = SNAPSHOT_POLL_INTERVAL_SEC;
       this.emitSnapshot();
     }
+  }
+
+  private triggerSlowMo(
+    targetScale = 0.36,
+    holdSec = 0.72,
+    easeOutSec = 0.25,
+  ): void {
+    this.reactionSlowMo = triggerReactionSlowMo(
+      this.reactionSlowMo,
+      targetScale,
+      holdSec,
+      easeOutSec,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1352,6 +1525,9 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   public nextLevel(): void {
+    if (this.phase !== 'victory') {
+      return;
+    }
     this.levelNumber += 1;
 
     const reward = pickRandomPowerUpDrop();
@@ -1364,7 +1540,7 @@ export class BedroomScene extends Phaser.Scene {
       const meta = UPGRADE_BY_ID[reward];
       this.upgrades = applyPersistentUpgrade(this.upgrades, reward);
       rewardIcon = meta.icon;
-      rewardHeadline = `LVL ${this.levelNumber} REWARD: ${meta.name.toUpperCase()}!`;
+      rewardHeadline = `LVL ${this.levelNumber} BONUS: ${meta.name.toUpperCase()}!`;
       rewardAccent = meta.accentHex;
       rewardGlow = meta.glowHex;
     } else {
@@ -1376,16 +1552,18 @@ export class BedroomScene extends Phaser.Scene {
       rewardGlow = meta.glowHex;
     }
 
+    this.activeModifiers = createEmptyTurnModifiers();
     this.persistProgress();
     this.rebuildBattle(true);
     this.sfx.playPowerUp();
     this.spawnPowerUpFloatAndPuff(
       WORLD_WIDTH * 0.5,
-      WORLD_HEIGHT * 0.5,
+      FLOOR_Y - 24,
       rewardIcon,
       rewardHeadline,
       rewardAccent,
       rewardGlow,
+      'bottom',
     );
     this.pushLog(`🌟 Advanced to Level ${this.levelNumber}! (${rewardHeadline})`);
     this.emitSnapshot();
@@ -1938,7 +2116,14 @@ export class BedroomScene extends Phaser.Scene {
               const finalY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 4;
               bffKitten.hp = bffKitten.maxHp;
               bffKitten.befriending = false;
-              this.drawKittenShape(bffKitten.bodyGraphics, true);
+              if (bffKitten.sprite && this.textures.exists('kitten_bff')) {
+                bffKitten.sprite.setTexture('kitten_bff');
+                this.scaleImageToHeight(bffKitten.sprite, KITTEN_BFF_DISPLAY_HEIGHT_PX);
+                bffKitten.baseSpriteScaleX = bffKitten.sprite.scaleX;
+                bffKitten.baseSpriteScaleY = bffKitten.sprite.scaleY;
+              } else if (bffKitten.bodyGraphics) {
+                this.drawKittenShape(bffKitten.bodyGraphics, true);
+              }
               bffKitten.bffBadge.setVisible(true);
               this.updateHpBar(
                 bffKitten.hpBar,
@@ -2065,20 +2250,40 @@ export class BedroomScene extends Phaser.Scene {
   private teardownWorld(): void {
     this.time?.removeAllEvents();
     this.tweens?.killAll();
+    if (this.tweens) {
+      this.tweens.timeScale = 1;
+    }
+    this.reactionSlowMo = createInitialSlowMoState();
 
     if (this.physicsWorld) {
       this.physicsWorld.destroy();
       this.physicsWorld = null;
     }
 
+    this.bgImage?.destroy();
+    this.bgImage = null;
+
     this.giraffeContainer?.destroy(true);
     this.giraffeContainer = null;
+    this.giraffeSprite = null;
+    this.giraffeBaseScaleX = 1;
+    this.giraffeBaseScaleY = 1;
+    this.giraffePose = 'idle';
+    this.giraffePoseTimer = 0;
     this.giraffeHpBar = null;
 
     this.drClawContainer?.destroy(true);
     this.drClawContainer = null;
+    this.drClawSprite = null;
+    this.drClawBaseScaleX = 1;
+    this.drClawBaseScaleY = 1;
+    this.drClawPose = 'idle';
+    this.drClawPoseTimer = 0;
     this.drClawHpBar = null;
     this.drClawStunBadge = null;
+
+    this.activeLaunchAnim = null;
+    this.hairballCoughStage = 0;
 
     this.fanContainer?.destroy(true);
     this.fanContainer = null;
@@ -2093,6 +2298,19 @@ export class BedroomScene extends Phaser.Scene {
     this.litterBoxContainer?.destroy(true);
     this.litterBoxContainer = null;
     this.litterBoxStinkGraphics = null;
+
+    this.deskContainer?.destroy(true);
+    this.deskContainer = null;
+
+    this.curtainClothGraphics?.destroy();
+    this.curtainClothGraphics = null;
+    this.curtainWindGraphics?.destroy();
+    this.curtainWindGraphics = null;
+    this.curtainColliderActive = false;
+    this.curtainColliderSize = null;
+    this.curtainColliderBounds = null;
+    this.lastCurtainBounceAtSec.clear();
+    this.recentFloatingTexts.length = 0;
 
     this.lastFanBoostAtSec.clear();
     this.fanBoostByBodyId.clear();
@@ -2128,6 +2346,13 @@ export class BedroomScene extends Phaser.Scene {
     }
     this.powerUps.clear();
 
+    for (const puff of this.activePowerUpPuffs) {
+      if (puff.scene) {
+        puff.destroy(true);
+      }
+    }
+    this.activePowerUpPuffs.clear();
+
     if (this.activeHairball) {
       this.activeHairball.container.destroy(true);
       this.activeHairball = null;
@@ -2144,6 +2369,7 @@ export class BedroomScene extends Phaser.Scene {
     this.trailGraphics?.clear();
     this.trajectoryGraphics?.clear();
     this.targetRingGraphics?.clear();
+    this.actionFxGraphics?.clear();
   }
 
   private rebuildBattle(fullReset: boolean): void {
@@ -2191,7 +2417,7 @@ export class BedroomScene extends Phaser.Scene {
     this.phase = 'player_setup';
     this.planningStep = 'pick_toys';
     this.fanState = 'off';
-    this.fanSpinAngle = 0;
+    this.fanSpinAngle = FAN_REST_ANGLE_RAD;
     this.lastSwitchToggleAtSec = -10;
     this.roomElapsedSec = 0;
     this.settleHoldElapsed = 0;
@@ -2204,6 +2430,8 @@ export class BedroomScene extends Phaser.Scene {
     this.waitingManualSecondLaunch = false;
     this.hairballPendingFire = false;
     this.hairballWindupLeft = 0;
+    this.hairballCoughStage = 0;
+    this.activeLaunchAnim = null;
     this.launchQueue = [];
     this.activeAimCompanion = null;
     this.fallbackSelectedTargetId = 'dr_claw';
@@ -2224,6 +2452,8 @@ export class BedroomScene extends Phaser.Scene {
 
     this.drawBedroomBackground();
     this.createRoomBoundsAndShelves();
+    this.createBedroomDesk();
+    this.createWindowCurtain();
     this.createCeilingFanAndSwitch();
     this.createLitterBox();
     this.createGiraffe();
@@ -2237,92 +2467,61 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   private drawBedroomBackground(): void {
+    this.bgImage?.destroy();
+    this.bgImage = null;
+
     const g = this.bgGraphics;
     if (!g) {
       return;
     }
     g.clear();
 
-    // Soft pastel bedroom wall bands
-    g.fillStyle(0xdff2ff, 1);
-    g.fillRect(0, 0, WORLD_WIDTH, FLOOR_Y);
-
-    g.fillStyle(0xcce9ff, 0.55);
-    g.fillRect(0, 0, WORLD_WIDTH, 180);
-
-    // Cheerful sunlit bedroom window on back wall
-    g.fillStyle(0xffffff, 0.9);
-    g.fillRoundedRect(240, 86, 210, 150, 14);
-    g.fillStyle(0x93d5ff, 0.9);
-    g.fillRoundedRect(252, 98, 186, 126, 8);
-    // Sun & clouds
-    g.fillStyle(0xfef08a, 1);
-    g.fillCircle(400, 132, 22);
-    g.fillStyle(0xffffff, 0.95);
-    g.fillCircle(298, 148, 18);
-    g.fillCircle(318, 142, 22);
-    g.fillCircle(338, 150, 16);
-    // Window crossbars
-    g.lineStyle(6, 0xffffff, 1);
-    g.lineBetween(345, 98, 345, 224);
-    g.lineBetween(252, 161, 438, 161);
-
-    // Subtle striped wallpaper accents
-    g.fillStyle(0xffffff, 0.18);
-    for (let x = 60; x < WORLD_WIDTH; x += 96) {
-      g.fillRect(x, 0, 26, FLOOR_Y - 14);
+    if (this.textures.exists('bg_bedroom')) {
+      this.bgImage = this.add
+        .image(WORLD_WIDTH * 0.5, WORLD_HEIGHT * 0.5, 'bg_bedroom')
+        .setDisplaySize(WORLD_WIDTH, WORLD_HEIGHT)
+        .setDepth(DEPTH_BG);
+    } else {
+      // Safe fallback bedroom fill if texture ever fails to load
+      g.fillStyle(0xdff2ff, 1);
+      g.fillRect(0, 0, WORLD_WIDTH, FLOOR_Y);
+      g.fillStyle(0xd6a676, 1);
+      g.fillRect(0, FLOOR_Y, WORLD_WIDTH, WORLD_HEIGHT - FLOOR_Y);
     }
 
-    // Wall baseboard
-    g.fillStyle(0xf8fafc, 1);
-    g.fillRect(0, FLOOR_Y - 16, WORLD_WIDTH, 16);
-    g.lineStyle(2, 0xcbd5e1, 1);
-    g.lineBetween(0, FLOOR_Y - 16, WORLD_WIDTH, FLOOR_Y - 16);
-
-    // Hardwood floor below FLOOR_Y
-    g.fillStyle(0xd6a676, 1);
-    g.fillRect(0, FLOOR_Y, WORLD_WIDTH, WORLD_HEIGHT - FLOOR_Y);
-    g.lineStyle(3, 0x9c6c3e, 1);
-    g.lineBetween(0, FLOOR_Y, WORLD_WIDTH, FLOOR_Y);
-
-    // Cozy colorful kids bedroom rug strip along floor
-    g.fillStyle(0xfef3c7, 1);
-    g.fillRoundedRect(90, FLOOR_Y + 6, WORLD_WIDTH - 180, 34, 14);
-    g.lineStyle(3, 0xf59e0b, 0.85);
-    g.strokeRoundedRect(90, FLOOR_Y + 6, WORLD_WIDTH - 180, 34, 14);
-
-    // Side bedroom wall trim
-    g.fillStyle(0x94a3b8, 0.35);
-    g.fillRect(0, 0, 14, WORLD_HEIGHT);
-    g.fillRect(WORLD_WIDTH - 14, 0, 14, WORLD_HEIGHT);
-
-    // Wooden shelves from active preset
+    // Hand-drawn Sharpie & marker wooden shelves from active preset
     for (const shelf of this.preset.shelves) {
       const left = shelf.x - shelf.width * 0.5;
       const top = shelf.y - shelf.height * 0.5;
 
-      // Brackets
-      g.fillStyle(0x6b4423, 1);
-      g.fillRect(left + 16, top + shelf.height, 10, 18);
-      g.fillRect(left + shelf.width - 26, top + shelf.height, 10, 18);
+      // Brackets with thick black Sharpie outlines
+      g.fillStyle(0x7c4a21, 1);
+      g.lineStyle(3.5, 0x111827, 1);
+      g.fillRoundedRect(left + 16, top + shelf.height - 2, 12, 20, 3);
+      g.strokeRoundedRect(left + 16, top + shelf.height - 2, 12, 20, 3);
+      g.fillRoundedRect(left + shelf.width - 28, top + shelf.height - 2, 12, 20, 3);
+      g.strokeRoundedRect(left + shelf.width - 28, top + shelf.height - 2, 12, 20, 3);
 
-      // Shelf plank
-      g.fillStyle(0xa46c3b, 1);
-      g.fillRoundedRect(left, top, shelf.width, shelf.height, 6);
-      g.lineStyle(3, 0x6b4423, 1);
-      g.strokeRoundedRect(left, top, shelf.width, shelf.height, 6);
+      // Warm marker brown shelf plank + super-thick Sharpie outline
+      g.fillStyle(0xc07a3d, 1);
+      g.fillRoundedRect(left, top, shelf.width, shelf.height, 7);
+      // Light wood grain marker streak
+      g.lineStyle(2, 0x925420, 0.55);
+      g.lineBetween(left + 12, top + shelf.height * 0.5, left + shelf.width - 12, top + shelf.height * 0.5);
+      g.lineStyle(4, 0x111827, 1);
+      g.strokeRoundedRect(left, top, shelf.width, shelf.height, 7);
     }
 
-    // Faint dashed electrical conduit wire from Wall Switch along ceiling to Ceiling Fan
+    // Thick hand-drawn Sharpie dashed conduit wire from Wall Switch along ceiling to Ceiling Fan
     const fan = this.preset.ceilingFan;
     const sw = this.preset.wallSwitch;
     const wireY = 18;
     const drawDashedSegment = (x1: number, y1: number, x2: number, y2: number): void => {
       const dist = Math.hypot(x2 - x1, y2 - y1);
-      const dashLen = 10;
+      const dashLen = 12;
       const gapLen = 8;
       const steps = Math.max(1, Math.floor(dist / (dashLen + gapLen)));
-      g.lineStyle(3, 0x64748b, 0.45);
+      g.lineStyle(4, 0x111827, 0.92);
       for (let i = 0; i <= steps; i += 1) {
         const t0 = Math.min(1, (i * (dashLen + gapLen)) / Math.max(1, dist));
         const t1 = Math.min(1, (i * (dashLen + gapLen) + dashLen) / Math.max(1, dist));
@@ -2338,11 +2537,15 @@ export class BedroomScene extends Phaser.Scene {
     drawDashedSegment(sw.x, wireY, fan.x, wireY);
     drawDashedSegment(fan.x, wireY, fan.x, fan.y - fan.height * 0.5);
 
-    // Solid ceiling fan downrod mount
+    // Solid Sharpie-outlined ceiling fan downrod mount
     g.fillStyle(0x475569, 1);
-    g.fillRect(fan.x - 5, 0, 10, Math.max(16, fan.y - fan.height * 0.5));
+    g.lineStyle(3.5, 0x111827, 1);
+    const rodH = Math.max(16, fan.y - fan.height * 0.5);
+    g.fillRect(fan.x - 5, 0, 10, rodH);
+    g.strokeRect(fan.x - 5, 0, 10, rodH);
     g.fillStyle(0x334155, 1);
     g.fillRoundedRect(fan.x - 18, 0, 36, 12, 4);
+    g.strokeRoundedRect(fan.x - 18, 0, 36, 12, 4);
   }
 
   private createRoomBoundsAndShelves(): void {
@@ -2395,7 +2598,7 @@ export class BedroomScene extends Phaser.Scene {
       wallOpts,
     );
 
-    // Shelves
+    // Shelves (if any custom preset includes them)
     this.preset.shelves.forEach((shelf, idx) => {
       pw.createStaticBox(
         { id: `shelf_${idx + 1}`, kind: 'wall', isStatic: true, tag: 'shelf' },
@@ -2406,6 +2609,487 @@ export class BedroomScene extends Phaser.Scene {
         wallOpts,
       );
     });
+  }
+
+  private createBedroomDesk(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    const desk = this.preset.desk;
+    const deskTopY = desk.y - desk.height * 0.5;
+    const apronCenterY = deskTopY + desk.topThickness * 0.5;
+
+    // Solid Box2D collider ONLY for the tabletop + top drawer apron slab
+    // so toys & kittens can genuinely fly/walk cleanly UNDERNEATH between the legs!
+    pw.createStaticBox(
+      { id: 'bedroom_desk', kind: 'wall', isStatic: true, tag: 'desk' },
+      desk.x,
+      apronCenterY,
+      desk.width,
+      desk.topThickness,
+      {
+        friction: 0.65,
+        restitution: 0.25,
+        categoryBits: COLLISION_CATEGORY.WALL,
+        maskBits: COLLISION_MASK.WALL,
+      },
+    );
+
+    const container = this.add
+      .container(desk.x, desk.y)
+      .setDepth(DEPTH_ENTITIES - 1);
+
+    if (this.textures.exists('fixture_desk')) {
+      const sprite = this.add
+        .image(0, 0, 'fixture_desk')
+        .setOrigin(0.5, 0.5)
+        .setDisplaySize(desk.width + 6, desk.height + 6);
+      container.add(sprite);
+    } else {
+      const g = this.add.graphics();
+      const hw = desk.width * 0.5;
+      const hh = desk.height * 0.5;
+      // Fallback Sharpie-outlined open-underneath bubblegum-pink kid's desk
+      g.fillStyle(0xf472b6, 1);
+      g.lineStyle(4, 0x111827, 1);
+      g.fillRoundedRect(-hw, -hh, desk.width, desk.topThickness, 6);
+      g.strokeRoundedRect(-hw, -hh, desk.width, desk.topThickness, 6);
+      g.fillRoundedRect(-hw + 8, -hh + desk.topThickness - 2, 16, desk.height - desk.topThickness + 2, 4);
+      g.strokeRoundedRect(-hw + 8, -hh + desk.topThickness - 2, 16, desk.height - desk.topThickness + 2, 4);
+      g.fillRoundedRect(hw - 24, -hh + desk.topThickness - 2, 16, desk.height - desk.topThickness + 2, 4);
+      g.strokeRoundedRect(hw - 24, -hh + desk.topThickness - 2, 16, desk.height - desk.topThickness + 2, 4);
+      container.add(g);
+    }
+
+    this.deskContainer = container;
+  }
+
+  private createWindowCurtain(): void {
+    this.curtainWind = createInitialCurtainWindState();
+    this.curtainColliderActive = false;
+    this.curtainColliderSize = null;
+    this.curtainColliderBounds = null;
+
+    this.curtainWindGraphics = this.add
+      .graphics()
+      .setDepth(DEPTH_ENTITIES + 1);
+    this.curtainClothGraphics = this.add
+      .graphics()
+      .setDepth(DEPTH_ENTITIES + 2);
+
+    this.drawAnimatedCurtains();
+  }
+
+  private computeCurtainRibbon(
+    anchorX: number,
+    maxReach: number,
+    phaseOffset: number,
+  ): {
+    spine: Vec2[];
+    leftEdge: Vec2[];
+    rightEdge: Vec2[];
+    normals: Vec2[];
+    halfWidths: number[];
+    endTangent: Vec2;
+  } {
+    const { billow, wavePhase, impactRipple } = this.curtainWind;
+    const localPhase = wavePhase + phaseOffset;
+    const spine: Vec2[] = [];
+
+    for (let i = 0; i < CURTAIN_SEGMENT_COUNT; i += 1) {
+      const u = i / (CURTAIN_SEGMENT_COUNT - 1);
+      if (billow <= 0.0001) {
+        const ambientSway = Math.sin(localPhase * 0.7 - u * 2.1) * 1.1 * u;
+        spine.push({
+          x: anchorX + ambientSway,
+          y: CURTAIN_ROD_Y + u * CURTAIN_HANG_LEN,
+        });
+      } else {
+        const sweep = Math.pow(u, 1.22) * billow * maxReach;
+        const travelWave =
+          Math.sin(localPhase - u * 4.8) *
+          (7 + 16 * billow) *
+          u *
+          Math.min(1, billow * 2.2);
+        const impactWave = impactRipple * Math.sin(u * Math.PI) * 28;
+        const px = anchorX + sweep + travelWave * 0.4;
+        const py =
+          CURTAIN_ROD_Y +
+          u * (CURTAIN_HANG_LEN - billow * 52) -
+          Math.sin(u * Math.PI) * billow * 26 +
+          travelWave +
+          impactWave;
+        spine.push({ x: px, y: py });
+      }
+    }
+
+    const leftEdge: Vec2[] = [];
+    const rightEdge: Vec2[] = [];
+    const normals: Vec2[] = [];
+    const halfWidths: number[] = [];
+    let endTangent: Vec2 = { x: 0, y: 1 };
+
+    for (let i = 0; i < CURTAIN_SEGMENT_COUNT; i += 1) {
+      const u = i / (CURTAIN_SEGMENT_COUNT - 1);
+      const prev = spine[Math.max(0, i - 1)];
+      const next = spine[Math.min(CURTAIN_SEGMENT_COUNT - 1, i + 1)];
+      const dx = next.x - prev.x;
+      const dy = next.y - prev.y;
+      const len = Math.max(1e-3, Math.hypot(dx, dy));
+      const tx = dx / len;
+      const ty = dy / len;
+      if (i === CURTAIN_SEGMENT_COUNT - 1) {
+        endTangent = { x: tx, y: ty };
+      }
+
+      // Continuous perpendicular normal: (1,0) when hanging down, (0,-1) when blowing right
+      const nx = ty;
+      const ny = -tx;
+      const hw =
+        CURTAIN_REST_HALF_WIDTH_PX +
+        billow * 11 * u +
+        Math.sin(localPhase * 0.65 - u * 3.1) * 3.5 * u * billow;
+
+      normals.push({ x: nx, y: ny });
+      halfWidths.push(hw);
+      leftEdge.push({ x: spine[i].x - nx * hw, y: spine[i].y - ny * hw });
+      rightEdge.push({ x: spine[i].x + nx * hw, y: spine[i].y + ny * hw });
+    }
+
+    return { spine, leftEdge, rightEdge, normals, halfWidths, endTangent };
+  }
+
+  private drawCurtainPanel(
+    g: Phaser.GameObjects.Graphics,
+    anchorX: number,
+    maxReach: number,
+    phaseOffset: number,
+    fillHex: number,
+    highlightHex: number,
+    shadowHex: number,
+  ): Vec2[] {
+    const ribbon = this.computeCurtainRibbon(anchorX, maxReach, phaseOffset);
+    const { spine, leftEdge, rightEdge, normals, halfWidths, endTangent } = ribbon;
+    const lastIdx = CURTAIN_SEGMENT_COUNT - 1;
+
+    // Scalloped 3-bump bottom hem from leftEdge[last] to rightEdge[last]
+    const hemPoints: Vec2[] = [];
+    const hemSamples = 12;
+    for (let k = 1; k < hemSamples; k += 1) {
+      const s = k / hemSamples;
+      const bx = Phaser.Math.Linear(leftEdge[lastIdx].x, rightEdge[lastIdx].x, s);
+      const by = Phaser.Math.Linear(leftEdge[lastIdx].y, rightEdge[lastIdx].y, s);
+      const scallop = Math.abs(Math.sin(s * Math.PI * 3)) * 8;
+      hemPoints.push({
+        x: bx + endTangent.x * scallop,
+        y: by + endTangent.y * scallop,
+      });
+    }
+
+    const outlinePoints: Vec2[] = [
+      ...leftEdge,
+      ...hemPoints,
+      ...[...rightEdge].reverse(),
+    ];
+
+    // 1. Base marker fill
+    g.fillStyle(fillHex, 0.98);
+    g.beginPath();
+    g.moveTo(outlinePoints[0].x, outlinePoints[0].y);
+    for (let i = 1; i < outlinePoints.length; i += 1) {
+      g.lineTo(outlinePoints[i].x, outlinePoints[i].y);
+    }
+    g.closePath();
+    g.fillPath();
+
+    // 2. Two translucent streaky marker highlight/shadow bands following the cloth spline
+    const drawMarkerBand = (
+      fracStart: number,
+      fracEnd: number,
+      colorHex: number,
+      alpha: number,
+    ): void => {
+      const bandPts: Vec2[] = [];
+      for (let i = 0; i < CURTAIN_SEGMENT_COUNT; i += 1) {
+        bandPts.push({
+          x: spine[i].x + normals[i].x * halfWidths[i] * fracStart,
+          y: spine[i].y + normals[i].y * halfWidths[i] * fracStart,
+        });
+      }
+      for (let i = CURTAIN_SEGMENT_COUNT - 1; i >= 0; i -= 1) {
+        bandPts.push({
+          x: spine[i].x + normals[i].x * halfWidths[i] * fracEnd,
+          y: spine[i].y + normals[i].y * halfWidths[i] * fracEnd,
+        });
+      }
+      g.fillStyle(colorHex, alpha);
+      g.beginPath();
+      g.moveTo(bandPts[0].x, bandPts[0].y);
+      for (let i = 1; i < bandPts.length; i += 1) {
+        g.lineTo(bandPts[i].x, bandPts[i].y);
+      }
+      g.closePath();
+      g.fillPath();
+    };
+
+    drawMarkerBand(-0.74, -0.24, highlightHex, 0.56);
+    drawMarkerBand(0.24, 0.76, shadowHex, 0.44);
+
+    // 3. Two curved interior Sharpie fabric fold lines from header pleats to hem
+    g.lineStyle(2, 0x111827, 0.5);
+    for (const frac of [-0.36, 0.34]) {
+      g.beginPath();
+      for (let i = 0; i < CURTAIN_SEGMENT_COUNT; i += 1) {
+        const fx = spine[i].x + normals[i].x * halfWidths[i] * frac;
+        const fy = spine[i].y + normals[i].y * halfWidths[i] * frac;
+        if (i === 0) {
+          g.moveTo(fx, fy);
+        } else {
+          g.lineTo(fx, fy);
+        }
+      }
+      g.strokePath();
+    }
+
+    // 4. Bold 4px black Sharpie outline around the entire curtain + scalloped hem
+    g.lineStyle(4, 0x111827, 1);
+    g.beginPath();
+    g.moveTo(outlinePoints[0].x, outlinePoints[0].y);
+    for (let i = 1; i < outlinePoints.length; i += 1) {
+      g.lineTo(outlinePoints[i].x, outlinePoints[i].y);
+    }
+    g.closePath();
+    g.strokePath();
+
+    // 5. Top gathered curtain header pleats & crisp Sharpie rings gripping the rod at y = 158
+    const ringOffsets = [-16, -5, 6, 16];
+    for (const rxOff of ringOffsets) {
+      const rx = anchorX + rxOff;
+      g.fillStyle(0xf8fafc, 1);
+      g.lineStyle(2.5, 0x111827, 1);
+      g.fillCircle(rx, CURTAIN_ROD_Y, 4.2);
+      g.strokeCircle(rx, CURTAIN_ROD_Y, 4.2);
+    }
+    g.lineStyle(3, 0x111827, 0.9);
+    g.lineBetween(anchorX - 22, CURTAIN_ROD_Y + 7, anchorX + 22, CURTAIN_ROD_Y + 7);
+
+    return spine;
+  }
+
+  private drawAnimatedCurtains(): { leftSpine: Vec2[]; rightSpine: Vec2[] } {
+    const g = this.curtainClothGraphics;
+    if (!g) {
+      return { leftSpine: [], rightSpine: [] };
+    }
+    g.clear();
+
+    // Draw Left Peach panel first, then Right Mint panel in front so overlapping billow reads cleanly
+    const leftSpine = this.drawCurtainPanel(
+      g,
+      CURTAIN_LEFT_ANCHOR_X,
+      CURTAIN_LEFT_MAX_REACH_PX,
+      0,
+      0xf5a984,
+      0xfcd5be,
+      0xe08d67,
+    );
+    const rightSpine = this.drawCurtainPanel(
+      g,
+      CURTAIN_RIGHT_ANCHOR_X,
+      CURTAIN_RIGHT_MAX_REACH_PX,
+      0.7,
+      0x8fd6b0,
+      0xc1eed5,
+      0x68b88e,
+    );
+
+    return { leftSpine, rightSpine };
+  }
+
+  private drawCurtainWindStreaks(): void {
+    const g = this.curtainWindGraphics;
+    if (!g) {
+      return;
+    }
+    g.clear();
+
+    const { billow } = this.curtainWind;
+    if (billow <= 0.12) {
+      return;
+    }
+
+    const t = this.sceneElapsedSec;
+    const spanX = 140 + billow * 270;
+    const streakCount = billow > 0.65 ? 5 : 3;
+    const speed = 1.2 + billow * 1.4;
+
+    for (let i = 0; i < streakCount; i += 1) {
+      const progress = (t * speed + i * (1 / streakCount)) % 1;
+      const startX = CURTAIN_LEFT_ANCHOR_X + 10 + progress * Math.max(40, spanX - 46);
+      const baseY =
+        CURTAIN_ROD_Y +
+        32 +
+        ((i * 38) % 150) +
+        Math.sin(t * 5.2 + i * 1.4) * 8;
+      const len = (36 + billow * 28) * (0.7 + 0.3 * Math.sin(progress * Math.PI));
+      const alpha = Math.sin(progress * Math.PI) * clamp(billow * 0.95, 0.18, 0.85);
+
+      const midX = startX + len * 0.5;
+      const midY = baseY - Math.sin(t * 7 + i) * 7;
+      const endX = startX + len;
+      const endY = baseY + Math.cos(t * 6 + i) * 6;
+
+      g.lineStyle(5, 0x0284c7, alpha * 0.48);
+      g.lineBetween(startX, baseY, midX, midY);
+      g.lineBetween(midX, midY, endX, endY);
+
+      g.lineStyle(2.5, i % 2 === 0 ? 0xffffff : 0xbae6fd, alpha);
+      g.lineBetween(startX, baseY, midX, midY);
+      g.lineBetween(midX, midY, endX, endY);
+
+      if (i % 2 === 0) {
+        g.lineStyle(2.2, 0xe0f2fe, alpha * 0.9);
+        g.beginPath();
+        g.arc(endX + 4, endY - 5, 5.5, 0.2, Math.PI * 1.45, false);
+        g.strokePath();
+      }
+    }
+  }
+
+  private syncCurtainPhysicsBody(
+    leftSpine: readonly Vec2[],
+    rightSpine: readonly Vec2[],
+  ): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+
+    const { billow } = this.curtainWind;
+
+    if (billow < CURTAIN_COLLIDER_HIDE_BILLOW) {
+      if (this.curtainColliderActive) {
+        pw.destroyBody('window_curtain');
+        this.curtainColliderActive = false;
+        this.curtainColliderSize = null;
+        this.curtainColliderBounds = null;
+      }
+      return;
+    }
+
+    if (
+      billow < CURTAIN_COLLIDER_SHOW_BILLOW &&
+      !this.curtainColliderActive
+    ) {
+      return;
+    }
+
+    if (leftSpine.length < CURTAIN_SEGMENT_COUNT || rightSpine.length < CURTAIN_SEGMENT_COUNT) {
+      return;
+    }
+
+    // Live cloth mass extending rightward from the window into the playing field
+    const midLeft = leftSpine[7];
+    const midRight = rightSpine[7];
+    const upperRight = rightSpine[3];
+    const hemRight = rightSpine[CURTAIN_SEGMENT_COUNT - 1];
+    const midUpperLeft = leftSpine[4];
+
+    const cx = (midLeft.x + midRight.x) * 0.5 + 14;
+    const cy = (midLeft.y + midRight.y) * 0.5;
+    const tiltRad = Math.atan2(hemRight.y - upperRight.y, hemRight.x - upperRight.x);
+    const bw = clamp(
+      Math.hypot(hemRight.x - midUpperLeft.x, hemRight.y - midUpperLeft.y) * 0.7,
+      105,
+      280,
+    );
+    const bh = clamp(62 + billow * 42, 62, 108);
+
+    const needsCreate =
+      !this.curtainColliderActive ||
+      !this.curtainColliderSize ||
+      Math.abs(bw - this.curtainColliderSize.w) > 36 ||
+      Math.abs(bh - this.curtainColliderSize.h) > 28;
+
+    if (needsCreate) {
+      pw.createStaticBox(
+        { id: 'window_curtain', kind: 'wall', isStatic: true, tag: 'curtain' },
+        cx,
+        cy,
+        bw,
+        bh,
+        {
+          restitution: 0.45,
+          friction: 0.2,
+          categoryBits: COLLISION_CATEGORY.WALL,
+          maskBits:
+            COLLISION_CATEGORY.COMPANION |
+            COLLISION_CATEGORY.PROP |
+            COLLISION_CATEGORY.HAIRBALL |
+            COLLISION_CATEGORY.SHRAPNEL,
+        },
+      );
+      this.curtainColliderActive = true;
+      this.curtainColliderSize = { w: bw, h: bh };
+    }
+
+    pw.setBodyPositionScreen('window_curtain', cx, cy, tiltRad);
+    this.curtainColliderBounds = { x: cx, y: cy, width: bw, height: bh };
+  }
+
+  private updateCurtainAnimation(dt: number): void {
+    const prevPhase = this.curtainWind.phase;
+    this.curtainWind = stepCurtainWindState(this.curtainWind, dt);
+
+    if (prevPhase === 'resting' && this.curtainWind.phase === 'blowing_out') {
+      this.spawnFloatingText(460, 196, '💨 Breeze!', '#0284c7', 18);
+    }
+
+    const { leftSpine, rightSpine } = this.drawAnimatedCurtains();
+    this.drawCurtainWindStreaks();
+    this.syncCurtainPhysicsBody(leftSpine, rightSpine);
+  }
+
+  private handleCurtainContact(other: PhysicsBodyMeta): void {
+    if (
+      !this.curtainColliderActive ||
+      !this.physicsWorld ||
+      (other.kind !== 'companion' &&
+        other.kind !== 'prop' &&
+        other.kind !== 'shrapnel')
+    ) {
+      return;
+    }
+
+    const lastAt = this.lastCurtainBounceAtSec.get(other.id) ?? -10;
+    if (this.sceneElapsedSec - lastAt < CURTAIN_BOUNCE_COOLDOWN_SEC) {
+      return;
+    }
+    this.lastCurtainBounceAtSec.set(other.id, this.sceneElapsedSec);
+
+    // Trigger visible traveling cloth impact ripple!
+    this.curtainWind = { ...this.curtainWind, impactRipple: 1.0 };
+
+    const vel = this.physicsWorld.getBodyVelocityScreen(other.id);
+    if (vel) {
+      this.physicsWorld.setBodyVelocityScreen(
+        other.id,
+        vel.x + CURTAIN_WIND_NUDGE_VX,
+        vel.y,
+      );
+    }
+
+    const pos = this.physicsWorld.getBodyTransformScreen(other.id);
+    this.sfx.playBounce();
+    this.spawnFloatingText(
+      pos?.x ?? this.curtainColliderBounds?.x ?? CURTAIN_RIGHT_ANCHOR_X + 60,
+      (pos?.y ?? this.curtainColliderBounds?.y ?? CURTAIN_ROD_Y + 90) - 24,
+      '💨 Curtain Bounce!',
+      '#0284c7',
+      20,
+    );
   }
 
   private createCeilingFanAndSwitch(): void {
@@ -2435,19 +3119,26 @@ export class BedroomScene extends Phaser.Scene {
       .setDepth(DEPTH_ENTITIES + 1);
     const fanAuraGraphics = this.add.graphics();
     const fanBladesGraphics = this.add.graphics();
+
+    const fanChildren: Phaser.GameObjects.GameObject[] = [
+      fanAuraGraphics,
+      fanBladesGraphics,
+    ];
+
     const fanLabelText = this.add
-      .text(0, fan.height * 0.5 + 14, '🌀 Fan: OFF', {
+      .text(0, fan.height * 0.5 + 22, 'OFF', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '12px',
+        fontSize: '11px',
         fontStyle: 'bold',
         color: '#f8fafc',
         backgroundColor: '#475569',
         padding: { x: 6, y: 2 },
       })
       .setOrigin(0.5);
+    fanChildren.push(fanLabelText);
 
-    fanContainer.add([fanAuraGraphics, fanBladesGraphics, fanLabelText]);
-    fanContainer.setSize(fan.width + 18, fan.height + 36);
+    fanContainer.add(fanChildren);
+    fanContainer.setSize(fan.width + 26, fan.height + 36);
     fanContainer.setInteractive({ useHandCursor: true });
     fanContainer.on('pointerup', () => {
       if (!this.didDragAim) {
@@ -2480,18 +3171,17 @@ export class BedroomScene extends Phaser.Scene {
       .container(sw.x, sw.y)
       .setDepth(DEPTH_ENTITIES + 1);
     const switchGraphics = this.add.graphics();
-    const switchLabel = this.add
-      .text(0, sw.height * 0.5 + 14, '🔌 Switch', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: '#0f172a',
-        backgroundColor: '#f1f5f9',
-        padding: { x: 5, y: 2 },
-      })
-      .setOrigin(0.5);
+    const switchChildren: Phaser.GameObjects.GameObject[] = [];
+    if (this.textures.exists('fixture_switch')) {
+      const switchSprite = this.add
+        .image(0, 0, 'fixture_switch')
+        .setDisplaySize(sw.width + 10, sw.height + 10);
+      switchChildren.push(switchSprite, switchGraphics);
+    } else {
+      switchChildren.push(switchGraphics);
+    }
 
-    switchContainer.add([switchGraphics, switchLabel]);
+    switchContainer.add(switchChildren);
     switchContainer.setSize(sw.width + 20, sw.height + 24);
     switchContainer.setInteractive({ useHandCursor: true });
     switchContainer.on('pointerup', () => {
@@ -2508,7 +3198,7 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   private updateFanAnimation(dt: number): void {
-    if (!this.fanBladesGraphics || !this.fanAuraGraphics) {
+    if (!this.fanAuraGraphics) {
       return;
     }
 
@@ -2525,7 +3215,7 @@ export class BedroomScene extends Phaser.Scene {
     const bladesG = this.fanBladesGraphics;
     const auraG = this.fanAuraGraphics;
     const label = this.fanLabelText;
-    if (!bladesG || !auraG || !label) {
+    if (!auraG || !label) {
       return;
     }
 
@@ -2535,56 +3225,163 @@ export class BedroomScene extends Phaser.Scene {
     const isFast = this.fanState === 'fast';
 
     auraG.clear();
-    bladesG.clear();
+    bladesG?.clear();
 
-    // Soft glow & animated wind streaks when spinning
+    // Soft glow, elliptical orbital spin streaks & animated downward breeze lines when spinning
     if (isSlow || isFast) {
       const glowColor = isFast ? 0xfacc15 : 0x38bdf8;
       const windColor = isFast ? 0x22d3ee : 0x7dd3fc;
-      const pulse = 0.2 + Math.sin(this.sceneElapsedSec * (isFast ? 14 : 6)) * 0.08;
+      const pulse = 0.2 + Math.sin(this.sceneElapsedSec * (isFast ? 14 : 6)) * 0.06;
       auraG.fillStyle(glowColor, pulse);
-      auraG.fillEllipse(0, 2, fan.width + 26, fan.height + 22);
+      auraG.fillEllipse(0, 4, fan.width + 38, fan.height + 26);
+
+      // Hand-drawn elliptical spin motion trails orbiting the blade tips
+      const arcRx = halfW + 6;
+      const arcRy = 18;
+      const arcCount = isFast ? 3 : 2;
+      for (let k = 0; k < arcCount; k += 1) {
+        const baseA = this.fanSpinAngle + k * ((Math.PI * 2) / arcCount);
+        const sweep = isFast ? 1.15 : 0.72;
+        const steps = 10;
+        auraG.lineStyle(isFast ? 3.5 : 2.5, isFast ? 0xfef08a : 0xbae6fd, isFast ? 0.85 : 0.65);
+        auraG.beginPath();
+        for (let s = 0; s <= steps; s += 1) {
+          const a = baseA - (s / steps) * sweep;
+          const ax = Math.cos(a) * arcRx;
+          const ay = 4 + Math.sin(a) * arcRy;
+          if (s === 0) {
+            auraG.moveTo(ax, ay);
+          } else {
+            auraG.lineTo(ax, ay);
+          }
+        }
+        auraG.strokePath();
+      }
 
       const streakCount = isFast ? 5 : 3;
-      auraG.lineStyle(isFast ? 3 : 2, windColor, isFast ? 0.78 : 0.55);
+      auraG.lineStyle(isFast ? 3.5 : 2.5, windColor, isFast ? 0.85 : 0.6);
       for (let i = 0; i < streakCount; i += 1) {
         const sx =
-          -halfW * 0.65 + (i / Math.max(1, streakCount - 1)) * (halfW * 1.3);
+          -halfW * 0.68 + (i / Math.max(1, streakCount - 1)) * (halfW * 1.36);
         const phase = (this.sceneElapsedSec * (isFast ? 5.5 : 2.5) + i * 0.37) % 1;
-        const sy = fan.height * 0.5 + 4 + phase * (isFast ? 34 : 22);
+        const sy = fan.height * 0.5 + 8 + phase * (isFast ? 38 : 24);
         const len = isFast ? 18 : 11;
         auraG.lineBetween(sx, sy, sx + (isFast ? 4 : 2), sy + len);
       }
     }
 
-    // Side-view spinning blades (oscillating horizontal span gives clear 3D spin illusion)
-    const bladeCos = Math.cos(this.fanSpinAngle);
-    const bladeSin = Math.sin(this.fanSpinAngle);
-    const primarySpan = Math.max(18, Math.abs(bladeCos) * (halfW - 8));
-    const secondarySpan = Math.max(12, Math.abs(bladeSin) * (halfW - 18));
+    if (bladesG) {
+      // Stationary Sharpie-marker ceiling canopy & downrod (up to ceiling y = 0)
+      const rodTopY = -fan.y + 4;
+      bladesG.fillStyle(0x94a3b8, 1);
+      bladesG.lineStyle(3.5, 0x111827, 1);
+      // Ceiling mount plate
+      bladesG.fillRoundedRect(-20, rodTopY, 40, 14, 5);
+      bladesG.strokeRoundedRect(-20, rodTopY, 40, 14, 5);
+      // Vertical downrod
+      bladesG.fillRect(-5, rodTopY + 12, 10, Math.max(12, fan.y - 28));
+      bladesG.strokeRect(-5, rodTopY + 12, 10, Math.max(12, fan.y - 28));
 
-    const bladeFill = isFast ? 0xfde047 : isSlow ? 0x7dd3fc : 0xcbd5e1;
-    const bladeStroke = isFast ? 0xa16207 : isSlow ? 0x0284c7 : 0x475569;
+      // Compute all 4 blades in true 3D side-view perspective around the motor hub
+      const bladeRadiusX = halfW + 8;
+      const bladeRadiusY = 15;
+      const hubY = 4;
+      const bladeSpecs: Array<{
+        angle: number;
+        cosA: number;
+        sinA: number;
+      }> = [];
+      for (let i = 0; i < 4; i += 1) {
+        const angle = this.fanSpinAngle + i * (Math.PI * 0.5);
+        bladeSpecs.push({
+          angle,
+          cosA: Math.cos(angle),
+          sinA: Math.sin(angle),
+        });
+      }
 
-    // Back pair of blades (subtle depth)
-    bladesG.fillStyle(bladeStroke, 0.45);
-    bladesG.fillRoundedRect(-secondarySpan, -5, secondarySpan * 2, 10, 5);
+      const drawBlade = (cosA: number, sinA: number): void => {
+        // Depth scale: blades sweeping in front (sinA > 0) look slightly closer & brighter
+        const depth = 0.5 + 0.5 * sinA; // 0 (back) .. 1 (front)
+        const innerR = 13;
+        const outerR = bladeRadiusX;
+        const ix = cosA * innerR;
+        const iy = hubY + sinA * 4;
+        const tx = cosA * outerR;
+        const ty = hubY + sinA * bladeRadiusY;
 
-    // Front spinning blades
-    bladesG.fillStyle(bladeFill, 1);
-    bladesG.lineStyle(2.5, bladeStroke, 1);
-    bladesG.fillRoundedRect(-primarySpan, -6, primarySpan * 2, 12, 6);
-    bladesG.strokeRoundedRect(-primarySpan, -6, primarySpan * 2, 12, 6);
+        // Blade apparent thickness widens when sweeping across front/back face-on
+        const baseHalfH = 5.5 + depth * 2.5;
+        const tipHalfH = 8.5 + depth * 3.5;
+        const dirX = cosA >= 0 ? 1 : -1;
+        const perpX = -sinA * 0.16;
+        const fillHex =
+          depth > 0.62 ? 0xd0925c : depth > 0.35 ? 0xb57743 : 0x8d572c;
 
-    // Center motor housing
-    bladesG.fillStyle(isFast ? 0xf59e0b : isSlow ? 0x0ea5e9 : 0x64748b, 1);
-    bladesG.lineStyle(3, 0x1e293b, 1);
-    bladesG.fillRoundedRect(-22, -12, 44, 24, 10);
-    bladesG.strokeRoundedRect(-22, -12, 44, 24, 10);
+        // Tapered rounded paddle quad
+        const p1x = ix + perpX * baseHalfH;
+        const p1y = iy - baseHalfH;
+        const p2x = tx - dirX * 5 + perpX * tipHalfH;
+        const p2y = ty - tipHalfH;
+        const p3x = tx + dirX * 3;
+        const p3y = ty;
+        const p4x = tx - dirX * 5 - perpX * tipHalfH;
+        const p4y = ty + tipHalfH;
+        const p5x = ix - perpX * baseHalfH;
+        const p5y = iy + baseHalfH;
 
-    // Center accent cap
-    bladesG.fillStyle(0xffffff, 0.85);
-    bladesG.fillCircle(0, 0, 5);
+        bladesG.fillStyle(fillHex, 1);
+        bladesG.beginPath();
+        bladesG.moveTo(p1x, p1y);
+        bladesG.lineTo(p2x, p2y);
+        bladesG.lineTo(p3x, p3y);
+        bladesG.lineTo(p4x, p4y);
+        bladesG.lineTo(p5x, p5y);
+        bladesG.closePath();
+        bladesG.fillPath();
+
+        // Subtle marker wood-grain line down the center of each blade
+        bladesG.lineStyle(1.8, 0x5c3416, 0.55);
+        bladesG.lineBetween(ix, iy, tx - dirX * 8, ty);
+
+        // Super-thick black Sharpie outline
+        bladesG.lineStyle(3.2, 0x111827, 1);
+        bladesG.beginPath();
+        bladesG.moveTo(p1x, p1y);
+        bladesG.lineTo(p2x, p2y);
+        bladesG.lineTo(p3x, p3y);
+        bladesG.lineTo(p4x, p4y);
+        bladesG.lineTo(p5x, p5y);
+        bladesG.closePath();
+        bladesG.strokePath();
+      };
+
+      // 1. Draw back blades (sinA < 0) behind the motor hub
+      const backBlades = bladeSpecs
+        .filter((b) => b.sinA < 0)
+        .sort((a, b) => a.sinA - b.sinA);
+      for (const b of backBlades) {
+        drawBlade(b.cosA, b.sinA);
+      }
+
+      // 2. Draw stationary metallic motor housing & bottom dome cap
+      bladesG.fillStyle(0xcbd5e1, 1);
+      bladesG.lineStyle(3.5, 0x111827, 1);
+      bladesG.fillEllipse(0, hubY, 34, 22);
+      bladesG.strokeEllipse(0, hubY, 34, 22);
+      // Warm light-fixture / finial cap underneath motor
+      bladesG.fillStyle(isFast ? 0xfde047 : isSlow ? 0xbae6fd : 0xfef3c7, 1);
+      bladesG.fillCircle(0, hubY + 10, 8.5);
+      bladesG.strokeCircle(0, hubY + 10, 8.5);
+
+      // 3. Draw front blades (sinA >= 0) sweeping cleanly IN FRONT of the motor hub!
+      const frontBlades = bladeSpecs
+        .filter((b) => b.sinA >= 0)
+        .sort((a, b) => a.sinA - b.sinA);
+      for (const b of frontBlades) {
+        drawBlade(b.cosA, b.sinA);
+      }
+    }
 
     const slowMult = getFanSpeedMultiplier(
       'slow',
@@ -2599,13 +3396,13 @@ export class BedroomScene extends Phaser.Scene {
     const fmt = (m: number) => (Number.isInteger(m) ? `${m}×` : `${m.toFixed(1)}×`);
 
     if (isFast) {
-      label.setText(`🌪️ Fan: ${fmt(fastMult)}`);
+      label.setText(fmt(fastMult));
       label.setStyle({ backgroundColor: '#d97706', color: '#ffffff' });
     } else if (isSlow) {
-      label.setText(`🌀 Fan: ${fmt(slowMult)}`);
+      label.setText(fmt(slowMult));
       label.setStyle({ backgroundColor: '#0284c7', color: '#ffffff' });
     } else {
-      label.setText('🌀 Fan: OFF');
+      label.setText('OFF');
       label.setStyle({ backgroundColor: '#475569', color: '#f8fafc' });
     }
   }
@@ -2624,32 +3421,28 @@ export class BedroomScene extends Phaser.Scene {
 
     g.clear();
 
-    // Wall switch plate
+    const ledColor = isFast ? 0xf59e0b : isSlow ? 0x06b6d4 : 0x94a3b8;
+    if (this.textures.exists('fixture_switch')) {
+      // Crisp glowing state indicator dot on top of the hand-drawn wall switch
+      const dotY = -hh - 6;
+      if (isSlow || isFast) {
+        g.fillStyle(ledColor, 0.38);
+        g.fillCircle(0, dotY, 10);
+      }
+      g.fillStyle(ledColor, 1);
+      g.lineStyle(2.5, 0x111827, 1);
+      g.fillCircle(0, dotY, 5.5);
+      g.strokeCircle(0, dotY, 5.5);
+      return;
+    }
+
+    // Fallback switch plate if texture is unavailable
     g.fillStyle(0xf8fafc, 1);
     g.lineStyle(3, 0x334155, 1);
     g.fillRoundedRect(-hw, -hh, sw.width, sw.height, 8);
     g.strokeRoundedRect(-hw, -hh, sw.width, sw.height, 8);
-
-    // Status LED at top of plate
-    const ledColor = isFast ? 0xf59e0b : isSlow ? 0x06b6d4 : 0x94a3b8;
-    if (isSlow || isFast) {
-      g.fillStyle(ledColor, 0.35);
-      g.fillCircle(0, -hh + 11, 8);
-    }
     g.fillStyle(ledColor, 1);
     g.fillCircle(0, -hh + 11, 4.5);
-
-    // Switch slot
-    g.fillStyle(0x1e293b, 1);
-    g.fillRoundedRect(-5, -6, 10, 26, 4);
-
-    // Toggle lever position (down = OFF, mid = SLOW, up = FAST)
-    const leverTipY = isFast ? -12 : isSlow ? 3 : 18;
-    const leverColor = isFast ? 0xf59e0b : isSlow ? 0x0ea5e9 : 0x64748b;
-    g.lineStyle(5, leverColor, 1);
-    g.lineBetween(0, 7, -10, leverTipY);
-    g.fillStyle(leverColor, 1);
-    g.fillCircle(-10, leverTipY, 5);
   }
 
   private createLitterBox(): void {
@@ -2678,51 +3471,28 @@ export class BedroomScene extends Phaser.Scene {
       .setDepth(DEPTH_ENTITIES + 1);
 
     const stinkG = this.add.graphics();
-    const trayG = this.add.graphics();
-    const hw = box.width * 0.5;
-    const hh = box.height * 0.5;
+    const children: Phaser.GameObjects.GameObject[] = [stinkG];
 
-    // Sandy cat litter interior fill
-    trayG.fillStyle(0xd6c7a1, 1);
-    trayG.fillRoundedRect(-hw + 4, -hh + 2, box.width - 8, box.height - 6, 5);
-    // Tiny speckled litter grains
-    const speckles = [
-      [-28, -4, 0x9ca3af],
-      [-16, 2, 0x78716c],
-      [-4, -6, 0xb49f73],
-      [8, 1, 0x78716c],
-      [20, -5, 0x9ca3af],
-      [30, 3, 0xb49f73],
-      [-22, 6, 0xe7dec6],
-      [14, 6, 0xe7dec6],
-      [0, 3, 0x92400e],
-    ] as const;
-    for (const [sx, sy, color] of speckles) {
-      trayG.fillStyle(color, 0.9);
-      trayG.fillCircle(sx, sy, 2.5);
+    if (this.textures.exists('fixture_litter_box')) {
+      const sprite = this.add.image(0, 0, 'fixture_litter_box');
+      this.scaleImageToWidth(sprite, box.width + 18);
+      // Anchor neatly on the floor line
+      const bottomOffset = box.height * 0.5 - sprite.displayHeight * 0.5;
+      sprite.setY(bottomOffset);
+      children.push(sprite);
+    } else {
+      const trayG = this.add.graphics();
+      const hw = box.width * 0.5;
+      const hh = box.height * 0.5;
+      trayG.fillStyle(0xd6c7a1, 1);
+      trayG.fillRoundedRect(-hw, -hh, box.width, box.height, 6);
+      trayG.lineStyle(3, 0x1e293b, 1);
+      trayG.strokeRoundedRect(-hw, -hh, box.width, box.height, 6);
+      children.push(trayG);
     }
 
-    // Teal/slate plastic pan sides & rim
-    trayG.fillStyle(0x0f766e, 1);
-    trayG.fillRoundedRect(-hw, 2, box.width, hh - 2, 5);
-    trayG.fillStyle(0x14b8a6, 1);
-    trayG.fillRoundedRect(-hw - 3, -hh, box.width + 6, 8, 4);
-    trayG.lineStyle(3, 0x1e293b, 1);
-    trayG.strokeRoundedRect(-hw, -hh, box.width, box.height, 6);
-
-    const label = this.add
-      .text(0, hh + 12, '🚽 Litter Box', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: '#fef3c7',
-        backgroundColor: '#0f766e',
-        padding: { x: 5, y: 1 },
-      })
-      .setOrigin(0.5);
-
-    container.add([stinkG, trayG, label]);
-    container.setSize(box.width + 16, box.height + 24);
+    container.add(children);
+    container.setSize(box.width + 18, box.height + 24);
     container.setInteractive({ useHandCursor: true });
     container.on('pointerup', () => {
       if (!this.didDragAim) {
@@ -2807,39 +3577,64 @@ export class BedroomScene extends Phaser.Scene {
     );
 
     const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES);
-    const g = this.add.graphics();
-    // Soft plush giraffe greybox silhouette
-    g.fillStyle(0xfbbf24, 1);
-    g.fillRoundedRect(-36, -66, 72, 134, 22);
-    g.lineStyle(4, 0xb45309, 1);
-    g.strokeRoundedRect(-36, -66, 72, 134, 22);
-    // Giraffe spots
-    g.fillStyle(0xd97706, 0.75);
-    g.fillCircle(-14, -22, 9);
-    g.fillCircle(16, 4, 11);
-    g.fillCircle(-10, 32, 10);
-    g.fillCircle(14, -36, 7);
+    const children: Phaser.GameObjects.GameObject[] = [];
+    let sprite: Phaser.GameObjects.Image | null = null;
 
-    const icon = this.add
-      .text(0, -16, '🦒', { fontSize: '46px' })
-      .setOrigin(0.5);
-    const label = this.add
-      .text(0, 42, 'GIRAFFE', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#451a03',
-        backgroundColor: '#fef3c7',
-        padding: { x: 5, y: 2 },
-      })
-      .setOrigin(0.5);
+    if (this.textures.exists('giraffe')) {
+      sprite = this.add.image(0, 0, 'giraffe').setOrigin(0.5, 0.5);
+      this.scaleImageToHeight(sprite, GIRAFFE_DISPLAY_HEIGHT_PX);
+      this.giraffeBaseScaleX = sprite.scaleX;
+      this.giraffeBaseScaleY = sprite.scaleY;
+      children.push(sprite);
+    } else {
+      const g = this.add.graphics();
+      g.fillStyle(0xfbbf24, 1);
+      g.fillRoundedRect(-36, -66, 72, 134, 22);
+      g.lineStyle(4, 0xb45309, 1);
+      g.strokeRoundedRect(-36, -66, 72, 134, 22);
+      children.push(g);
+    }
 
-    const hpBar = this.createHpBar(78, -82);
-    container.add([g, icon, label, hpBar.container]);
+    const hpBar = this.createHpBar(78, -90);
+    children.push(hpBar.container);
+    container.add(children);
 
     this.giraffeContainer = container;
+    this.giraffeSprite = sprite;
+    this.giraffePose = 'idle';
+    this.giraffePoseTimer = 0;
     this.giraffeHpBar = hpBar;
     this.updateGiraffeHpBar();
+  }
+
+  private setGiraffePose(pose: GiraffePose): void {
+    this.giraffePose = pose;
+    if (!this.giraffeSprite) {
+      return;
+    }
+    const key =
+      pose === 'kick'
+        ? 'giraffe_kick'
+        : pose === 'hammer'
+          ? 'giraffe_hammer'
+          : 'giraffe';
+    if (this.textures.exists(key)) {
+      this.giraffeSprite.setTexture(key);
+      this.scaleImageToHeight(this.giraffeSprite, GIRAFFE_DISPLAY_HEIGHT_PX);
+      this.giraffeBaseScaleX = this.giraffeSprite.scaleX;
+      this.giraffeBaseScaleY = this.giraffeSprite.scaleY;
+    }
+    if (pose === 'idle') {
+      this.giraffeSprite.setFlipX(false);
+      this.giraffeSprite.setScale(this.giraffeBaseScaleX, this.giraffeBaseScaleY);
+      if (this.giraffeContainer) {
+        this.giraffeContainer.setPosition(
+          this.preset.giraffePos.x,
+          this.preset.giraffePos.y,
+        );
+        this.giraffeContainer.setRotation(0);
+      }
+    }
   }
 
   private createDrClaw(): void {
@@ -2862,34 +3657,27 @@ export class BedroomScene extends Phaser.Scene {
     );
 
     const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES);
-    const g = this.add.graphics();
-    // Villain plush boss silhouette
-    g.fillStyle(0x7c3aed, 1);
-    g.fillRoundedRect(-46, -62, 92, 124, 24);
-    g.lineStyle(4, 0x3b0764, 1);
-    g.strokeRoundedRect(-46, -62, 92, 124, 24);
-    // Villain ears
-    g.fillStyle(0x5b21b6, 1);
-    g.fillTriangle(-36, -54, -18, -80, -6, -58);
-    g.fillTriangle(36, -54, 18, -80, 6, -58);
+    const children: Phaser.GameObjects.GameObject[] = [];
+    let sprite: Phaser.GameObjects.Image | null = null;
 
-    const icon = this.add
-      .text(0, -12, '😼', { fontSize: '48px' })
-      .setOrigin(0.5);
-    const label = this.add
-      .text(0, 40, 'DR. CLAW', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#ffffff',
-        backgroundColor: '#4c1d95',
-        padding: { x: 6, y: 2 },
-      })
-      .setOrigin(0.5);
+    if (this.textures.exists('dr_claw')) {
+      sprite = this.add.image(0, 0, 'dr_claw').setOrigin(0.5, 0.5);
+      this.scaleImageToHeight(sprite, DR_CLAW_DISPLAY_HEIGHT_PX);
+      this.drClawBaseScaleX = sprite.scaleX;
+      this.drClawBaseScaleY = sprite.scaleY;
+      children.push(sprite);
+    } else {
+      const g = this.add.graphics();
+      g.fillStyle(0x7c3aed, 1);
+      g.fillRoundedRect(-46, -62, 92, 124, 24);
+      g.lineStyle(4, 0x3b0764, 1);
+      g.strokeRoundedRect(-46, -62, 92, 124, 24);
+      children.push(g);
+    }
 
-    const hpBar = this.createHpBar(96, -84);
+    const hpBar = this.createHpBar(96, -88);
     const stunBadge = this.add
-      .text(0, -104, '⚡ STUNNED!', {
+      .text(0, -108, '⚡ STUNNED!', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '14px',
         fontStyle: 'bold',
@@ -2900,8 +3688,9 @@ export class BedroomScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setVisible(this.drClawStunnedTurns > 0);
 
-    container.add([g, icon, label, hpBar.container, stunBadge]);
-    container.setSize(width + 16, height + 16);
+    children.push(hpBar.container, stunBadge);
+    container.add(children);
+    container.setSize(width + 20, height + 20);
     container.setInteractive({ useHandCursor: true });
     container.on('pointerup', () => {
       if (!this.didDragAim) {
@@ -2910,9 +3699,80 @@ export class BedroomScene extends Phaser.Scene {
     });
 
     this.drClawContainer = container;
+    this.drClawSprite = sprite;
+    this.drClawPose = 'idle';
+    this.drClawPoseTimer = 0;
     this.drClawHpBar = hpBar;
     this.drClawStunBadge = stunBadge;
     this.updateDrClawHpBar();
+  }
+
+  private setDrClawPose(pose: DrClawPose): void {
+    this.drClawPose = pose;
+    if (!this.drClawSprite) {
+      return;
+    }
+    const key =
+      pose === 'cough'
+        ? 'dr_claw_cough'
+        : pose === 'spit'
+          ? 'dr_claw_spit'
+          : 'dr_claw';
+    if (this.textures.exists(key)) {
+      this.drClawSprite.setTexture(key);
+      this.scaleImageToHeight(this.drClawSprite, DR_CLAW_DISPLAY_HEIGHT_PX);
+      this.drClawBaseScaleX = this.drClawSprite.scaleX;
+      this.drClawBaseScaleY = this.drClawSprite.scaleY;
+    }
+    if (pose === 'idle') {
+      this.drClawSprite.setScale(this.drClawBaseScaleX, this.drClawBaseScaleY);
+      if (this.drClawContainer) {
+        this.drClawContainer.setPosition(
+          this.preset.drClawPos.x,
+          this.preset.drClawPos.y,
+        );
+        this.drClawContainer.setRotation(0);
+      }
+    }
+  }
+
+  private updatePoseTimers(dt: number): void {
+    if (this.giraffePoseTimer > 0 && !this.activeLaunchAnim) {
+      this.giraffePoseTimer = Math.max(0, this.giraffePoseTimer - dt);
+      if (this.giraffeContainer) {
+        const settleT = clamp(1 - this.giraffePoseTimer / 0.16, 0, 1);
+        if (this.giraffePoseTimer < 0.16) {
+          this.giraffeContainer.x = Phaser.Math.Linear(
+            this.giraffeContainer.x,
+            this.preset.giraffePos.x,
+            settleT * 0.45,
+          );
+          this.giraffeContainer.rotation = Phaser.Math.Linear(
+            this.giraffeContainer.rotation,
+            0,
+            settleT * 0.45,
+          );
+        }
+      }
+      if (this.giraffePoseTimer <= 0 && this.giraffePose !== 'idle') {
+        this.setGiraffePose('idle');
+      }
+    }
+
+    if (this.drClawPoseTimer > 0 && !this.hairballPendingFire) {
+      this.drClawPoseTimer = Math.max(0, this.drClawPoseTimer - dt);
+      if (this.drClawContainer && this.drClawPoseTimer < 0.16) {
+        const settleT = clamp(1 - this.drClawPoseTimer / 0.16, 0, 1);
+        this.drClawContainer.x = Phaser.Math.Linear(
+          this.drClawContainer.x,
+          this.preset.drClawPos.x,
+          settleT * 0.45,
+        );
+      }
+      if (this.drClawPoseTimer <= 0 && this.drClawPose !== 'idle') {
+        this.setDrClawPose('idle');
+      }
+    }
   }
 
   private createCompanions(
@@ -2928,7 +3788,7 @@ export class BedroomScene extends Phaser.Scene {
       },
       pinky: {
         x: this.preset.giraffePos.x + 68,
-        y: FLOOR_Y - this.tuning.pinky.heightPx * 0.5 - 4,
+        y: FLOOR_Y - 32,
       },
     };
 
@@ -2941,72 +3801,62 @@ export class BedroomScene extends Phaser.Scene {
         .container(restPos.x, restPos.y)
         .setDepth(DEPTH_ENTITIES + 2);
       const poisonGlow = this.add.graphics();
-      const bodyGraphics = this.add.graphics();
-      this.drawCompanionShape(bodyGraphics, cfg, state.sittingOut);
+      let sprite: Phaser.GameObjects.Image | null = null;
+      let bodyGraphics: Phaser.GameObjects.Graphics | null = null;
 
-      const icon = this.add
-        .text(0, cfg.shape === 'box' ? -4 : -2, cfg.icon, {
-          fontSize: cfg.shape === 'box' ? '28px' : '26px',
-        })
-        .setOrigin(0.5);
+      const children: Phaser.GameObjects.GameObject[] = [poisonGlow];
+      if (this.textures.exists(id)) {
+        sprite = this.add.image(0, 0, id).setOrigin(0.5, 0.5);
+        if (id === 'stinky') {
+          sprite.setDisplaySize(104, 46);
+        } else {
+          this.scaleImageToHeight(sprite, 64);
+        }
+        children.push(sprite);
+      } else {
+        bodyGraphics = this.add.graphics();
+        this.drawCompanionShape(bodyGraphics, cfg, state.sittingOut);
+        children.push(bodyGraphics);
+      }
 
-      const nameText = this.add
-        .text(0, cfg.heightPx * 0.5 + 10, cfg.name.toUpperCase(), {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: '11px',
-          fontStyle: 'bold',
-          color: '#ffffff',
-          backgroundColor: cfg.cssColor,
-          padding: { x: 4, y: 1 },
-        })
-        .setOrigin(0.5);
-
+      const barOffsetY = id === 'pinky' ? -42 : -cfg.heightPx * 0.5 - 16;
       const hpBar = this.createHpBar(
         Math.max(48, cfg.widthPx * 0.72),
-        -cfg.heightPx * 0.5 - 14,
+        barOffsetY,
       );
       const effectiveMaxHp = this.getEffectiveCompanionMaxHp(id);
       this.updateHpBar(hpBar, state.hp, effectiveMaxHp, cfg.colorHex);
 
       const statusTag = this.add
-        .text(0, -cfg.heightPx * 0.5 - 28, '💤 SITTING OUT', {
+        .text(0, barOffsetY - 16, '💤', {
           fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: '11px',
+          fontSize: '18px',
           fontStyle: 'bold',
           color: '#e2e8f0',
-          backgroundColor: '#334155',
-          padding: { x: 4, y: 1 },
+          stroke: '#0f172a',
+          strokeThickness: 4,
         })
         .setOrigin(0.5)
         .setVisible(state.sittingOut);
 
       const poisonBadge = this.add
-        .text(
-          0,
-          -cfg.heightPx * 0.5 - 30,
-          `🤢 Poison (${state.poisonTurnsLeft})`,
-          {
-            fontFamily: 'system-ui, -apple-system, sans-serif',
-            fontSize: '11px',
-            fontStyle: 'bold',
-            color: '#ecfccb',
-            backgroundColor: '#4d7c0f',
-            padding: { x: 5, y: 1 },
-          },
-        )
+        .text(0, barOffsetY - 18, `🤢 Poison (${state.poisonTurnsLeft})`, {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#ecfccb',
+          backgroundColor: '#4d7c0f',
+          padding: { x: 5, y: 1 },
+        })
         .setOrigin(0.5)
         .setVisible(state.poisonTurnsLeft > 0 && !state.sittingOut);
 
-      container.add([
-        poisonGlow,
-        bodyGraphics,
-        icon,
-        nameText,
-        hpBar.container,
-        statusTag,
-        poisonBadge,
-      ]);
-      container.setSize(cfg.widthPx + 14, cfg.heightPx + 14);
+      children.push(hpBar.container, statusTag, poisonBadge);
+      container.add(children);
+      container.setSize(
+        Math.max(cfg.widthPx + 16, id === 'stinky' ? 104 : 64),
+        Math.max(cfg.heightPx + 16, id === 'pinky' ? 66 : 50),
+      );
       container.setInteractive({ useHandCursor: true });
       container.on('pointerup', () => {
         if (this.didDragAim) {
@@ -3023,8 +3873,6 @@ export class BedroomScene extends Phaser.Scene {
         }
       });
 
-      container.setAlpha(state.sittingOut ? 0.55 : 1);
-
       const runtime: CompanionRuntime = {
         id,
         hp: clamp(state.hp, 0, effectiveMaxHp),
@@ -3034,12 +3882,17 @@ export class BedroomScene extends Phaser.Scene {
         poisonedThisTurn: false,
         activeOnField: false,
         hoppingBack: false,
+        pausedForSwipe: false,
+        flightSpinRadPerSec: 0,
         targetId: 'dr_claw',
         arcValue: DEFAULT_ARC_VALUE,
         powerValue: DEFAULT_POWER_VALUE,
         restPos,
         container,
         poisonGlow,
+        sprite,
+        baseSpriteScaleX: sprite?.scaleX ?? 1,
+        baseSpriteScaleY: sprite?.scaleY ?? 1,
         bodyGraphics,
         hpBar,
         statusTag,
@@ -3055,20 +3908,71 @@ export class BedroomScene extends Phaser.Scene {
     }
   }
 
+  private setCompanionVisualMode(
+    comp: CompanionRuntime,
+    mode: boolean | 'rest' | 'curl' | 'ball',
+  ): void {
+    if (!comp.sprite) {
+      return;
+    }
+    const resolvedMode: 'rest' | 'curl' | 'ball' =
+      typeof mode === 'boolean' ? (mode ? 'ball' : 'rest') : mode;
+
+    if (comp.id === 'stinky') {
+      if (this.textures.exists('stinky')) {
+        comp.sprite.setTexture('stinky').setDisplaySize(104, 46);
+        comp.baseSpriteScaleX = comp.sprite.scaleX;
+        comp.baseSpriteScaleY = comp.sprite.scaleY;
+      }
+      if (resolvedMode === 'rest') {
+        comp.sprite.setRotation(0);
+      }
+      return;
+    }
+
+    // Pinky swaps cleanly between sitting plush ('pinky'), curling ('pinky_curl'), and rolled ball ('pinky_ball')!
+    if (resolvedMode === 'ball' && this.textures.exists('pinky_ball')) {
+      comp.sprite.setTexture('pinky_ball').setDisplaySize(54, 54);
+    } else if (resolvedMode === 'curl' && this.textures.exists('pinky_curl')) {
+      comp.sprite.setTexture('pinky_curl');
+      this.scaleImageToHeight(comp.sprite, PINKY_CURL_DISPLAY_HEIGHT_PX);
+    } else if (this.textures.exists('pinky')) {
+      comp.sprite.setTexture('pinky');
+      this.scaleImageToHeight(comp.sprite, 64);
+      comp.sprite.setRotation(0);
+    }
+    comp.baseSpriteScaleX = comp.sprite.scaleX;
+    comp.baseSpriteScaleY = comp.sprite.scaleY;
+  }
+
   private updateCompanionPoisonVisuals(comp: CompanionRuntime): void {
     const cfg = this.getCompanionConfig(comp.id);
     comp.poisonGlow.clear();
+    comp.container.setAlpha(comp.sittingOut ? 0.55 : 1);
+    comp.statusTag.setVisible(comp.sittingOut);
 
-    if (comp.poisonTurnsLeft > 0 && !comp.sittingOut) {
+    if (comp.bodyGraphics) {
+      this.drawCompanionShape(comp.bodyGraphics, cfg, comp.sittingOut);
+    }
+
+    if (comp.sittingOut) {
+      comp.sprite?.setTint(0x94a3b8);
+      comp.poisonBadge.setVisible(false);
+      return;
+    }
+
+    if (comp.poisonTurnsLeft > 0) {
       const rx = cfg.widthPx * 0.5 + 8;
       const ry = cfg.heightPx * 0.5 + 8;
       comp.poisonGlow.fillStyle(0x84cc16, 0.28);
       comp.poisonGlow.fillEllipse(0, 0, rx * 2, ry * 2);
       comp.poisonGlow.lineStyle(3, 0xa855f7, 0.78);
       comp.poisonGlow.strokeEllipse(0, 0, rx * 2, ry * 2);
+      comp.sprite?.setTint(0xbef264);
       comp.poisonBadge.setText(`🤢 Poison (${comp.poisonTurnsLeft})`);
       comp.poisonBadge.setVisible(true);
     } else {
+      comp.sprite?.clearTint();
       comp.poisonBadge.setVisible(false);
     }
   }
@@ -3106,6 +4010,54 @@ export class BedroomScene extends Phaser.Scene {
     }
   }
 
+  private getPropTextureKey(def: RoomPropDef): string {
+    switch (def.material) {
+      case 'wood':
+        return 'prop_wood';
+      case 'pillow':
+        return 'prop_pillow';
+      case 'rubber':
+        return 'prop_rubber';
+      case 'heavy_box':
+        return 'prop_heavy_box';
+      case 'plastic':
+        return 'prop_plastic';
+      case 'lamp':
+        return 'prop_lamp';
+      case 'breakable':
+        if (
+          def.label.toLowerCase().includes('gift') ||
+          (def.powerUpDrop !== undefined &&
+            def.powerUpDrop !== 'revive' &&
+            def.powerUpDrop !== 'heal')
+        ) {
+          return 'prop_gift_box';
+        }
+        if (def.powerUpDrop === 'heal') {
+          return 'prop_heart_jar';
+        }
+        return 'prop_breakable';
+    }
+  }
+
+  private scaleImageToHeight(
+    img: Phaser.GameObjects.Image,
+    targetHeight: number,
+  ): void {
+    const natW = Math.max(1, img.width);
+    const natH = Math.max(1, img.height);
+    img.setDisplaySize((targetHeight * natW) / natH, targetHeight);
+  }
+
+  private scaleImageToWidth(
+    img: Phaser.GameObjects.Image,
+    targetWidth: number,
+  ): void {
+    const natW = Math.max(1, img.width);
+    const natH = Math.max(1, img.height);
+    img.setDisplaySize(targetWidth, (targetWidth * natH) / natW);
+  }
+
   private createRoomProps(): void {
     const pw = this.physicsWorld;
     if (!pw) {
@@ -3140,66 +4092,51 @@ export class BedroomScene extends Phaser.Scene {
       const container = this.add
         .container(def.x, def.y)
         .setDepth(DEPTH_ENTITIES);
-      const isGiftDrop =
-        def.material === 'breakable' &&
-        (isPersistentUpgradeId(def.powerUpDrop) ||
-          isConsumableItemId(def.powerUpDrop));
-      const g = this.add.graphics();
-      g.fillStyle(isGiftDrop ? 0xfef08a : mat.colorHex, 1);
-      g.lineStyle(3, isGiftDrop ? 0xca8a04 : mat.strokeHex, 1);
+      const texKey = this.getPropTextureKey(def);
 
-      if (mat.shape === 'circle') {
-        const r = def.width * 0.5;
-        g.fillCircle(0, 0, r);
-        g.strokeCircle(0, 0, r);
-        // Gloss highlight
-        g.fillStyle(0xffffff, 0.35);
-        g.fillCircle(-r * 0.3, -r * 0.3, r * 0.25);
-      } else {
-        g.fillRoundedRect(
-          -def.width * 0.5,
-          -def.height * 0.5,
-          def.width,
-          def.height,
-          def.material === 'pillow' ? 16 : 8,
-        );
-        g.strokeRoundedRect(
-          -def.width * 0.5,
-          -def.height * 0.5,
-          def.width,
-          def.height,
-          def.material === 'pillow' ? 16 : 8,
-        );
-      }
-
-      const iconSize = Math.min(def.width, def.height) >= 48 ? '24px' : '18px';
-      const icon = this.add
-        .text(0, 0, isGiftDrop ? '🎁' : mat.icon, { fontSize: iconSize })
-        .setOrigin(0.5);
-
-      const children: Phaser.GameObjects.GameObject[] = [g, icon];
-
-      if (def.material === 'lamp' || def.material === 'breakable') {
-        let tagText = '❤️';
-        if (def.material === 'lamp') {
-          tagText = '⚡';
-        } else if (def.powerUpDrop === 'revive') {
-          tagText = '✨';
-        } else if (isPersistentUpgradeId(def.powerUpDrop)) {
-          tagText = UPGRADE_BY_ID[def.powerUpDrop].icon;
-        } else if (isConsumableItemId(def.powerUpDrop)) {
-          tagText = CONSUMABLE_BY_ID[def.powerUpDrop].icon;
+      if (this.textures.exists(texKey)) {
+        const sprite = this.add.image(0, 0, texKey).setOrigin(0.5, 0.5);
+        if (def.material === 'lamp' || def.material === 'breakable') {
+          // Preserve neat hand-drawn proportions for Lamp, Piggy Bank, Heart Jar, Gift Box
+          const natW = Math.max(1, sprite.width);
+          const natH = Math.max(1, sprite.height);
+          const fitScale = Math.min(
+            (def.width + 10) / natW,
+            (def.height + 10) / natH,
+          );
+          sprite.setDisplaySize(natW * fitScale, natH * fitScale);
+        } else {
+          sprite.setDisplaySize(def.width + 6, def.height + 6);
         }
-        const badge = this.add
-          .text(def.width * 0.36, -def.height * 0.36, tagText, {
-            fontSize: '14px',
-          })
-          .setOrigin(0.5);
-        children.push(badge);
+        container.add(sprite);
+      } else {
+        const g = this.add.graphics();
+        g.fillStyle(mat.colorHex, 1);
+        g.lineStyle(3, mat.strokeHex, 1);
+        if (mat.shape === 'circle') {
+          const r = def.width * 0.5;
+          g.fillCircle(0, 0, r);
+          g.strokeCircle(0, 0, r);
+        } else {
+          g.fillRoundedRect(
+            -def.width * 0.5,
+            -def.height * 0.5,
+            def.width,
+            def.height,
+            8,
+          );
+          g.strokeRoundedRect(
+            -def.width * 0.5,
+            -def.height * 0.5,
+            def.width,
+            def.height,
+            8,
+          );
+        }
+        container.add(g);
       }
 
-      container.add(children);
-      container.setSize(Math.max(36, def.width + 8), Math.max(36, def.height + 8));
+      container.setSize(Math.max(36, def.width + 10), Math.max(36, def.height + 10));
       container.setInteractive({ useHandCursor: true });
       container.on('pointerup', () => {
         if (!this.didDragAim) {
@@ -3237,8 +4174,334 @@ export class BedroomScene extends Phaser.Scene {
       return;
     }
 
-    this.launchCompanionBody(comp);
-    this.advanceLaunchQueueState();
+    this.startCompanionLaunchAnimation(comp);
+  }
+
+  private startCompanionLaunchAnimation(comp: CompanionRuntime): void {
+    const cfg = this.getCompanionConfig(comp.id);
+    this.actionFxGraphics?.clear();
+    this.giraffePoseTimer = 0;
+    if (this.giraffeSprite) {
+      this.giraffeSprite.setFlipX(false);
+    }
+
+    this.activeLaunchAnim = {
+      kind: comp.id === 'pinky' ? 'pinky_kick' : 'stinky_hammer',
+      compId: comp.id,
+      elapsed: 0,
+      startPos: { x: comp.container.x, y: comp.container.y },
+      released: false,
+      kickTriggered: false,
+      curled: false,
+      balled: false,
+      spinSwooshCount: 0,
+    };
+
+    this.statusIcon = cfg.icon;
+    this.statusBanner =
+      comp.id === 'pinky'
+        ? 'Pinky curling up for Giraffe Kick!'
+        : 'Giraffe spinning Stinky Hammer Throw!';
+    comp.hpBar.container.setVisible(false);
+
+    if (comp.id === 'stinky') {
+      this.setGiraffePose('hammer');
+    } else {
+      this.setGiraffePose('idle');
+    }
+  }
+
+  private updateCompanionLaunchAnimation(dt: number): void {
+    const anim = this.activeLaunchAnim;
+    if (!anim) {
+      return;
+    }
+
+    const comp = this.companions.get(anim.compId);
+    if (!comp || comp.sittingOut) {
+      this.activeLaunchAnim = null;
+      this.actionFxGraphics?.clear();
+      this.setGiraffePose('idle');
+      this.advanceLaunchQueueState();
+      return;
+    }
+
+    anim.elapsed += dt;
+    const t = anim.elapsed;
+    const giraffePos = this.preset.giraffePos;
+    const origin = this.getLaunchOrigin();
+
+    if (anim.kind === 'pinky_kick') {
+      const kickSpotX = giraffePos.x + 54;
+      const kickSpotY = FLOOR_Y - 30;
+
+      // Phase A (0.00s -> 0.22s): Hop & Curl into ball
+      if (t < PINKY_KICK_PHASE_A_SEC) {
+        const p = clamp(t / PINKY_KICK_PHASE_A_SEC, 0, 1);
+        const hopX = Phaser.Math.Linear(anim.startPos.x, kickSpotX, p);
+        const hopY =
+          Phaser.Math.Linear(anim.startPos.y, kickSpotY, p) -
+          Math.sin(p * Math.PI) * 52;
+        comp.container.setPosition(hopX, hopY);
+
+        if (t >= 0.06 && !anim.curled) {
+          anim.curled = true;
+          this.setCompanionVisualMode(comp, 'curl');
+        }
+        if (anim.curled) {
+          const curlP = clamp((t - 0.06) / (PINKY_KICK_PHASE_A_SEC - 0.06), 0, 1);
+          comp.container.setRotation(curlP * 2.4);
+          if (comp.sprite) {
+            const sq = Math.sin(curlP * Math.PI);
+            comp.sprite.setScale(
+              comp.baseSpriteScaleX * (1 - 0.1 * sq),
+              comp.baseSpriteScaleY * (1 + 0.12 * sq),
+            );
+          }
+        }
+        if (this.giraffeContainer) {
+          this.giraffeContainer.setPosition(giraffePos.x - 4 * p, giraffePos.y);
+          this.giraffeContainer.setRotation(-0.14 * p);
+        }
+        return;
+      }
+
+      // Phase B (0.22s -> 0.44s): Tight Ball Ready spinning in front of Giraffe's foot
+      if (t < PINKY_KICK_PHASE_B_SEC) {
+        const p = clamp(
+          (t - PINKY_KICK_PHASE_A_SEC) /
+            (PINKY_KICK_PHASE_B_SEC - PINKY_KICK_PHASE_A_SEC),
+          0,
+          1,
+        );
+        if (!anim.balled) {
+          anim.balled = true;
+          this.setCompanionVisualMode(comp, 'ball');
+          comp.container.setRotation(0);
+        }
+        const bouncePulse = Math.sin(p * Math.PI * 3);
+        comp.container.setPosition(kickSpotX, kickSpotY - Math.abs(bouncePulse) * 4);
+        if (comp.sprite) {
+          comp.sprite.rotation += 16 * dt;
+          comp.sprite.setScale(
+            comp.baseSpriteScaleX * (1 + bouncePulse * 0.08),
+            comp.baseSpriteScaleY * (1 - bouncePulse * 0.08),
+          );
+        }
+        if (this.giraffeContainer) {
+          this.giraffeContainer.setPosition(
+            giraffePos.x - 4 - 4 * p,
+            giraffePos.y,
+          );
+          this.giraffeContainer.setRotation(Phaser.Math.Linear(-0.14, -0.2, p));
+        }
+        return;
+      }
+
+      // Phase C (0.44s -> 0.48s release): THE SOCCER KICK!
+      if (!anim.kickTriggered) {
+        anim.kickTriggered = true;
+        this.setGiraffePose('kick');
+        if (this.giraffeContainer) {
+          this.giraffeContainer.setPosition(giraffePos.x + 12, giraffePos.y);
+          this.giraffeContainer.setRotation(0.06);
+        }
+        this.spawnKickImpactBurst(kickSpotX + 4, kickSpotY - 4);
+        this.sfx.playLaunch('pinky');
+        this.triggerSlowMo(0.45, 0.28, 0.2);
+      }
+
+      // Brief impact compression before ball rockets out at 0.48s
+      const kickP = clamp(
+        (t - PINKY_KICK_PHASE_B_SEC) /
+          Math.max(0.01, PINKY_KICK_RELEASE_SEC - PINKY_KICK_PHASE_B_SEC),
+        0,
+        1,
+      );
+      comp.container.setPosition(
+        Phaser.Math.Linear(kickSpotX, origin.x, kickP),
+        Phaser.Math.Linear(kickSpotY, origin.y, kickP),
+      );
+      if (comp.sprite) {
+        comp.sprite.setScale(
+          comp.baseSpriteScaleX * 1.18,
+          comp.baseSpriteScaleY * 0.84,
+        );
+      }
+
+      if (t >= PINKY_KICK_RELEASE_SEC) {
+        if (comp.sprite) {
+          comp.sprite.setScale(comp.baseSpriteScaleX, comp.baseSpriteScaleY);
+        }
+        this.launchCompanionBody(comp, {
+          skipLaunchSfx: true,
+          initialSpinRadPerSec: PINKY_FLIGHT_SPIN_RAD_PER_SEC,
+        });
+        this.giraffePoseTimer = GIRAFFE_KICK_HOLD_SEC;
+        this.activeLaunchAnim = null;
+        this.advanceLaunchQueueState();
+        this.emitSnapshot();
+      }
+      return;
+    }
+
+    // Stinky Hammer Throw (~0.84s)
+    const pivotX = giraffePos.x;
+    const pivotY = giraffePos.y - 6;
+    const startTheta = Math.PI; // Stinky rests to Giraffe's left, tail pointing inward!
+
+    // Phase A (0.00s -> 0.16s): Grab Tail!
+    if (t < STINKY_HAMMER_GRAB_SEC) {
+      const p = clamp(t / STINKY_HAMMER_GRAB_SEC, 0, 1);
+      const gripX = pivotX + Math.cos(startTheta) * STINKY_HAMMER_ORBIT_RADIUS_PX;
+      const gripY = pivotY + Math.sin(startTheta) * STINKY_HAMMER_ORBIT_RADIUS_PX;
+      comp.container.setPosition(
+        Phaser.Math.Linear(anim.startPos.x, gripX, p),
+        Phaser.Math.Linear(anim.startPos.y, gripY, p),
+      );
+      comp.container.setRotation(Phaser.Math.Linear(0, startTheta, p));
+      if (this.giraffeSprite) {
+        this.giraffeSprite.setFlipX(true);
+      }
+      if (this.giraffeContainer) {
+        this.giraffeContainer.setPosition(giraffePos.x, giraffePos.y);
+        this.giraffeContainer.setRotation(0.12 * p);
+      }
+      return;
+    }
+
+    // Phase B (0.16s -> 0.78s): 2.5 accelerating hammer-throw revolutions!
+    if (t < STINKY_HAMMER_SPIN_END_SEC) {
+      const spinProgress = clamp(
+        (t - STINKY_HAMMER_GRAB_SEC) /
+          (STINKY_HAMMER_SPIN_END_SEC - STINKY_HAMMER_GRAB_SEC),
+        0,
+        1,
+      );
+      const eased = Math.pow(spinProgress, 1.55);
+      const totalRad = STINKY_HAMMER_REVOLUTIONS * Math.PI * 2;
+      const theta = startTheta + eased * totalRad;
+
+      const orbitX = pivotX + Math.cos(theta) * STINKY_HAMMER_ORBIT_RADIUS_PX;
+      const orbitY = pivotY + Math.sin(theta) * STINKY_HAMMER_ORBIT_RADIUS_PX;
+      comp.container.setPosition(orbitX, orbitY);
+      comp.container.setRotation(theta);
+
+      if (this.giraffeSprite) {
+        this.giraffeSprite.setFlipX(Math.cos(theta) < 0);
+      }
+      if (this.giraffeContainer) {
+        this.giraffeContainer.setPosition(giraffePos.x, giraffePos.y);
+        this.giraffeContainer.setRotation(Math.cos(theta) * -0.14);
+      }
+
+      this.drawHammerSpinArcs(pivotX, pivotY, theta, spinProgress);
+
+      const swooshStage = Math.floor(eased * STINKY_HAMMER_REVOLUTIONS);
+      if (swooshStage >= anim.spinSwooshCount && anim.spinSwooshCount < 3) {
+        anim.spinSwooshCount += 1;
+        this.sfx.playHammerSpin();
+      }
+      return;
+    }
+
+    // Phase C (0.78s -> 0.84s): Release lunge!
+    const relP = clamp(
+      (t - STINKY_HAMMER_SPIN_END_SEC) /
+        Math.max(0.01, STINKY_HAMMER_RELEASE_SEC - STINKY_HAMMER_SPIN_END_SEC),
+      0,
+      1,
+    );
+    this.actionFxGraphics?.clear();
+    if (this.giraffeSprite) {
+      this.giraffeSprite.setFlipX(false);
+    }
+    if (this.giraffeContainer) {
+      this.giraffeContainer.setPosition(
+        giraffePos.x + 10 * relP,
+        giraffePos.y,
+      );
+      this.giraffeContainer.setRotation(0.1 * relP);
+    }
+    const endOrbitX = pivotX + STINKY_HAMMER_ORBIT_RADIUS_PX;
+    comp.container.setPosition(
+      Phaser.Math.Linear(endOrbitX, origin.x, relP),
+      Phaser.Math.Linear(pivotY, origin.y, relP),
+    );
+    comp.container.setRotation(relP * 0.45);
+
+    if (t >= STINKY_HAMMER_RELEASE_SEC) {
+      this.launchCompanionBody(comp, {
+        initialSpinRadPerSec: STINKY_FLIGHT_SPIN_RAD_PER_SEC,
+      });
+      this.giraffePoseTimer = GIRAFFE_HAMMER_HOLD_SEC;
+      this.activeLaunchAnim = null;
+      this.advanceLaunchQueueState();
+      this.emitSnapshot();
+    }
+  }
+
+  private drawHammerSpinArcs(
+    cx: number,
+    cy: number,
+    theta: number,
+    intensity: number,
+  ): void {
+    const g = this.actionFxGraphics;
+    if (!g) {
+      return;
+    }
+    g.clear();
+    const alpha = 0.45 + intensity * 0.45;
+    const sweep = 1.35 + intensity * 0.85;
+    const radii = [STINKY_HAMMER_ORBIT_RADIUS_PX + 14, STINKY_HAMMER_ORBIT_RADIUS_PX + 28];
+
+    radii.forEach((radius, idx) => {
+      const startA = theta - sweep - idx * 0.35;
+      const endA = theta - 0.12 - idx * 0.2;
+      // Bold hand-drawn Sharpie black outline arc + bright comic highlight arc
+      g.lineStyle(idx === 0 ? 7 : 4.5, 0x111827, alpha * 0.9);
+      g.beginPath();
+      g.arc(cx, cy, radius, startA, endA, false);
+      g.strokePath();
+
+      g.lineStyle(idx === 0 ? 3.5 : 2, idx === 0 ? 0x4ade80 : 0xfef08a, alpha);
+      g.beginPath();
+      g.arc(cx, cy, radius, startA + 0.08, endA - 0.05, false);
+      g.strokePath();
+    });
+  }
+
+  private spawnKickImpactBurst(x: number, y: number): void {
+    const g = this.add.graphics().setPosition(x, y).setDepth(DEPTH_EFFECTS_FRONT + 2);
+    const spokeAngles = [-1.15, -0.65, -0.18, 0.25, 0.72, 1.15];
+    for (const [idx, angle] of spokeAngles.entries()) {
+      const innerR = 12;
+      const outerR = idx % 2 === 0 ? 44 : 32;
+      const ix = Math.cos(angle) * innerR;
+      const iy = Math.sin(angle) * innerR;
+      const ox = Math.cos(angle) * outerR;
+      const oy = Math.sin(angle) * outerR;
+      g.lineStyle(7, 0x111827, 0.95);
+      g.lineBetween(ix, iy, ox, oy);
+      g.lineStyle(3.2, idx % 2 === 0 ? 0xfef08a : 0xffffff, 1);
+      g.lineBetween(ix, iy, ox, oy);
+    }
+    g.fillStyle(0xfef08a, 0.88);
+    g.fillCircle(0, 0, 11);
+    g.lineStyle(3.5, 0x111827, 1);
+    g.strokeCircle(0, 0, 11);
+    g.setScale(0.5);
+
+    this.tweens.add({
+      targets: g,
+      scaleX: 1.45,
+      scaleY: 1.45,
+      alpha: 0,
+      duration: 240,
+      ease: 'Cubic.easeOut',
+      onComplete: () => g.destroy(),
+    });
   }
 
   private advanceLaunchQueueState(): void {
@@ -3272,7 +4535,10 @@ export class BedroomScene extends Phaser.Scene {
     }
   }
 
-  private launchCompanionBody(comp: CompanionRuntime): void {
+  private launchCompanionBody(
+    comp: CompanionRuntime,
+    opts?: { skipLaunchSfx?: boolean; initialSpinRadPerSec?: number },
+  ): void {
     const pw = this.physicsWorld;
     if (!pw) {
       return;
@@ -3327,20 +4593,33 @@ export class BedroomScene extends Phaser.Scene {
 
     comp.activeOnField = true;
     comp.hoppingBack = false;
+    comp.pausedForSwipe = false;
+    comp.flightSpinRadPerSec = opts?.initialSpinRadPerSec ?? 0;
     comp.lastBounceAtSec = -10;
     comp.lastHitEnemyAtSec.clear();
+    if (comp.id === 'pinky') {
+      this.setCompanionVisualMode(comp, 'ball');
+    }
     comp.container.setPosition(origin.x, origin.y);
     comp.container.setRotation(0);
+    comp.hpBar.container.setVisible(true);
 
     this.statusIcon = cfg.icon;
     this.statusBanner = `${cfg.name} ${cfg.launchVerb}!`;
-    this.sfx.playLaunch(comp.id);
+    if (!opts?.skipLaunchSfx) {
+      this.sfx.playLaunch(comp.id);
+    }
     this.pushLog(`${cfg.icon} ${cfg.name} launched (${cfg.launchVerb})!`);
-    this.spawnFloatingText(origin.x, origin.y - 34, `${cfg.icon} ${cfg.launchVerb}!`, cfg.cssColor);
+    this.spawnFloatingText(origin.x + 28, origin.y - 72, `${cfg.icon} ${cfg.launchVerb}!`, cfg.cssColor);
   }
 
   private updateLaunchingPhase(dt: number): void {
     if (this.checkAndApplyBattleOutcome()) {
+      return;
+    }
+
+    if (this.activeLaunchAnim) {
+      this.updateCompanionLaunchAnimation(dt);
       return;
     }
 
@@ -3583,6 +4862,9 @@ export class BedroomScene extends Phaser.Scene {
     this.enemyTurnElapsed = 0;
     this.hairballPendingFire = false;
     this.hairballWindupLeft = 0;
+    this.hairballCoughStage = 0;
+    this.drClawPoseTimer = 0;
+    this.setDrClawPose('idle');
     this.fanBoostByBodyId.clear();
     this.statusIcon = '😼';
     this.statusBanner = "Dr. Claw's Turn! Toys hopping back!";
@@ -3597,17 +4879,37 @@ export class BedroomScene extends Phaser.Scene {
       }
       if (comp.activeOnField && !comp.sittingOut) {
         comp.hoppingBack = true;
+        comp.pausedForSwipe = false;
+        comp.flightSpinRadPerSec = 0;
         comp.hopProgress = 0;
         comp.hopStart = { x: comp.container.x, y: comp.container.y };
+        if (comp.sprite) {
+          comp.sprite.setRotation(0);
+          comp.sprite.setScale(comp.baseSpriteScaleX, comp.baseSpriteScaleY);
+        }
         this.physicsWorld?.setBodyVelocityScreen(comp.id, 0, 0);
         this.physicsWorld?.setBodyGravityScale(comp.id, 0);
       }
     }
 
     // 2. Existing kittens hop: BFF Kittens hop RIGHT toward Dr. Claw, Enemy Kittens hop LEFT toward Giraffe!
+    // Desk underside is 122px tall and open, so kittens naturally walk/hop cleanly underneath on FLOOR_Y.
+    const floorBaseY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 2;
+
     for (const kitten of this.kittens.values()) {
       if (kitten.removed || kitten.befriending) {
         continue;
+      }
+      if (kitten.guardJumping) {
+        kitten.guardJumping = false;
+        kitten.guardJumpTimeLeft = 0;
+        if (!kitten.isBff && !kitten.swiping && kitten.sprite && this.textures.exists('kitten')) {
+          kitten.sprite.setTexture('kitten');
+          this.scaleImageToHeight(kitten.sprite, KITTEN_DISPLAY_HEIGHT_PX);
+          kitten.baseSpriteScaleX = kitten.sprite.scaleX;
+          kitten.baseSpriteScaleY = kitten.sprite.scaleY;
+          kitten.sprite.setFlipX(false);
+        }
       }
       if (kitten.isBff) {
         kitten.highFivedThisTurn = false;
@@ -3635,8 +4937,9 @@ export class BedroomScene extends Phaser.Scene {
         );
         kitten.hopping = true;
         kitten.hopStartX = kitten.container.x;
+        kitten.hopStartY = kitten.container.y;
         kitten.hopTargetX = bffHop.nextX;
-        kitten.hopBaseY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 2;
+        kitten.hopBaseY = floorBaseY;
         kitten.hopProgress = 0;
         kitten.hopReachesGiraffe = false;
         kitten.hopReachesBoss = bffHop.reachedBoss;
@@ -3651,8 +4954,9 @@ export class BedroomScene extends Phaser.Scene {
         );
         kitten.hopping = true;
         kitten.hopStartX = kitten.container.x;
+        kitten.hopStartY = kitten.container.y;
         kitten.hopTargetX = hop.nextX;
-        kitten.hopBaseY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 2;
+        kitten.hopBaseY = floorBaseY;
         kitten.hopProgress = 0;
         kitten.hopReachesGiraffe = hop.reachedGiraffe;
         kitten.hopReachesBoss = false;
@@ -3735,20 +5039,30 @@ export class BedroomScene extends Phaser.Scene {
     );
 
     const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES + 1);
-    const bodyGraphics = this.add.graphics();
-    this.drawKittenShape(bodyGraphics, false);
+    let sprite: Phaser.GameObjects.Image | null = null;
+    let bodyGraphics: Phaser.GameObjects.Graphics | null = null;
+    const children: Phaser.GameObjects.GameObject[] = [];
 
-    const icon = this.add.text(0, 0, '🐱', { fontSize: '24px' }).setOrigin(0.5);
-    const hpBar = this.createHpBar(40, -KITTEN_HEIGHT_PX * 0.5 - 12);
+    if (this.textures.exists('kitten')) {
+      sprite = this.add.image(0, 0, 'kitten').setOrigin(0.5, 0.5);
+      this.scaleImageToHeight(sprite, KITTEN_DISPLAY_HEIGHT_PX);
+      children.push(sprite);
+    } else {
+      bodyGraphics = this.add.graphics();
+      this.drawKittenShape(bodyGraphics, false);
+      children.push(bodyGraphics);
+    }
+
+    const hpBar = this.createHpBar(40, -32);
     this.updateHpBar(hpBar, this.tuning.kittenMaxHp, this.tuning.kittenMaxHp, 0xf97316);
 
     const stunText = this.add
-      .text(0, -KITTEN_HEIGHT_PX * 0.5 - 26, '⚡', { fontSize: '15px' })
+      .text(0, -46, '⚡', { fontSize: '15px' })
       .setOrigin(0.5)
       .setVisible(false);
 
     const bffBadge = this.add
-      .text(0, -KITTEN_HEIGHT_PX * 0.5 - 28, '💖 BFF', {
+      .text(0, -48, '💖 BFF', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '11px',
         fontStyle: 'bold',
@@ -3759,8 +5073,9 @@ export class BedroomScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setVisible(false);
 
-    container.add([bodyGraphics, icon, hpBar.container, stunText, bffBadge]);
-    container.setSize(KITTEN_WIDTH_PX + 12, KITTEN_HEIGHT_PX + 12);
+    children.push(hpBar.container, stunText, bffBadge);
+    container.add(children);
+    container.setSize(KITTEN_WIDTH_PX + 14, KITTEN_HEIGHT_PX + 14);
     container.setInteractive({ useHandCursor: true });
     container.on('pointerup', () => {
       if (!this.didDragAim) {
@@ -3782,18 +5097,31 @@ export class BedroomScene extends Phaser.Scene {
       isBff: false,
       befriending: false,
       highFivedThisTurn: false,
+      swiping: false,
+      swipeElapsed: 0,
+      swipeDefender: null,
+      swipeHitApplied: false,
+      swipeStartPos: { x, y },
+      swipeTargetPos: { x, y },
       container,
+      sprite,
+      baseSpriteScaleX: sprite?.scaleX ?? 1,
+      baseSpriteScaleY: sprite?.scaleY ?? 1,
       bodyGraphics,
       hpBar,
       stunText,
       bffBadge,
       hopping: false,
       hopStartX: x,
+      hopStartY: y,
       hopTargetX: x,
       hopBaseY: y,
       hopProgress: 0,
       hopReachesGiraffe: false,
       hopReachesBoss: false,
+      guardJumpedThisTurn: false,
+      guardJumping: false,
+      guardJumpTimeLeft: 0,
     });
 
     // Cute entrance pop
@@ -3838,8 +5166,8 @@ export class BedroomScene extends Phaser.Scene {
       return;
     }
 
-    const startX = this.preset.drClawPos.x - 56;
-    const startY = this.preset.drClawPos.y - 18;
+    const startX = this.preset.drClawPos.x + DR_CLAW_MOUTH_OFFSET_X;
+    const startY = this.preset.drClawPos.y + DR_CLAW_MOUTH_OFFSET_Y;
     const aimPoint = this.pickHairballAimPoint();
     const dx = aimPoint.x - startX;
     const dy = aimPoint.y - startY;
@@ -3870,13 +5198,20 @@ export class BedroomScene extends Phaser.Scene {
     pw.setBodyVelocityScreen(id, vx, vy);
 
     const container = this.add.container(startX, startY).setDepth(DEPTH_ENTITIES + 3);
-    const g = this.add.graphics();
-    g.fillStyle(0x6b21a8, 1);
-    g.fillCircle(0, 0, HAIRBALL_RADIUS_PX);
-    g.lineStyle(3, 0xd8b4fe, 1);
-    g.strokeCircle(0, 0, HAIRBALL_RADIUS_PX);
-    const icon = this.add.text(0, 0, '🟣', { fontSize: '20px' }).setOrigin(0.5);
-    container.add([g, icon]);
+    if (this.textures.exists('hairball')) {
+      const sprite = this.add
+        .image(0, 0, 'hairball')
+        .setDisplaySize(44, 44)
+        .setOrigin(0.5, 0.5);
+      container.add(sprite);
+    } else {
+      const g = this.add.graphics();
+      g.fillStyle(0x6b21a8, 1);
+      g.fillCircle(0, 0, HAIRBALL_RADIUS_PX);
+      g.lineStyle(3, 0xd8b4fe, 1);
+      g.strokeCircle(0, 0, HAIRBALL_RADIUS_PX);
+      container.add(g);
+    }
 
     this.activeHairball = {
       id,
@@ -3898,19 +5233,96 @@ export class BedroomScene extends Phaser.Scene {
     return { x: this.preset.giraffePos.x, y: this.preset.giraffePos.y + 8 };
   }
 
-  private updateEnemyTurnPhase(dt: number): void {
+  private updateEnemyTurnPhase(dt: number, rawDt = dt): void {
     if (this.checkAndApplyBattleOutcome()) {
       return;
     }
 
     this.enemyTurnElapsed += dt;
 
-    // Fire hairball after short wind-up
+    // Dr. Claw Hairball Cough & Spit choreography (1.20s windup)
     if (this.hairballPendingFire) {
-      this.hairballWindupLeft -= dt;
-      if (this.hairballWindupLeft <= 0) {
-        this.hairballPendingFire = false;
-        this.fireDrClawHairball();
+      this.hairballWindupLeft = Math.max(0, this.hairballWindupLeft - rawDt);
+      const progress = clamp(1 - this.hairballWindupLeft / HAIRBALL_WINDUP_SEC, 0, 1);
+      const clawPos = this.preset.drClawPos;
+
+      if (progress < 0.38) {
+        // Stage 1: First Heave ("HACK!")
+        if (this.hairballCoughStage < 1) {
+          this.hairballCoughStage = 1;
+          this.setDrClawPose('cough');
+          this.sfx.playHairballCough();
+          this.spawnFloatingText(
+            clawPos.x - 16,
+            clawPos.y - 106,
+            'HACK!',
+            '#fef08a',
+            24,
+          );
+        }
+        const heave = Math.sin((progress / 0.38) * Math.PI);
+        if (this.drClawSprite) {
+          this.drClawSprite.setScale(
+            this.drClawBaseScaleX * (1 + 0.08 * heave),
+            this.drClawBaseScaleY * (1 - 0.09 * heave),
+          );
+        }
+        if (this.drClawContainer) {
+          const jitterX = Math.sin(this.sceneElapsedSec * 52) * 3;
+          const jitterY = Math.cos(this.sceneElapsedSec * 44) * 2.5;
+          this.drClawContainer.setPosition(clawPos.x + jitterX, clawPos.y + jitterY);
+        }
+      } else if (progress < 0.78) {
+        // Stage 2: Second Deeper Heave ("HURK!")
+        if (this.hairballCoughStage < 2) {
+          this.hairballCoughStage = 2;
+          this.sfx.playHairballCough();
+          this.spawnFloatingText(
+            clawPos.x - 20,
+            clawPos.y - 112,
+            'HURK!',
+            '#fde047',
+            26,
+          );
+        }
+        const heave = Math.sin(((progress - 0.38) / 0.4) * Math.PI);
+        if (this.drClawSprite) {
+          this.drClawSprite.setScale(
+            this.drClawBaseScaleX * (1 + 0.14 * heave),
+            this.drClawBaseScaleY * (1 - 0.15 * heave),
+          );
+        }
+        if (this.drClawContainer) {
+          const jitterX = Math.sin(this.sceneElapsedSec * 68) * 5;
+          const jitterY = Math.cos(this.sceneElapsedSec * 58) * 4;
+          this.drClawContainer.setPosition(clawPos.x + jitterX, clawPos.y + jitterY);
+        }
+      } else {
+        // Stage 3: Wide-Open Spit!
+        if (this.hairballCoughStage < 3) {
+          this.hairballCoughStage = 3;
+          this.setDrClawPose('spit');
+          if (this.drClawContainer) {
+            this.drClawContainer.setPosition(clawPos.x - 14, clawPos.y);
+          }
+          this.spawnHairballSpitBurst(
+            clawPos.x + DR_CLAW_MOUTH_OFFSET_X,
+            clawPos.y + DR_CLAW_MOUTH_OFFSET_Y,
+          );
+          this.triggerSlowMo(0.48, 0.36, 0.22);
+        }
+        if (this.drClawSprite) {
+          this.drClawSprite.setScale(
+            this.drClawBaseScaleX * 1.07,
+            this.drClawBaseScaleY * 0.95,
+          );
+        }
+        if (this.hairballWindupLeft <= 0) {
+          this.hairballPendingFire = false;
+          this.hairballCoughStage = 0;
+          this.fireDrClawHairball();
+          this.drClawPoseTimer = DR_CLAW_SPIT_HOLD_SEC;
+        }
       }
     }
 
@@ -3928,7 +5340,7 @@ export class BedroomScene extends Phaser.Scene {
       }
     }
 
-    // Update simultaneous companion hop-back
+    // Update simultaneous companion hop-back (pauses in place while a kitten is swiping it)
     let anyCompanionHopping = false;
     const returnSpeed = Math.max(60, this.tuning.companionReturnSpeedPx);
     const returnArcHeight = Math.max(0, this.tuning.companionReturnArcHeightPx);
@@ -3937,6 +5349,13 @@ export class BedroomScene extends Phaser.Scene {
         continue;
       }
       anyCompanionHopping = true;
+      if (comp.pausedForSwipe) {
+        if (comp.sprite) {
+          comp.sprite.setScale(comp.baseSpriteScaleX, comp.baseSpriteScaleY);
+        }
+        continue;
+      }
+
       const dist = Math.max(
         80,
         Math.hypot(
@@ -3953,8 +5372,8 @@ export class BedroomScene extends Phaser.Scene {
       const hopCount = Math.max(1, Math.round(dist / 220));
       const hx = Phaser.Math.Linear(comp.hopStart.x, comp.restPos.x, t);
       const baseLineY = Phaser.Math.Linear(comp.hopStart.y, comp.restPos.y, t);
-      const arcLift =
-        Math.abs(Math.sin(t * Math.PI * hopCount)) * returnArcHeight;
+      const sinArc = Math.abs(Math.sin(t * Math.PI * hopCount));
+      const arcLift = sinArc * returnArcHeight;
       const hy = baseLineY - arcLift;
 
       this.physicsWorld?.setBodyPositionScreen(comp.id, hx, hy, 0);
@@ -3962,10 +5381,17 @@ export class BedroomScene extends Phaser.Scene {
       comp.container.setPosition(hx, hy);
       comp.container.setRotation(0);
 
+      // Cute hop squash-and-stretch (stretched at apex, squashed on landing)
+      if (comp.sprite) {
+        const sx = Phaser.Math.Linear(1.1, 0.92, sinArc);
+        const sy = Phaser.Math.Linear(0.9, 1.1, sinArc);
+        comp.sprite.setScale(comp.baseSpriteScaleX * sx, comp.baseSpriteScaleY * sy);
+      }
+
       // Check proximity intercept with hopping kittens
       this.checkCompanionKittenIntercept(comp);
 
-      if (comp.sittingOut) {
+      if (comp.sittingOut || comp.pausedForSwipe) {
         continue;
       }
 
@@ -3977,7 +5403,7 @@ export class BedroomScene extends Phaser.Scene {
     // Update hopping kittens
     let anyKittenHopping = false;
     for (const kitten of Array.from(this.kittens.values())) {
-      if (kitten.removed || !kitten.hopping) {
+      if (kitten.removed || !kitten.hopping || kitten.swiping) {
         continue;
       }
       anyKittenHopping = true;
@@ -3987,15 +5413,33 @@ export class BedroomScene extends Phaser.Scene {
         1,
       );
       const t = kitten.hopProgress;
+      const sinArc = Math.sin(t * Math.PI);
       const kx = Phaser.Math.Linear(kitten.hopStartX, kitten.hopTargetX, t);
-      const ky = kitten.hopBaseY - Math.sin(t * Math.PI) * KITTEN_HOP_ARC_HEIGHT_PX;
+      const baseLineY = Phaser.Math.Linear(kitten.hopStartY, kitten.hopBaseY, t);
+      const hopArcHeight = Math.max(
+        KITTEN_HOP_ARC_HEIGHT_PX,
+        Math.abs(kitten.hopBaseY - kitten.hopStartY) * 0.65 + 48,
+      );
+      const ky = baseLineY - sinArc * hopArcHeight;
 
       this.physicsWorld?.setBodyPositionScreen(kitten.id, kx, ky, 0);
       this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
       kitten.container.setPosition(kx, ky);
 
+      if (kitten.sprite) {
+        const sx = Phaser.Math.Linear(1.1, 0.92, sinArc);
+        const sy = Phaser.Math.Linear(0.9, 1.1, sinArc);
+        kitten.sprite.setScale(
+          kitten.baseSpriteScaleX * sx,
+          kitten.baseSpriteScaleY * sy,
+        );
+      }
+
       if (kitten.hopProgress >= 1) {
         kitten.hopping = false;
+        if (kitten.sprite) {
+          kitten.sprite.setScale(kitten.baseSpriteScaleX, kitten.baseSpriteScaleY);
+        }
         this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
         if (kitten.isBff && kitten.hopReachesBoss && !kitten.removed) {
           this.resolveBffKittenPounce(kitten);
@@ -4004,6 +5448,9 @@ export class BedroomScene extends Phaser.Scene {
         }
       }
     }
+
+    // Tick animated kitten paw-swipe + counter-move clashes on real time while the room slows down
+    const anyKittenSwiping = this.updateSwipingKittens(rawDt);
 
     const hairballDone =
       !this.hairballPendingFire &&
@@ -4019,6 +5466,7 @@ export class BedroomScene extends Phaser.Scene {
       (this.enemyTurnElapsed >= ENEMY_TURN_MIN_SEC &&
         !anyCompanionHopping &&
         !anyKittenHopping &&
+        !anyKittenSwiping &&
         hairballDone)
     ) {
       if (timedOut) {
@@ -4033,7 +5481,7 @@ export class BedroomScene extends Phaser.Scene {
     const touchDist = cfg.widthPx * 0.5 + KITTEN_WIDTH_PX * 0.48;
 
     for (const kitten of Array.from(this.kittens.values())) {
-      if (kitten.removed || kitten.befriending) {
+      if (kitten.removed || kitten.befriending || kitten.swiping) {
         continue;
       }
       const dist = Math.hypot(
@@ -4072,6 +5520,7 @@ export class BedroomScene extends Phaser.Scene {
     const fxX = (comp.container.x + kitten.container.x) * 0.5;
     const fxY = Math.min(comp.container.y, kitten.container.y) - 20;
     this.sfx.playPowerUp();
+    this.triggerSlowMo(0.45, 0.42, 0.22);
     this.spawnBurstRing(fxX, fxY, 54, 0xfef08a, 0xec4899);
     this.spawnFloatingText(
       fxX,
@@ -4096,6 +5545,7 @@ export class BedroomScene extends Phaser.Scene {
     const fxY = this.drClawContainer?.y ?? this.preset.drClawPos.y;
 
     this.sfx.playCounterMove();
+    this.triggerSlowMo(0.42, 0.48, 0.24);
     this.spawnBurstRing(fxX, fxY, 72, 0xfbcfe8, 0xec4899);
     this.spawnFloatingText(fxX, fxY - 104, '💖 BFF POUNCE!', '#ec4899', 24);
     this.damageDrClaw(dmg, '💖 BFF Pounce');
@@ -4108,7 +5558,14 @@ export class BedroomScene extends Phaser.Scene {
     this.physicsWorld?.destroyBody(comp.id);
     comp.activeOnField = false;
     comp.hoppingBack = false;
+    comp.pausedForSwipe = false;
+    comp.flightSpinRadPerSec = 0;
     comp.hopProgress = 0;
+    this.setCompanionVisualMode(comp, 'rest');
+    if (comp.sprite) {
+      comp.sprite.setRotation(0);
+      comp.sprite.setScale(comp.baseSpriteScaleX, comp.baseSpriteScaleY);
+    }
     comp.container.setPosition(comp.restPos.x, comp.restPos.y);
     comp.container.setRotation(0);
   }
@@ -4118,20 +5575,36 @@ export class BedroomScene extends Phaser.Scene {
       this.destroyHairball(false);
     }
     this.hairballPendingFire = false;
-    for (const comp of this.companions.values()) {
-      if (comp.activeOnField && !comp.sittingOut) {
-        this.finishCompanionHopBack(comp);
-      }
-    }
+    this.hairballCoughStage = 0;
+    this.drClawPoseTimer = 0;
+    this.setDrClawPose('idle');
+
     for (const kitten of Array.from(this.kittens.values())) {
-      if (!kitten.removed && kitten.hopping) {
+      if (kitten.removed) {
+        continue;
+      }
+      if (kitten.swiping) {
+        this.resolveKittenSwipeImmediate(kitten, kitten.swipeDefender ?? 'giraffe');
+        continue;
+      }
+      if (kitten.hopping) {
         kitten.hopping = false;
+        if (kitten.sprite) {
+          kitten.sprite.setScale(kitten.baseSpriteScaleX, kitten.baseSpriteScaleY);
+        }
         this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
         if (kitten.isBff && kitten.hopReachesBoss) {
           this.resolveBffKittenPounce(kitten);
         } else if (!kitten.isBff && kitten.hopReachesGiraffe) {
-          this.resolveKittenSwipeAndCounter(kitten, 'giraffe');
+          this.resolveKittenSwipeImmediate(kitten, 'giraffe');
         }
+      }
+    }
+
+    for (const comp of this.companions.values()) {
+      comp.pausedForSwipe = false;
+      if (comp.activeOnField && !comp.sittingOut) {
+        this.finishCompanionHopBack(comp);
       }
     }
   }
@@ -4150,10 +5623,125 @@ export class BedroomScene extends Phaser.Scene {
     this.activeModifiers.doubleDamageActive = false;
     this.activeModifiers.enemiesWeakenedActive = false;
     this.litterBoxTriggeredThisTurn.clear();
+    for (const kitten of this.kittens.values()) {
+      kitten.guardJumpedThisTurn = false;
+      kitten.guardJumping = false;
+      kitten.guardJumpTimeLeft = 0;
+    }
 
     this.ensureDefaultTargetSelected();
     this.updateSetupBanner();
     this.emitSnapshot();
+  }
+
+  private updateKittenBodyguards(dt: number): void {
+    const pw = this.physicsWorld;
+    if (!pw || this.drClawHp <= 0) {
+      return;
+    }
+
+    // 1. Tick active guard jumps and restore sprite once airborne intercept ends
+    for (const kitten of this.kittens.values()) {
+      if (kitten.removed || !kitten.guardJumping) {
+        continue;
+      }
+      kitten.guardJumpTimeLeft = Math.max(0, kitten.guardJumpTimeLeft - dt);
+      if (kitten.guardJumpTimeLeft <= 0) {
+        kitten.guardJumping = false;
+        if (!kitten.isBff && !kitten.swiping && kitten.sprite && this.textures.exists('kitten')) {
+          kitten.sprite.setTexture('kitten');
+          this.scaleImageToHeight(kitten.sprite, KITTEN_DISPLAY_HEIGHT_PX);
+          kitten.baseSpriteScaleX = kitten.sprite.scaleX;
+          kitten.baseSpriteScaleY = kitten.sprite.scaleY;
+          kitten.sprite.setFlipX(false);
+        }
+      }
+    }
+
+    const drClawX = this.drClawContainer?.x ?? this.preset.drClawPos.x;
+    const gravityDown = this.getGravityDownPxPerSec2();
+
+    // 2. Check incoming rightward companions headed toward Dr. Claw
+    for (const comp of this.companions.values()) {
+      if (!comp.activeOnField || comp.hoppingBack || comp.sittingOut) {
+        continue;
+      }
+      const pos = pw.getBodyTransformScreen(comp.id);
+      const vel = pw.getBodyVelocityScreen(comp.id);
+      if (!pos || !vel) {
+        continue;
+      }
+      if (vel.x < 120 || pos.x < drClawX - 440 || pos.x > drClawX - 36) {
+        continue;
+      }
+
+      // Pick the closest eligible enemy kitten in front of Dr. Claw
+      let bestGuard: KittenRuntime | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const kitten of this.kittens.values()) {
+        if (
+          kitten.removed ||
+          kitten.isBff ||
+          kitten.swiping ||
+          kitten.befriending ||
+          kitten.hopping ||
+          kitten.guardJumpedThisTurn ||
+          kitten.stunnedTurns > 0
+        ) {
+          continue;
+        }
+        const kx = kitten.container.x;
+        if (kx < drClawX - 380 || kx > drClawX - 15) {
+          continue;
+        }
+        const d = Math.hypot(kx - pos.x, kitten.container.y - pos.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestGuard = kitten;
+        }
+      }
+
+      if (!bestGuard) {
+        continue;
+      }
+
+      const jump = computeKittenGuardJumpVelocity(
+        { x: bestGuard.container.x, y: bestGuard.container.y },
+        { x: pos.x, y: pos.y },
+        vel,
+        drClawX,
+        gravityDown,
+      );
+      if (!jump) {
+        continue;
+      }
+
+      bestGuard.guardJumpedThisTurn = true;
+      bestGuard.guardJumping = true;
+      bestGuard.guardJumpTimeLeft = KITTEN_GUARD_JUMP_DURATION_SEC;
+
+      pw.setBodyGravityScale(bestGuard.id, 1);
+      pw.setBodyVelocityScreen(bestGuard.id, jump.x, jump.y);
+
+      if (bestGuard.sprite && this.textures.exists('kitten_swipe')) {
+        bestGuard.sprite.setTexture('kitten_swipe');
+        this.scaleImageToHeight(bestGuard.sprite, KITTEN_SWIPE_DISPLAY_HEIGHT_PX);
+        bestGuard.baseSpriteScaleX = bestGuard.sprite.scaleX;
+        bestGuard.baseSpriteScaleY = bestGuard.sprite.scaleY;
+        bestGuard.sprite.setFlipX(false);
+      }
+
+      this.sfx.playBounce();
+      this.triggerSlowMo(0.4, 0.6, 0.25);
+      this.spawnFloatingText(
+        bestGuard.container.x,
+        bestGuard.container.y - 36,
+        '🛡️ PROTECT!',
+        '#f97316',
+        21,
+      );
+      this.pushLog(`🛡️ ${bestGuard.label} jumped to protect Dr. Claw!`);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -4185,6 +5773,12 @@ export class BedroomScene extends Phaser.Scene {
       if (a.kind === 'switch' || b.kind === 'switch') {
         const other = a.kind === 'switch' ? b : a;
         this.handleWallSwitchContact(other);
+      }
+
+      // 2b2. Billowing Window Curtain cloth bounce
+      if (a.tag === 'curtain' || b.tag === 'curtain') {
+        const other = a.tag === 'curtain' ? b : a;
+        this.handleCurtainContact(other);
       }
 
       // 2c. Ceiling Fan acceleration when spinning
@@ -4283,8 +5877,19 @@ export class BedroomScene extends Phaser.Scene {
     switch (classification) {
       case 'disintegrate_cover':
         this.sfx.playThud();
-        this.spawnFloatingText(hitPos.x, hitPos.y - 24, 'Blocked! 🛡️', '#0284c7');
-        this.pushLog('🛡️ Bedroom cover blocked the Hairball!');
+        if (other.tag === 'curtain') {
+          this.curtainWind = { ...this.curtainWind, impactRipple: 1.0 };
+          this.spawnFloatingText(
+            hitPos.x,
+            hitPos.y - 24,
+            '💨 Blocked by Curtain!',
+            '#0284c7',
+          );
+          this.pushLog('💨 Windy curtains blocked the Hairball!');
+        } else {
+          this.spawnFloatingText(hitPos.x, hitPos.y - 24, 'Blocked! 🛡️', '#0284c7');
+          this.pushLog('🛡️ Bedroom cover blocked the Hairball!');
+        }
         this.destroyHairball(true);
         break;
 
@@ -4781,12 +6386,14 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     const hitSpinningFan = other.kind === 'fan' && this.fanState !== 'off';
+    const hitCurtain = other.tag === 'curtain';
 
-    // Stinky zero-bounce against static surfaces when not in Super Stink (unless boosted by spinning fan!)
+    // Stinky zero-bounce against static surfaces when not in Super Stink (unless boosted by spinning fan or bouncing off curtain!)
     if (
       compId === 'stinky' &&
       !inSuperStink &&
       !hitSpinningFan &&
+      !hitCurtain &&
       (other.isStatic || other.kind === 'wall')
     ) {
       const vel = this.physicsWorld.getBodyVelocityScreen(compId);
@@ -4910,6 +6517,25 @@ export class BedroomScene extends Phaser.Scene {
       } else {
         const kitten = this.kittens.get(other.id);
         if (kitten && !kitten.removed && !kitten.isBff) {
+          if (kitten.guardJumping) {
+            kitten.guardJumping = false;
+            this.triggerSlowMo(0.36, 0.42, 0.24);
+            this.spawnFloatingText(
+              kitten.container.x,
+              kitten.container.y - 44,
+              '🛡️ BLOCKED FOR BOSS!',
+              '#ea580c',
+              22,
+            );
+            const curVel = this.physicsWorld.getBodyVelocityScreen(compId);
+            if (curVel && !inSuperStink) {
+              this.physicsWorld.setBodyVelocityScreen(
+                compId,
+                curVel.x * KITTEN_GUARD_DEFLECT_DAMP + KITTEN_GUARD_DEFLECT_LEFT_VX,
+                curVel.y * KITTEN_GUARD_DEFLECT_DAMP,
+              );
+            }
+          }
           this.damageKitten(kitten, damage, sourceLabel);
         }
       }
@@ -5350,11 +6976,13 @@ export class BedroomScene extends Phaser.Scene {
     comp.hp = clamp(revivedHp, 1, comp.maxHp);
     comp.activeOnField = false;
     comp.hoppingBack = false;
+    comp.pausedForSwipe = false;
+    comp.flightSpinRadPerSec = 0;
     comp.statusTag.setVisible(false);
     comp.container.setAlpha(1);
     comp.container.setPosition(comp.restPos.x, comp.restPos.y);
     comp.container.setRotation(0);
-    this.drawCompanionShape(comp.bodyGraphics, cfg, false);
+    this.setCompanionVisualMode(comp, 'rest');
     this.updateHpBar(comp.hpBar, comp.hp, comp.maxHp, cfg.colorHex);
     this.updateCompanionPoisonVisuals(comp);
 
@@ -5374,37 +7002,46 @@ export class BedroomScene extends Phaser.Scene {
     headline: string,
     accentHex: number,
     glowHex: number,
+    placement: 'auto' | 'center' | 'bottom' = 'auto',
   ): void {
+    const useBottom =
+      placement === 'bottom' ||
+      (placement === 'auto' && this.phase === 'player_setup');
     const startX = clamp(originX, 140, WORLD_WIDTH - 140);
-    const startY = clamp(originY, 140, FLOOR_Y - 40);
+    const startY = useBottom
+      ? FLOOR_Y - 12
+      : clamp(originY, 140, FLOOR_Y - 40);
     const targetX = WORLD_WIDTH * 0.5;
-    const targetY = WORLD_HEIGHT * 0.36;
+    const targetY = useBottom ? FLOOR_Y - 56 : WORLD_HEIGHT * 0.36;
+    const peakScale = useBottom ? 0.96 : 1.15;
+    const holdScale = useBottom ? 1.04 : 1.24;
 
     const container = this.add
       .container(startX, startY)
       .setDepth(DEPTH_EFFECTS_FRONT + 25)
       .setScale(0.28)
       .setAlpha(0);
+    this.activePowerUpPuffs.add(container);
 
     const badgeBg = this.add.graphics();
     badgeBg.fillStyle(glowHex, 0.35);
-    badgeBg.fillCircle(0, -10, 78);
+    badgeBg.fillCircle(0, -10, useBottom ? 62 : 78);
     badgeBg.fillStyle(0xffffff, 0.96);
-    badgeBg.fillCircle(0, -10, 60);
-    badgeBg.lineStyle(6, accentHex, 1);
-    badgeBg.strokeCircle(0, -10, 60);
+    badgeBg.fillCircle(0, -10, useBottom ? 48 : 60);
+    badgeBg.lineStyle(useBottom ? 5 : 6, accentHex, 1);
+    badgeBg.strokeCircle(0, -10, useBottom ? 48 : 60);
 
     const iconText = this.add
       .text(0, -12, icon, {
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '72px',
+        fontSize: useBottom ? '56px' : '72px',
       })
       .setOrigin(0.5);
 
     const labelText = this.add
-      .text(0, 74, headline, {
+      .text(0, useBottom ? 56 : 74, headline, {
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '26px',
+        fontSize: useBottom ? '22px' : '26px',
         fontStyle: 'bold',
         color: '#ffffff',
         stroke: '#1e293b',
@@ -5414,37 +7051,46 @@ export class BedroomScene extends Phaser.Scene {
 
     container.add([badgeBg, iconText, labelText]);
 
-    // 1. Float prominently onto center screen with a bouncy scale-in
+    // 1. Float cleanly into view (bottom center during Select Your Toys so it's never obscured!)
     this.tweens.add({
       targets: container,
       x: targetX,
       y: targetY,
-      scale: 1.15,
+      scale: peakScale,
       alpha: 1,
       duration: 420,
       ease: 'Back.easeOut',
       onComplete: () => {
-        if (!container.scene) return;
+        if (!container.scene) {
+          this.activePowerUpPuffs.delete(container);
+          return;
+        }
         // 2. Gentle celebratory float & pulse so it's unmistakable
         this.tweens.add({
           targets: container,
-          y: targetY - 16,
-          scale: 1.24,
-          duration: 720,
+          y: targetY - 14,
+          scale: holdScale,
+          duration: 820,
           ease: 'Sine.easeInOut',
           onComplete: () => {
-            if (!container.scene) return;
+            if (!container.scene) {
+              this.activePowerUpPuffs.delete(container);
+              return;
+            }
             const puffX = container.x;
             const puffY = container.y - 8;
             // 3. Vanish in a big cartoon puff!
             this.spawnCartoonPuff(puffX, puffY, glowHex, accentHex);
             this.tweens.add({
               targets: container,
-              scale: 1.5,
+              scale: holdScale * 1.24,
               alpha: 0,
               duration: 200,
               ease: 'Cubic.easeOut',
-              onComplete: () => container.destroy(true),
+              onComplete: () => {
+                this.activePowerUpPuffs.delete(container);
+                container.destroy(true);
+              },
             });
           },
         });
@@ -5553,22 +7199,182 @@ export class BedroomScene extends Phaser.Scene {
     kitten: KittenRuntime,
     defender: 'giraffe' | CompanionId,
   ): void {
-    if (kitten.removed) {
+    this.beginKittenSwipeAnimation(kitten, defender);
+  }
+
+  private beginKittenSwipeAnimation(
+    kitten: KittenRuntime,
+    defender: 'giraffe' | CompanionId,
+  ): void {
+    if (kitten.removed || kitten.swiping || kitten.befriending || kitten.isBff) {
       return;
     }
 
-    const moveLabel = getCounterMoveLabel(defender);
-    const icon =
-      defender === 'giraffe'
-        ? '🦒'
-        : this.getCompanionConfig(defender).icon;
+    let defenderPos: Vec2 = {
+      x: this.preset.giraffePos.x,
+      y: this.preset.giraffePos.y,
+    };
+    if (defender !== 'giraffe') {
+      const comp = this.companions.get(defender);
+      if (!comp || comp.sittingOut) {
+        return;
+      }
+      comp.pausedForSwipe = true;
+      defenderPos = { x: comp.container.x, y: comp.container.y };
+    }
 
+    kitten.hopping = false;
+    kitten.swiping = true;
+    kitten.swipeElapsed = 0;
+    kitten.swipeDefender = defender;
+    kitten.swipeHitApplied = false;
+    kitten.swipeStartPos = { x: kitten.container.x, y: kitten.container.y };
+    kitten.swipeTargetPos = defenderPos;
+
+    if (kitten.sprite && this.textures.exists('kitten_swipe')) {
+      kitten.sprite.setTexture('kitten_swipe');
+      this.scaleImageToHeight(kitten.sprite, KITTEN_SWIPE_DISPLAY_HEIGHT_PX);
+      kitten.baseSpriteScaleX = kitten.sprite.scaleX;
+      kitten.baseSpriteScaleY = kitten.sprite.scaleY;
+      // kitten_swipe faces left by default; flip only if defender is to the right
+      kitten.sprite.setFlipX(defenderPos.x > kitten.container.x);
+    }
+
+    this.physicsWorld?.setBodyGravityScale(kitten.id, 0);
+    this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+    // Slow down surrounding movement so the paw swipe + counter-move are super clear to watch!
+    this.triggerSlowMo(0.35, 1.0, 0.26);
+  }
+
+  private updateSwipingKittens(dt: number): boolean {
+    let anySwiping = false;
+
+    for (const kitten of Array.from(this.kittens.values())) {
+      if (kitten.removed || !kitten.swiping) {
+        continue;
+      }
+      anySwiping = true;
+      kitten.swipeElapsed += dt;
+      const t = kitten.swipeElapsed;
+      const defender = kitten.swipeDefender ?? 'giraffe';
+
+      // Refresh defender position if companion is still on screen
+      if (defender === 'giraffe' && this.giraffeContainer) {
+        kitten.swipeTargetPos = {
+          x: this.giraffeContainer.x,
+          y: this.giraffeContainer.y,
+        };
+      } else if (defender !== 'giraffe') {
+        const comp = this.companions.get(defender);
+        if (comp && !comp.sittingOut) {
+          kitten.swipeTargetPos = { x: comp.container.x, y: comp.container.y };
+        }
+      }
+
+      const dirX = kitten.swipeTargetPos.x >= kitten.swipeStartPos.x ? 1 : -1;
+
+      // 0.00s -> 0.22s: Clear anticipation rear-back with raised paw, then 0.22s -> 0.34s lunge!
+      if (t < KITTEN_SWIPE_REAR_END_SEC) {
+        const p = clamp(t / KITTEN_SWIPE_REAR_END_SEC, 0, 1);
+        const kx = kitten.swipeStartPos.x - dirX * 14 * p;
+        const ky = kitten.swipeStartPos.y - 9 * p;
+        kitten.container.setPosition(kx, ky);
+        this.physicsWorld?.setBodyPositionScreen(kitten.id, kx, ky, 0);
+        if (kitten.sprite) {
+          kitten.sprite.setScale(
+            kitten.baseSpriteScaleX * (1 + 0.08 * p),
+            kitten.baseSpriteScaleY * (1 + 0.16 * p),
+          );
+        }
+      } else if (t < KITTEN_SWIPE_LUNGE_END_SEC) {
+        const p = clamp(
+          (t - KITTEN_SWIPE_REAR_END_SEC) /
+            Math.max(0.01, KITTEN_SWIPE_LUNGE_END_SEC - KITTEN_SWIPE_REAR_END_SEC),
+          0,
+          1,
+        );
+        const offsetX = Phaser.Math.Linear(-dirX * 14, dirX * 22, p);
+        const kx = kitten.swipeStartPos.x + offsetX;
+        const ky = kitten.swipeStartPos.y - 9 * (1 - p);
+        kitten.container.setPosition(kx, ky);
+        this.physicsWorld?.setBodyPositionScreen(kitten.id, kx, ky, 0);
+        if (kitten.sprite) {
+          kitten.sprite.setScale(
+            kitten.baseSpriteScaleX * (1 + 0.2 * p),
+            kitten.baseSpriteScaleY * (1 - 0.1 * p),
+          );
+        }
+      } else if (kitten.sprite) {
+        kitten.sprite.setScale(
+          kitten.baseSpriteScaleX * 1.08,
+          kitten.baseSpriteScaleY * 1.08,
+        );
+      }
+
+      // At 0.34s: Paw Swipe connects!
+      if (t >= KITTEN_SWIPE_HIT_SEC && !kitten.swipeHitApplied) {
+        kitten.swipeHitApplied = true;
+        this.sfx.playPawSwipe();
+        this.spawnClawSlashEffect(
+          kitten.swipeTargetPos.x,
+          kitten.swipeTargetPos.y - 8,
+        );
+        this.applyKittenSwipeDamage(defender, kitten.swipeTargetPos);
+      }
+
+      // At 0.72s: Defender Counter-Move launches the kitten in dramatic slow-mo!
+      if (t >= KITTEN_SWIPE_COUNTER_SEC) {
+        kitten.swiping = false;
+        if (kitten.sprite) {
+          kitten.sprite.setScale(kitten.baseSpriteScaleX, kitten.baseSpriteScaleY);
+        }
+        this.triggerSlowMo(0.38, 0.45, 0.28);
+        this.playDefenderCounterAnimation(defender);
+        this.unpauseCompanionIfNoSwipers(defender);
+        this.finishKittenCounterLaunch(kitten, defender);
+      }
+    }
+
+    return anySwiping;
+  }
+
+  private resolveKittenSwipeImmediate(
+    kitten: KittenRuntime,
+    defender: 'giraffe' | CompanionId,
+  ): void {
+    if (kitten.removed) {
+      return;
+    }
+    kitten.swiping = false;
+    if (!kitten.swipeHitApplied) {
+      kitten.swipeHitApplied = true;
+      this.applyKittenSwipeDamage(defender, {
+        x: kitten.container.x,
+        y: kitten.container.y,
+      });
+    }
+    this.unpauseCompanionIfNoSwipers(defender);
+    this.finishKittenCounterLaunch(kitten, defender);
+  }
+
+  private applyKittenSwipeDamage(
+    defender: 'giraffe' | CompanionId,
+    targetPos: Vec2,
+  ): void {
     const swipeDamage = this.activeModifiers.enemiesWeakenedActive
       ? Math.max(1, Math.round(this.tuning.kittenSwipeDamage * WEAK_ENEMIES_SCALE))
       : this.tuning.kittenSwipeDamage;
     const swipeSource = this.activeModifiers.enemiesWeakenedActive
       ? 'Weakened Kitten Swipe'
       : 'Kitten Swipe';
+
+    this.spawnFloatingText(
+      targetPos.x,
+      targetPos.y - 54,
+      '🐾 SWIPE!',
+      '#dc2626',
+      20,
+    );
 
     if (defender === 'giraffe') {
       this.damageGiraffe(swipeDamage, swipeSource);
@@ -5578,6 +7384,121 @@ export class BedroomScene extends Phaser.Scene {
         this.damageCompanion(comp, swipeDamage, swipeSource);
       }
     }
+  }
+
+  private playDefenderCounterAnimation(defender: 'giraffe' | CompanionId): void {
+    if (defender === 'giraffe') {
+      this.setGiraffePose('kick');
+      this.giraffePoseTimer = GIRAFFE_COUNTER_KICK_HOLD_SEC;
+      if (this.giraffeContainer) {
+        this.giraffeContainer.setPosition(
+          this.preset.giraffePos.x + 12,
+          this.preset.giraffePos.y,
+        );
+        this.giraffeContainer.setRotation(0.06);
+      }
+      this.spawnKickImpactBurst(
+        this.preset.giraffePos.x + 56,
+        this.preset.giraffePos.y + 18,
+      );
+      return;
+    }
+
+    const comp = this.companions.get(defender);
+    if (!comp || comp.sittingOut || !comp.container.scene) {
+      return;
+    }
+
+    if (defender === 'pinky') {
+      // Dramatic forward Head Butt lunge + comic impact burst
+      const baseX = comp.container.x;
+      this.spawnKickImpactBurst(baseX + 26, comp.container.y - 4);
+      this.tweens.add({
+        targets: comp.container,
+        x: baseX + 32,
+        scaleX: 1.24,
+        scaleY: 0.84,
+        duration: 190,
+        yoyo: true,
+        ease: 'Cubic.easeOut',
+      });
+    } else {
+      // Bold 360-degree Stinky Tail Whip spin + Sharpie green sweep arc
+      this.spawnTailWhipEffect(comp.container.x, comp.container.y);
+      this.tweens.add({
+        targets: comp.container,
+        angle: 360,
+        scaleX: 1.15,
+        scaleY: 1.15,
+        duration: 340,
+        ease: 'Cubic.easeOut',
+        onComplete: () => {
+          if (comp.container.scene) {
+            comp.container.setRotation(0);
+            comp.container.setScale(1, 1);
+          }
+        },
+      });
+    }
+  }
+
+  private spawnTailWhipEffect(x: number, y: number): void {
+    const g = this.add.graphics().setPosition(x, y).setDepth(DEPTH_EFFECTS_FRONT + 4);
+    const radius = 58;
+    // Bold Sharpie black outline arc + bright green whip trail
+    g.lineStyle(11, 0x111827, 0.95);
+    g.beginPath();
+    g.arc(0, 0, radius, -2.35, 0.55, false);
+    g.strokePath();
+
+    g.lineStyle(5.5, 0x4ade80, 0.98);
+    g.beginPath();
+    g.arc(0, 0, radius, -2.28, 0.48, false);
+    g.strokePath();
+
+    g.lineStyle(2.5, 0xfef08a, 0.95);
+    g.beginPath();
+    g.arc(0, 0, radius - 10, -1.9, 0.3, false);
+    g.strokePath();
+
+    g.setScale(0.65);
+    this.tweens.add({
+      targets: g,
+      scaleX: 1.35,
+      scaleY: 1.35,
+      angle: 65,
+      alpha: 0,
+      duration: 360,
+      ease: 'Cubic.easeOut',
+      onComplete: () => g.destroy(),
+    });
+  }
+
+  private unpauseCompanionIfNoSwipers(defender: 'giraffe' | CompanionId): void {
+    if (defender === 'giraffe') {
+      return;
+    }
+    const comp = this.companions.get(defender);
+    if (!comp) {
+      return;
+    }
+    for (const k of this.kittens.values()) {
+      if (!k.removed && k.swiping && k.swipeDefender === defender) {
+        return;
+      }
+    }
+    comp.pausedForSwipe = false;
+  }
+
+  private finishKittenCounterLaunch(
+    kitten: KittenRuntime,
+    defender: 'giraffe' | CompanionId,
+  ): void {
+    const moveLabel = getCounterMoveLabel(defender);
+    const icon =
+      defender === 'giraffe'
+        ? '🦒'
+        : this.getCompanionConfig(defender).icon;
 
     this.sfx.playCounterMove();
     this.spawnFloatingText(
@@ -5590,6 +7511,78 @@ export class BedroomScene extends Phaser.Scene {
     this.pushLog(`${icon} ${moveLabel} sent ${kitten.label} flying!`);
     this.launchKittenOffScreen(kitten);
     this.emitSnapshot();
+  }
+
+  private spawnClawSlashEffect(x: number, y: number): void {
+    const g = this.add.graphics().setPosition(x, y).setDepth(DEPTH_EFFECTS_FRONT + 4);
+    const offsets = [-16, 0, 16];
+
+    // Red comic hit flash behind the 3 slashes
+    g.fillStyle(0xef4444, 0.34);
+    g.fillCircle(0, 0, 34);
+
+    for (const off of offsets) {
+      const x1 = -24 + off;
+      const y1 = -24 + off * 0.45;
+      const x2 = 22 + off;
+      const y2 = 24 + off * 0.45;
+      // Thick black Sharpie border
+      g.lineStyle(9, 0x111827, 0.96);
+      g.lineBetween(x1, y1, x2, y2);
+      // Red crimson edge
+      g.lineStyle(5.5, 0xef4444, 0.95);
+      g.lineBetween(x1, y1, x2, y2);
+      // Bright crisp white inner claw streak
+      g.lineStyle(2.5, 0xffffff, 1);
+      g.lineBetween(x1 + 3, y1 + 3, x2 - 3, y2 - 3);
+    }
+
+    g.setScale(0.5);
+    this.tweens.add({
+      targets: g,
+      scaleX: 1.32,
+      scaleY: 1.32,
+      alpha: 0,
+      duration: 420,
+      ease: 'Cubic.easeOut',
+      onComplete: () => g.destroy(),
+    });
+  }
+
+  private spawnHairballSpitBurst(x: number, y: number): void {
+    const g = this.add.graphics().setPosition(x, y).setDepth(DEPTH_EFFECTS_FRONT + 3);
+    // Wet comic spit puff
+    g.fillStyle(0xd8b4fe, 0.65);
+    g.fillCircle(-8, 0, 16);
+    g.fillCircle(-18, -10, 10);
+    g.fillCircle(-16, 11, 9);
+    g.lineStyle(3, 0x111827, 0.9);
+    g.strokeCircle(-8, 0, 16);
+
+    // Bold Sharpie spit speed-lines spraying left
+    const lineAngles = [Math.PI - 0.42, Math.PI - 0.14, Math.PI + 0.14, Math.PI + 0.42];
+    for (const a of lineAngles) {
+      const ix = Math.cos(a) * 14;
+      const iy = Math.sin(a) * 14;
+      const ox = Math.cos(a) * 44;
+      const oy = Math.sin(a) * 44;
+      g.lineStyle(6, 0x111827, 0.92);
+      g.lineBetween(ix, iy, ox, oy);
+      g.lineStyle(2.5, 0xf3e8ff, 1);
+      g.lineBetween(ix, iy, ox, oy);
+    }
+
+    g.setScale(0.55);
+    this.tweens.add({
+      targets: g,
+      x: x - 18,
+      scaleX: 1.35,
+      scaleY: 1.2,
+      alpha: 0,
+      duration: 280,
+      ease: 'Cubic.easeOut',
+      onComplete: () => g.destroy(),
+    });
   }
 
   private launchKittenOffScreen(kitten: KittenRuntime): void {
@@ -5725,11 +7718,11 @@ export class BedroomScene extends Phaser.Scene {
       comp.sittingOut = true;
       comp.activeOnField = false;
       comp.hoppingBack = false;
+      comp.pausedForSwipe = false;
+      comp.flightSpinRadPerSec = 0;
       this.physicsWorld?.destroyBody(comp.id);
-      this.drawCompanionShape(comp.bodyGraphics, cfg, true);
-      comp.statusTag.setVisible(true);
+      this.setCompanionVisualMode(comp, 'rest');
       this.updateCompanionPoisonVisuals(comp);
-      comp.container.setAlpha(0.55);
       comp.container.setPosition(comp.restPos.x, comp.restPos.y);
       comp.container.setRotation(0);
 
@@ -5851,6 +7844,24 @@ export class BedroomScene extends Phaser.Scene {
     this.phase = outcome;
     this.waitingManualSecondLaunch = false;
     this.superStinkTimeLeft = 0;
+    this.activeLaunchAnim = null;
+    this.hairballPendingFire = false;
+    this.hairballCoughStage = 0;
+    this.activeModifiers = createEmptyTurnModifiers();
+    this.drClawStunnedTurns = 0;
+    this.drClawStunBadge?.setVisible(false);
+    this.time?.removeAllEvents();
+    for (const puff of this.activePowerUpPuffs) {
+      if (puff.scene) {
+        puff.destroy(true);
+      }
+    }
+    this.activePowerUpPuffs.clear();
+    this.actionFxGraphics?.clear();
+    this.giraffePoseTimer = 0;
+    this.drClawPoseTimer = 0;
+    this.setGiraffePose('idle');
+    this.setDrClawPose('idle');
 
     if (outcome === 'victory') {
       this.statusIcon = '🏆';
@@ -5887,7 +7898,7 @@ export class BedroomScene extends Phaser.Scene {
   // Visual Sync, Overlays & Effects
   // ---------------------------------------------------------------------------
 
-  private syncVisualsFromPhysics(): void {
+  private syncVisualsFromPhysics(dt: number): void {
     const pw = this.physicsWorld;
     if (!pw) {
       return;
@@ -5899,6 +7910,23 @@ export class BedroomScene extends Phaser.Scene {
         if (t) {
           comp.container.setPosition(t.x, t.y);
           comp.container.setRotation(t.rotationRad);
+        }
+        if (comp.sprite && comp.flightSpinRadPerSec !== 0) {
+          const vel = pw.getBodyVelocityScreen(comp.id);
+          const speed = vel ? Math.hypot(vel.x, vel.y) : 0;
+          if (speed > 130 || this.phase === 'super_stink') {
+            comp.sprite.rotation += comp.flightSpinRadPerSec * dt;
+          } else {
+            comp.flightSpinRadPerSec *= Math.pow(0.08, dt);
+            if (Math.abs(comp.flightSpinRadPerSec) < 0.25) {
+              comp.flightSpinRadPerSec = 0;
+            }
+            if (comp.id === 'stinky') {
+              // Gently level Stinky back upright once he settles on the floor
+              const normAngle = Phaser.Math.Angle.Wrap(comp.sprite.rotation);
+              comp.sprite.rotation = Phaser.Math.Linear(normAngle, 0, clamp(dt * 10, 0, 1));
+            }
+          }
         }
       }
     }
@@ -5914,7 +7942,7 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     for (const kitten of this.kittens.values()) {
-      if (!kitten.removed && !kitten.hopping && !kitten.befriending) {
+      if (!kitten.removed && !kitten.hopping && !kitten.befriending && !kitten.swiping) {
         const t = pw.getBodyTransformScreen(kitten.id);
         if (t) {
           kitten.container.setPosition(t.x, t.y);
@@ -5957,13 +7985,76 @@ export class BedroomScene extends Phaser.Scene {
     }
   }
 
-  private updateIdleAnimations(): void {
-    const bob = Math.sin(this.sceneElapsedSec * 3.1) * 2.2;
-    if (this.giraffeContainer) {
-      this.giraffeContainer.y = this.preset.giraffePos.y + bob;
+  private updateLivingBreathing(): void {
+    const t = this.sceneElapsedSec;
+
+    // Giraffe gentle breathing & subtle bob when idle
+    if (
+      !this.activeLaunchAnim &&
+      this.giraffePose === 'idle' &&
+      this.giraffePoseTimer <= 0 &&
+      this.giraffeContainer
+    ) {
+      const b = Math.sin(t * 2.8) * 0.024;
+      this.giraffeContainer.y = this.preset.giraffePos.y + Math.sin(t * 2.8) * 1.6;
+      if (this.giraffeSprite) {
+        this.giraffeSprite.setScale(
+          this.giraffeBaseScaleX * (1 - b * 0.7),
+          this.giraffeBaseScaleY * (1 + b),
+        );
+      }
     }
-    if (this.drClawContainer) {
-      this.drClawContainer.y = this.preset.drClawPos.y - bob * 0.8;
+
+    // Dr. Claw chonky breathing & subtle bob when not coughing/spitting
+    if (
+      !this.hairballPendingFire &&
+      this.drClawPose === 'idle' &&
+      this.drClawPoseTimer <= 0 &&
+      this.drClawContainer
+    ) {
+      const b = Math.sin(t * 2.4 + 1.1) * 0.025;
+      this.drClawContainer.y =
+        this.preset.drClawPos.y - Math.sin(t * 2.4 + 1.1) * 1.4;
+      if (this.drClawSprite) {
+        this.drClawSprite.setScale(
+          this.drClawBaseScaleX * (1 + b),
+          this.drClawBaseScaleY * (1 - b * 0.8),
+        );
+      }
+    }
+
+    // Resting companions gentle idle breathing
+    for (const comp of this.companions.values()) {
+      if (
+        !comp.activeOnField &&
+        !comp.sittingOut &&
+        this.activeLaunchAnim?.compId !== comp.id &&
+        comp.sprite
+      ) {
+        const phaseOffset = comp.id === 'stinky' ? 0.5 : 2.1;
+        const b = Math.sin(t * 3.1 + phaseOffset) * 0.025;
+        comp.sprite.setScale(
+          comp.baseSpriteScaleX * (1 - b * 0.6),
+          comp.baseSpriteScaleY * (1 + b),
+        );
+      }
+    }
+
+    // Idle kittens gentle breathing
+    for (const kitten of this.kittens.values()) {
+      if (
+        !kitten.removed &&
+        !kitten.hopping &&
+        !kitten.swiping &&
+        !kitten.befriending &&
+        kitten.sprite
+      ) {
+        const b = Math.sin(t * 3.4 + kitten.hopStartX * 0.03) * 0.025;
+        kitten.sprite.setScale(
+          kitten.baseSpriteScaleX * (1 - b * 0.6),
+          kitten.baseSpriteScaleY * (1 + b),
+        );
+      }
     }
   }
 
@@ -6174,8 +8265,30 @@ export class BedroomScene extends Phaser.Scene {
     color: string,
     fontSize = 20,
   ): void {
+    const now = this.sceneElapsedSec;
+    this.recentFloatingTexts = this.recentFloatingTexts.filter(
+      (entry) => now - entry.timeSec <= FLOATING_TEXT_RECENT_WINDOW_SEC,
+    );
+
+    const clampedX = clamp(x, 80, WORLD_WIDTH - 80);
+    let startY = clamp(y, 44, FLOOR_Y - 24);
+
+    for (let nudge = 0; nudge < 4; nudge += 1) {
+      const collides = this.recentFloatingTexts.some(
+        (entry) =>
+          Math.abs(entry.x - clampedX) < FLOATING_TEXT_OVERLAP_X_PX &&
+          Math.abs(entry.y - startY) < FLOATING_TEXT_OVERLAP_Y_PX,
+      );
+      if (!collides) {
+        break;
+      }
+      startY = Math.max(36, startY - FLOATING_TEXT_OVERLAP_Y_PX);
+    }
+
+    this.recentFloatingTexts.push({ x: clampedX, y: startY, timeSec: now });
+
     const label = this.add
-      .text(clamp(x, 80, WORLD_WIDTH - 80), clamp(y, 50, FLOOR_Y - 24), text, {
+      .text(clampedX, startY, text, {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: `${fontSize}px`,
         fontStyle: 'bold',
@@ -6186,12 +8299,21 @@ export class BedroomScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(DEPTH_FLOATING_TEXT);
 
+    const targetY = Math.max(30, startY - FLOATING_TEXT_RISE_PX);
+
     this.tweens.add({
       targets: label,
-      y: label.y - 46,
-      alpha: 0,
-      duration: 950,
+      y: targetY,
+      duration: FLOATING_TEXT_DURATION_MS,
       ease: 'Cubic.easeOut',
+    });
+
+    this.tweens.add({
+      targets: label,
+      alpha: 0,
+      delay: FLOATING_TEXT_HOLD_MS,
+      duration: FLOATING_TEXT_FADE_MS,
+      ease: 'Quad.easeIn',
       onComplete: () => label.destroy(),
     });
   }

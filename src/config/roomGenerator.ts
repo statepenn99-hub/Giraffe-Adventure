@@ -2,6 +2,7 @@ import {
   FLOOR_Y,
   RoomPresetSchema,
   WALL_THICKNESS,
+  WIDE_WORLD_WIDTH,
   WORLD_WIDTH,
 } from './defaults.ts';
 import { pickRandomPowerUpDrop } from '../game/rules.ts';
@@ -20,9 +21,19 @@ const GIRAFFE_POS = { x: 145, y: FLOOR_Y - 78 } as const;
 const DR_CLAW_POS = { x: 1115, y: FLOOR_Y - 68 } as const;
 const CHAOS_DR_CLAW_POS = { x: 1125, y: FLOOR_Y - 68 } as const;
 const ODIE_POS = { x: 1095, y: FLOOR_Y - 84 } as const;
+const PINK_OOGI_POS = { x: 2350, y: FLOOR_Y - 121 } as const;
 const KITCHEN_TABLE_X_MIN = 490;
 const KITCHEN_TABLE_X_MAX = 740;
 const KITCHEN_FLOOR_MAX_X = 965;
+const FAMILY_TABLE_WIDTH = 340;
+const FAMILY_TABLE_HEIGHT = 184;
+const FAMILY_TABLE_TOP_THICKNESS = 42;
+const FAMILY_TABLE_Y = FLOOR_Y - FAMILY_TABLE_HEIGHT * 0.5;
+const FAMILY_TABLE_TOP_Y = FLOOR_Y - FAMILY_TABLE_HEIGHT;
+const FAMILY_TABLE_X_MIN = 1080;
+const FAMILY_TABLE_X_MAX = 1480;
+const FAMILY_FLOOR_MIN_X = 380;
+const FAMILY_FLOOR_MAX_X = 2110;
 
 const FAN_X_MIN = 500;
 const FAN_X_MAX = 760;
@@ -1332,8 +1343,334 @@ function buildKitchenRoom(rng: () => number): RoomPresetDef {
   };
 }
 
+function buildFamilyRoom(rng: () => number): RoomPresetDef {
+  const tableX = randInt(FAMILY_TABLE_X_MIN, FAMILY_TABLE_X_MAX, rng);
+  const desk: BedroomDeskDef = {
+    x: tableX,
+    y: FAMILY_TABLE_Y,
+    width: FAMILY_TABLE_WIDTH,
+    height: FAMILY_TABLE_HEIGHT,
+    topThickness: FAMILY_TABLE_TOP_THICKNESS,
+  };
+
+  const leftZoneMin = FAMILY_FLOOR_MIN_X;
+  const leftZoneMax = tableX - FAMILY_TABLE_WIDTH * 0.5 - 24;
+  const underZoneMin = tableX - FAMILY_TABLE_WIDTH * 0.5 + 18;
+  const underZoneMax = tableX + FAMILY_TABLE_WIDTH * 0.5 - 18;
+  const rightZoneMin = tableX + FAMILY_TABLE_WIDTH * 0.5 + 24;
+  const rightZoneMax = FAMILY_FLOOR_MAX_X;
+
+  const leftClusters: ClusterSlot[] = [
+    {
+      width: 82,
+      build: (cx) => {
+        const basketH = 68;
+        const basketY = FLOOR_Y - basketH * 0.5 - STACK_CLEARANCE_PX;
+        const snowH = 52;
+        const snowY = basketY - basketH * 0.5 - snowH * 0.5 - STACK_CLEARANCE_PX;
+        return [
+          {
+            id: 'family_basket_1',
+            label: 'Toy Basket',
+            material: 'heavy_box',
+            x: cx,
+            y: basketY,
+            width: 82,
+            height: basketH,
+          },
+          {
+            id: 'family_snowman_1',
+            label: 'Ceramic Snowman',
+            material: 'breakable',
+            x: cx,
+            y: snowY,
+            width: 44,
+            height: snowH,
+            powerUpDrop: 'heal',
+          },
+        ];
+      },
+    },
+    {
+      width: 84,
+      build: (cx) => [
+        {
+          id: 'family_pillow_1',
+          label: 'Throw Pillow',
+          material: 'pillow',
+          x: cx,
+          y: FLOOR_Y - 24 - STACK_CLEARANCE_PX,
+          width: 82,
+          height: 48,
+        },
+      ],
+    },
+    {
+      width: 126,
+      build: (cx) => {
+        const bW = 58;
+        const bH = 52;
+        const gap = 8;
+        const baseY = FLOOR_Y - bH * 0.5 - STACK_CLEARANCE_PX;
+        const topH = 42;
+        const topY = baseY - bH * 0.5 - topH * 0.5 - STACK_CLEARANCE_PX;
+        const off = bW * 0.5 + gap * 0.5;
+        return [
+          {
+            id: 'family_boardgame_1',
+            label: 'Board Games',
+            material: 'wood',
+            x: cx - off,
+            y: baseY,
+            width: bW,
+            height: bH,
+          },
+          {
+            id: 'family_boardgame_2',
+            label: 'Board Games',
+            material: 'wood',
+            x: cx + off,
+            y: baseY,
+            width: bW,
+            height: bH,
+          },
+          {
+            id: 'family_boardgame_3',
+            label: 'Board Games',
+            material: 'wood',
+            x: cx,
+            y: topY,
+            width: 96,
+            height: topH,
+          },
+        ];
+      },
+    },
+  ];
+
+  const underClusters: ClusterSlot[] = [
+    {
+      width: 50,
+      build: (cx) => [
+        {
+          id: 'family_snowman_2',
+          label: 'Ceramic Snowman',
+          material: 'breakable',
+          x: cx,
+          y: FLOOR_Y - 26 - STACK_CLEARANCE_PX,
+          width: 46,
+          height: 52,
+          powerUpDrop: 'revive',
+        },
+      ],
+    },
+    {
+      width: 46,
+      build: (cx) => [
+        {
+          id: 'family_ball_1',
+          label: 'Bouncy Ball',
+          material: 'rubber',
+          x: cx,
+          y: FLOOR_Y - 22 - STACK_CLEARANCE_PX,
+          width: 44,
+          height: 44,
+        },
+      ],
+    },
+  ];
+
+  let litterBoxX = Math.round((rightZoneMin + rightZoneMax) * 0.5);
+  const rightClusters: ClusterSlot[] = [
+    {
+      width: 84,
+      build: (cx) => [
+        {
+          id: 'family_pillow_2',
+          label: 'Throw Pillow',
+          material: 'pillow',
+          x: cx,
+          y: FLOOR_Y - 24 - STACK_CLEARANCE_PX,
+          width: 82,
+          height: 48,
+        },
+      ],
+    },
+    {
+      width: 84,
+      build: (cx) => {
+        const basketH = 68;
+        const basketY = FLOOR_Y - basketH * 0.5 - STACK_CLEARANCE_PX;
+        const lampH = 64;
+        const lampY = basketY - basketH * 0.5 - lampH * 0.5 - STACK_CLEARANCE_PX;
+        return [
+          {
+            id: 'family_basket_2',
+            label: 'Toy Basket',
+            material: 'heavy_box',
+            x: cx,
+            y: basketY,
+            width: 82,
+            height: basketH,
+          },
+          {
+            id: 'family_lamp_2',
+            label: 'Shock Lamp',
+            material: 'lamp',
+            x: cx,
+            y: lampY,
+            width: 48,
+            height: lampH,
+          },
+        ];
+      },
+    },
+    {
+      width: 46,
+      build: (cx) => [
+        {
+          id: 'family_ball_2',
+          label: 'Bouncy Ball',
+          material: 'rubber',
+          x: cx,
+          y: FLOOR_Y - 22 - STACK_CLEARANCE_PX,
+          width: 44,
+          height: 44,
+        },
+      ],
+    },
+    {
+      width: LITTER_BOX_WIDTH,
+      build: (cx) => {
+        litterBoxX = cx;
+        return [];
+      },
+    },
+  ];
+
+  const tabletopStations: ClusterSlot[] = [
+    {
+      width: 78,
+      build: (cx) => {
+        const cupW = 36;
+        const cupH = 44;
+        const topH = 42;
+        const baseY = FAMILY_TABLE_TOP_Y - cupH * 0.5 - STACK_CLEARANCE_PX;
+        const topY = baseY - cupH * 0.5 - topH * 0.5 - STACK_CLEARANCE_PX;
+        return [
+          {
+            id: 'family_marker_cup_1',
+            label: 'Marker Cup',
+            material: 'plastic',
+            x: cx - 20,
+            y: baseY,
+            width: cupW,
+            height: cupH,
+          },
+          {
+            id: 'family_marker_cup_2',
+            label: 'Marker Cup',
+            material: 'plastic',
+            x: cx + 20,
+            y: baseY,
+            width: cupW,
+            height: cupH,
+          },
+          {
+            id: 'family_marker_cup_3',
+            label: 'Marker Cup',
+            material: 'plastic',
+            x: cx,
+            y: topY,
+            width: cupW,
+            height: topH,
+          },
+        ];
+      },
+    },
+    {
+      width: 48,
+      build: (cx) => [
+        {
+          id: 'family_gift_box',
+          label: 'Gift Box',
+          material: 'breakable',
+          x: cx,
+          y: FAMILY_TABLE_TOP_Y - 23 - STACK_CLEARANCE_PX,
+          width: 46,
+          height: 46,
+          powerUpDrop: pickRandomPowerUpDrop(rng),
+        },
+      ],
+    },
+    {
+      width: 50,
+      build: (cx) => [
+        {
+          id: 'family_lamp_1',
+          label: 'Shock Lamp',
+          material: 'lamp',
+          x: cx,
+          y: FAMILY_TABLE_TOP_Y - 32 - STACK_CLEARANCE_PX,
+          width: 48,
+          height: 64,
+        },
+      ],
+    },
+  ];
+
+  const props = [
+    ...placeClustersInRange(leftClusters, leftZoneMin, leftZoneMax, 26, rng),
+    ...placeClustersInRange(underClusters, underZoneMin, underZoneMax, 18, rng),
+    ...placeClustersInRange(rightClusters, rightZoneMin, rightZoneMax, 28, rng),
+    ...placeClustersInRange(
+      tabletopStations,
+      tableX - FAMILY_TABLE_WIDTH * 0.5 + 14,
+      tableX + FAMILY_TABLE_WIDTH * 0.5 - 14,
+      16,
+      rng,
+    ),
+  ];
+
+  return {
+    id: 'family_room',
+    name: 'Family Room (Pink Oogi — 2× Wide)',
+    description:
+      'Double-wide Family Room! Pan across the couch, fireplace, and coffee table to battle Boss Pink Oogi, Hairy Balls, and ceiling-crawling Blue Lizards!',
+    worldWidth: WIDE_WORLD_WIDTH,
+    theme: 'family_room',
+    bossId: 'pink_oogi',
+    hasCeilingFan: false,
+    hasLitterBox: false,
+    hasBlowingCurtains: false,
+    giraffePos: { ...GIRAFFE_POS },
+    drClawPos: { ...PINK_OOGI_POS },
+    ceilingFan: {
+      x: randInt(980, 1580, rng),
+      y: randInt(FAN_Y_MIN, FAN_Y_MAX, rng),
+      width: randInt(FAN_WIDTH_MIN, FAN_WIDTH_MAX, rng),
+      height: FAN_HEIGHT,
+    },
+    wallSwitch: {
+      x: WIDE_WORLD_WIDTH - WALL_THICKNESS - 20,
+      y: randInt(SWITCH_Y_MIN, SWITCH_Y_MAX, rng),
+      width: SWITCH_WIDTH,
+      height: SWITCH_HEIGHT,
+    },
+    litterBox: {
+      x: litterBoxX,
+      y: LITTER_BOX_Y,
+      width: LITTER_BOX_WIDTH,
+      height: LITTER_BOX_HEIGHT,
+    },
+    desk,
+    shelves: [],
+    props,
+  };
+}
+
 /**
- * Procedurally generates a fresh, non-overlapping, Zod-validated bedroom/kitchen layout
+ * Procedurally generates a fresh, non-overlapping, Zod-validated bedroom/kitchen/family_room layout
  * for the given preset using `rng` (deterministic when given a seeded PRNG).
  */
 export function generateRandomizedRoomPreset(
@@ -1353,6 +1690,9 @@ export function generateRandomizedRoomPreset(
       break;
     case 'kitchen':
       raw = buildKitchenRoom(rng);
+      break;
+    case 'family_room':
+      raw = buildFamilyRoom(rng);
       break;
   }
 

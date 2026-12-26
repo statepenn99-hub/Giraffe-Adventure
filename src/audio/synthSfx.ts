@@ -246,6 +246,54 @@ export class SynthSfx {
     this.noiseBurst(ctx, now + 0.06, 0.18, 2200, 0.1);
   }
 
+  public playBlowoutFart(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Hilarious raspy brassy cartoon raspberry fart blast + supersonic diaper pop!
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(64, now + 0.34);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.56);
+
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(28, now);
+    lfo.frequency.linearRampToValueAtTime(17, now + 0.54);
+    lfoGain.gain.setValueAtTime(26, now);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(340, now);
+    filter.Q.setValueAtTime(2.6, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.26, now + 0.03);
+    gain.gain.setValueAtTime(0.24, now + 0.36);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + 0.6);
+    lfo.stop(now + 0.6);
+
+    // Sputtery puff + diaper rocket POP!
+    this.noiseBurst(ctx, now, 0.38, 480, 0.18);
+    this.tone(ctx, 'sine', 280, 920, now + 0.22, 0.14, 0.15);
+  }
+
   public playSonicBark(): void {
     this.playBossVoiceClip('odie_bark', {
       cooldownSec: 0,
@@ -273,6 +321,78 @@ export class SynthSfx {
       this.tone(ctx, 'sawtooth', 145 + (i % 2) * 35, 95, start, 0.05, 0.11);
       this.noiseBurst(ctx, start, 0.045, 680, 0.09);
     }
+  }
+
+  public playOogiPincushion(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Sharp prickly bristle burst + bubbly poison sizzle
+    this.noiseBurst(ctx, now, 0.12, 3000, 0.14);
+    this.tone(ctx, 'sawtooth', 780, 320, now, 0.1, 0.12);
+    this.tone(ctx, 'triangle', 460, 210, now + 0.07, 0.14, 0.11);
+  }
+
+  public playOogiEyeWave(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Spooky whimsical wavy hypnosis gravity pulse!
+    this.tone(ctx, 'sine', 420, 690, now, 0.14, 0.13);
+    this.tone(ctx, 'sine', 690, 360, now + 0.13, 0.15, 0.13);
+    this.tone(ctx, 'triangle', 540, 820, now + 0.24, 0.16, 0.1);
+  }
+
+  public playEyesReturned(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    this.tone(ctx, 'sine', 480, 960, now, 0.12, 0.13);
+    this.tone(ctx, 'triangle', 720, 1280, now + 0.09, 0.14, 0.12);
+  }
+
+  public playOogiWaggle(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Playful rubbery boing-waggle while Pink Oogi hovers mid-air
+    this.tone(ctx, 'sine', 260, 440, now, 0.09, 0.1);
+    this.tone(ctx, 'sine', 440, 290, now + 0.09, 0.09, 0.1);
+  }
+
+  public playOogiBellyFlop(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Giant booming cartoon belly-flop splat!
+    this.tone(ctx, 'sine', 160, 38, now, 0.3, 0.22);
+    this.tone(ctx, 'triangle', 220, 58, now + 0.02, 0.24, 0.16);
+    this.noiseBurst(ctx, now, 0.25, 950, 0.18);
+  }
+
+  public playLevelUp(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Celebratory 5-note permanent level-up fanfare!
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.075;
+      const dur = idx === notes.length - 1 ? 0.36 : 0.12;
+      this.tone(ctx, 'triangle', freq, freq * 1.01, start, dur, 0.14);
+    });
   }
 
   public playPowerUp(): void {

@@ -49,8 +49,10 @@ import {
   type InventorySnapshot,
   type LastTurnMemory,
   type LaunchDelayMode,
+  type LivLivAttackMode,
   type MaterialConfig,
   type MaterialType,
+  type MinionVariant,
   type PersistentUpgradeId,
   type PersistentUpgradesState,
   type PlanningStep,
@@ -64,30 +66,39 @@ import {
 } from '../types/game.ts';
 import {
   addConsumableItem,
+  advanceBlowoutCharge,
   advanceDiaperCharge,
   applyDamage,
   applyFanAcceleration,
   applyPersistentUpgrade,
+  buildBlindRandomAim,
   buildYoloPlan,
+  canPropDamageMinion,
+  canSelectLivLiv,
   canUseCompanionSpecial,
   choosePowerUpEffect,
   clampAimValue,
   classifyHairballHit,
   classifyLitterBitHit,
   computeBffKittenNextX,
+  computeBlowoutDamage,
+  computeBlueLizardNextCeilingX,
   computeDiaperBlastVelocity,
   computeKittenGuardJumpVelocity,
   computeKittenNextX,
   computeLevelBossHp,
+  computeOogiAttackChoice,
   computePersistentStatMultipliers,
   computePoisonedStatMultiplier,
   computeReviveHp,
+  computeWideCameraScrollX,
   consumeInventoryItem,
   countTotalConsumables,
   createInitialCurtainWindState,
   createInitialSlowMoState,
   cycleFanState,
   evaluateBattleOutcome,
+  findEyeWaveBlocker,
   findTargetsInShockRadius,
   getCounterMoveLabel,
   getFanSpeedMultiplier,
@@ -95,18 +106,26 @@ import {
   getLevelDefaultPreset,
   getNextPlanningStep,
   getPrevPlanningStep,
+  isBlowoutReady,
+  isCompanionBlinded,
   isDiaperReady,
   isInsideOdieShakeZone,
   isLivLivUnlocked,
+  pickBlindTarget,
+  pickBlowoutDirection,
+  pickCameraLaunchFocusX,
   pickLitterBoxEffect,
   pickRandomPowerUpDrop,
+  resolveLivLivAttackMode,
   shouldShatterProp,
   shouldTriggerSuperStink,
+  shouldUnlockSuperLaunch,
   stepAimValue,
   stepCurtainWindState,
   stepReactionSlowMo,
   toggleCompanionQueue,
   triggerReactionSlowMo,
+  type BlindableHeroId,
   type CurtainWindState,
   type ReactionSlowMoState,
 } from './rules.ts';
@@ -140,12 +159,45 @@ const KITTEN_HOP_ARC_HEIGHT_PX = 62;
 const GIRAFFE_DISPLAY_HEIGHT_PX = 156;
 const DR_CLAW_DISPLAY_HEIGHT_PX = 146;
 const ODIE_DISPLAY_HEIGHT_PX = 176;
+const PINK_OOGI_DISPLAY_HEIGHT_PX = 242;
+const HAIRY_BALL_DISPLAY_HEIGHT_PX = 54;
+const BLUE_LIZARD_DISPLAY_HEIGHT_PX = 42;
+const BLUE_LIZARD_CEILING_Y = 34;
+const BLUE_LIZARD_CLIMB_SEC = 0.72;
+const BLUE_LIZARD_CRAWL_SEC = 0.78;
+const BLUE_LIZARD_DROP_TELEGRAPH_SEC = 0.62;
+const BLUE_LIZARD_DROP_FALL_SEC = 1.05;
+const BLUE_LIZARD_LICK_MIN_SEC = 2.2;
+const BLUE_LIZARD_LICK_MAX_SEC = 4.8;
+const BLUE_LIZARD_LICK_DURATION_SEC = 0.9;
+const HAIRY_BALL_IDLE_TOGGLE_SEC = 0.24;
+const PINK_OOGI_COBRA_FIDGET_DURATION_SEC = 2.4;
+const PINK_OOGI_PINCUSHION_HOLD_SEC = 0.88;
+const PINK_OOGI_EYE_WINDUP_SEC = 0.56;
+const EYE_WAVE_RADIUS_PX = 28;
+const EYE_WAVE_LIFETIME_SEC = 4.6;
+const PINK_OOGI_BELLY_LEAP_SEC = 0.34;
+const PINK_OOGI_BELLY_WAGGLE_END_SEC = 1.18;
+const PINK_OOGI_BELLY_SLAM_END_SEC = 1.4;
+const PINK_OOGI_BELLY_SPLAT_HOLD_SEC = 1.78;
+const PINK_OOGI_INCHWORM_CAM_WAIT_SEC = 0.72;
+const PINK_OOGI_INCHWORM_DURATION_SEC = 1.65;
+const PINK_OOGI_INCHWORM_POST_HOLD_SEC = 0.65;
+const CAMERA_OPENING_HOLD_SEC = 0.85;
+const CAMERA_OPENING_PAN_SEC = 1.65;
+const CAMERA_SMOOTH_LERP_RATE = 5.4;
+const CAMERA_DAMAGE_LERP_RATE = 9.2;
+const CAMERA_BLOWOUT_LERP_RATE = 18.0;
+const CAMERA_DAMAGE_SPOTLIGHT_SEC = 0.9;
 const LIVLIV_DISPLAY_HEIGHT_PX = 94;
 const LIVLIV_ACTION_DISPLAY_HEIGHT_PX = 102;
 const LIVLIV_DIAPER_PULL_SEC = 0.95;
 const LIVLIV_DIAPER_THROW_SEC = 1.18;
 const LIVLIV_DIAPER_RELEASE_SEC = 1.32;
 const LIVLIV_DIAPER_THROW_HOLD_SEC = 0.62;
+const LIVLIV_BLOWOUT_BEND_SEC = 0.85;
+const LIVLIV_BLOWOUT_HOLD_SEC = 0.68;
+const LIVLIV_BLOWOUT_PROJECTILE_LIFETIME_SEC = 3.2;
 const IDLE_FIDGET_MIN_COOLDOWN_SEC = 3.2;
 const IDLE_FIDGET_MAX_COOLDOWN_SEC = 6.8;
 const ODIE_WAG_FIDGET_DURATION_SEC = 1.4;
@@ -327,6 +379,7 @@ function loadSavedProgress(): SavedProgress {
         typeof u?.maxHpLevel === 'number' && Number.isFinite(u.maxHpLevel)
           ? Math.max(0, Math.floor(u.maxHpLevel))
           : 0,
+      superLaunchUnlocked: Boolean(u?.superLaunchUnlocked),
     };
 
     const starter = createStarterConsumables();
@@ -373,8 +426,9 @@ function buildInventorySnapshot(
   upgrades: PersistentUpgradesState,
   consumables: ConsumableInventory,
   activeModifiers: ActiveTurnModifiers,
+  superLaunchBoost?: number,
 ): InventorySnapshot {
-  const stats = computePersistentStatMultipliers(upgrades);
+  const stats = computePersistentStatMultipliers(upgrades, superLaunchBoost);
   return {
     levelNumber,
     upgrades: { ...upgrades },
@@ -384,6 +438,7 @@ function buildInventorySnapshot(
     damageBonusPct: stats.damageBonusPct,
     velocityBonusPct: stats.velocityBonusPct,
     maxHpBonus: stats.maxHpBonus,
+    superLaunchUnlocked: Boolean(upgrades.superLaunchUnlocked),
   };
 }
 
@@ -398,7 +453,67 @@ interface HpBarVisual {
 type GiraffePose = 'idle' | 'kick' | 'hammer';
 type DrClawPose = 'idle' | 'cough' | 'spit';
 type OdiePose = 'idle' | 'bark' | 'shake_stinky' | 'shake_pinky' | 'shake_livliv';
-type LivLivPose = 'idle' | 'diaper_pull' | 'throw';
+type PinkOogiPose =
+  | 'idle'
+  | 'cobra'
+  | 'pincushion'
+  | 'eye_surgery'
+  | 'belly_air'
+  | 'belly_splat'
+  | 'inchworm';
+type LivLivPose = 'idle' | 'diaper_pull' | 'throw' | 'blowout';
+
+interface ActiveBlowoutAnim {
+  elapsed: number;
+  direction: 'right' | 'left';
+  fartPlayed: boolean;
+  fired: boolean;
+  puffCount: number;
+}
+
+interface BlowoutProjectileRuntime {
+  direction: 'right' | 'left';
+  container: Phaser.GameObjects.Container;
+  sprite: Phaser.GameObjects.Image | null;
+  x: number;
+  y: number;
+  vx: number;
+  lifeLeft: number;
+  done: boolean;
+  hitIds: Set<string>;
+}
+
+interface EyeWaveRuntime {
+  id: string;
+  targetHero: BlindableHeroId;
+  container: Phaser.GameObjects.Container;
+  graphics: Phaser.GameObjects.Graphics;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  elapsed: number;
+  lifeLeft: number;
+  hit: boolean;
+}
+
+interface PinkOogiBellyFlopRuntime {
+  elapsed: number;
+  homePos: Vec2;
+  slamPos: Vec2;
+  waggleSoundCount: number;
+  slammed: boolean;
+  inchwormStarted: boolean;
+  cameraPanWaitSec: number;
+  inchwormElapsed: number;
+  postStandHoldSec: number;
+}
+
+interface StolenEyesVisual {
+  hero: BlindableHeroId;
+  sprite: Phaser.GameObjects.Image;
+  orbitPhase: number;
+}
 
 type IdleFidgetId = 'giraffe' | 'stinky' | 'pinky' | 'livliv' | 'boss';
 
@@ -548,6 +663,7 @@ interface PropRuntime {
 
 interface KittenRuntime {
   id: string;
+  variant: MinionVariant;
   label: string;
   hp: number;
   maxHp: number;
@@ -582,6 +698,24 @@ interface KittenRuntime {
   guardJumpedThisTurn: boolean;
   guardJumping: boolean;
   guardJumpTimeLeft: number;
+  lizardStage?:
+    | 'climbing_wall'
+    | 'ceiling_idle'
+    | 'ceiling_crawling'
+    | 'drop_telegraph'
+    | 'dropping'
+    | 'grounded';
+  lizardClimbProgress?: number;
+  lizardStartY?: number;
+  lizardDropTelegraphLeft?: number;
+  lizardDropElapsed?: number;
+  lizardDropStartX?: number;
+  lizardDropTarget?: 'giraffe' | CompanionId;
+  bellyFlopLaunched?: boolean;
+  bellyFlopLaunchLife?: number;
+  idleAnimTimer?: number;
+  idleAnimActive?: boolean;
+  idleAnimElapsed?: number;
 }
 
 interface ShrapnelRuntime {
@@ -667,16 +801,27 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
   const livlivMaxHp = tuning.livliv.maxHp + stats.maxHpBonus;
   const roomTheme = preset.theme ?? 'bedroom';
   const bossId = preset.bossId ?? 'dr_claw';
-  const bossName = bossId === 'odie' ? 'Odie' : 'Dr. Claw';
-  const baseBossHp = bossId === 'odie' ? tuning.odieMaxHp : tuning.drClawMaxHp;
+  const bossName =
+    bossId === 'pink_oogi'
+      ? 'Pink Oogi'
+      : bossId === 'odie'
+        ? 'Odie'
+        : 'Dr. Claw';
+  const baseBossHp =
+    bossId === 'pink_oogi'
+      ? tuning.pinkOogiMaxHp
+      : bossId === 'odie'
+        ? tuning.odieMaxHp
+        : tuning.drClawMaxHp;
   const bossMaxHp = computeLevelBossHp(baseBossHp, saved.levelNumber);
   const livLivUnlocked = isLivLivUnlocked(saved.levelNumber, tuning.roomPreset);
+  const worldWidth = preset.worldWidth ?? WORLD_WIDTH;
 
   const targets: TargetInfo[] = [
     {
       id: 'dr_claw',
       label: bossName,
-      icon: bossId === 'odie' ? '🐶' : '😼',
+      icon: bossId === 'pink_oogi' ? '🎀' : bossId === 'odie' ? '🐶' : '😼',
       kind: 'boss',
       x: preset.drClawPos.x,
       y: preset.drClawPos.y,
@@ -769,6 +914,10 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
       diaperCharge: 0,
       diaperMaxCharge: tuning.livLivDiaperChargeTurns,
       diaperReady: false,
+      blowoutCharge: 0,
+      blowoutMaxCharge: tuning.livLivBlowoutChargeTurns,
+      blowoutReady: false,
+      selectedAttackMode: 'diaper_bomb',
       sittingOut: false,
       poisonTurnsLeft: 0,
       activeOnField: false,
@@ -791,6 +940,9 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
     bossId,
     bossName,
     roomTheme,
+    worldWidth,
+    giraffeBlind: false,
+    livLivBlind: false,
     drClawHp: bossMaxHp,
     drClawMaxHp: bossMaxHp,
     drClawStunnedTurns: 0,
@@ -977,6 +1129,10 @@ export class GiraffeGameController implements GameCommandBridge {
     this.scene?.fillLivLivDiaper();
   }
 
+  public fillLivLivBlowout(): void {
+    this.scene?.fillLivLivBlowout();
+  }
+
   public grantTestInventory(): void {
     this.scene?.grantTestInventory();
   }
@@ -1072,6 +1228,7 @@ export class BedroomScene extends Phaser.Scene {
   private drClawBaseScaleY = 1;
   private drClawPose: DrClawPose = 'idle';
   private odiePose: OdiePose = 'idle';
+  private pinkOogiPose: PinkOogiPose = 'idle';
   private drClawPoseTimer = 0;
   private drClawHpBar: HpBarVisual | null = null;
   private drClawStunBadge: Phaser.GameObjects.Text | null = null;
@@ -1086,12 +1243,34 @@ export class BedroomScene extends Phaser.Scene {
   private activeOdieShake: OdieShakeRuntime | null = null;
   private activeLaunchAnim: ActiveLaunchAnim | null = null;
 
+  // Level 3 (2x-Wide Family Room & Boss Pink Oogi) runtime state
+  private currentWorldWidth = WORLD_WIDTH;
+  private openingPanActive = false;
+  private openingPanElapsed = 0;
+  private cameraTargetScrollX = 0;
+  private cameraSpotlightX: number | null = null;
+  private cameraSpotlightLeft = 0;
+  private lastLaunchedCompanionId: CompanionId | null = null;
+  private giraffeBlind = false;
+  private livLivBlind = false;
+  private oogiEyeWindupPending = false;
+  private oogiEyeWindupLeft = 0;
+  private oogiEyeTargetHero: BlindableHeroId | null = null;
+  private activeEyeWave: EyeWaveRuntime | null = null;
+  private activePinkOogiBellyFlop: PinkOogiBellyFlopRuntime | null = null;
+  private readonly stolenEyesVisuals: StolenEyesVisual[] = [];
+  private oogiMinionSpawnToggle = 0;
+  private blindAimBadgeText: Phaser.GameObjects.Text | null = null;
+
   private livLivDiaperCharge = 0;
+  private livLivBlowoutCharge = 0;
   private livLivPose: LivLivPose = 'idle';
   private livLivPoseTimer = 0;
   private livLivStinkWavesGraphics: Phaser.GameObjects.Graphics | null = null;
   private livLivReadyBadge: Phaser.GameObjects.Text | null = null;
   private activeDiaperProjectile: DiaperProjectileRuntime | null = null;
+  private activeBlowoutAnim: ActiveBlowoutAnim | null = null;
+  private activeBlowoutProjectile: BlowoutProjectileRuntime | null = null;
 
   private fanContainer: Phaser.GameObjects.Container | null = null;
   private fanAuraGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -1151,10 +1330,14 @@ export class BedroomScene extends Phaser.Scene {
     this.sfx.preloadCustomClips();
     this.load.image('bg_bedroom', '/assets/bg-bedroom.jpg');
     this.load.image('bg_kitchen', '/assets/bg-kitchen.jpg');
+    this.load.image('bg_family_room', '/assets/bg-family-room.jpg');
     this.load.image('giraffe', '/assets/sprites/giraffe.png');
     this.load.image('giraffe_kick', '/assets/sprites/giraffe_kick.png');
+    this.load.image('giraffe_kick_blind', '/assets/sprites/giraffe_kick_blind.png');
     this.load.image('giraffe_hammer', '/assets/sprites/giraffe_hammer.png');
+    this.load.image('giraffe_hammer_blind', '/assets/sprites/giraffe_hammer_blind.png');
     this.load.image('giraffe_idle_scratch', '/assets/sprites/giraffe_idle_scratch.png');
+    this.load.image('giraffe_blind', '/assets/sprites/giraffe_blind.png');
     this.load.image('stinky', '/assets/sprites/stinky.png');
     this.load.image('stinky_idle_yawn', '/assets/sprites/stinky_idle_yawn.png');
     this.load.image('pinky', '/assets/sprites/pinky.png');
@@ -1163,8 +1346,14 @@ export class BedroomScene extends Phaser.Scene {
     this.load.image('pinky_idle_sniff', '/assets/sprites/pinky_idle_sniff.png');
     this.load.image('livliv', '/assets/sprites/livliv.png');
     this.load.image('livliv_diaper_pull', '/assets/sprites/livliv_diaper_pull.png');
+    this.load.image('livliv_diaper_pull_blind', '/assets/sprites/livliv_diaper_pull_blind.png');
     this.load.image('livliv_throw', '/assets/sprites/livliv_throw.png');
+    this.load.image('livliv_throw_blind', '/assets/sprites/livliv_throw_blind.png');
+    this.load.image('livliv_blowout', '/assets/sprites/livliv_blowout.png');
+    this.load.image('livliv_blowout_blind', '/assets/sprites/livliv_blowout_blind.png');
     this.load.image('livliv_idle_thumb', '/assets/sprites/livliv_idle_thumb.png');
+    this.load.image('livliv_blind', '/assets/sprites/livliv_blind.png');
+    this.load.image('stolen_eyes', '/assets/sprites/stolen_eyes.png');
     this.load.image('diaper_projectile', '/assets/sprites/diaper_projectile.png');
     this.load.image('dr_claw', '/assets/sprites/dr_claw.png');
     this.load.image('dr_claw_cough', '/assets/sprites/dr_claw_cough.png');
@@ -1176,6 +1365,17 @@ export class BedroomScene extends Phaser.Scene {
     this.load.image('odie_shake_stinky', '/assets/sprites/odie_shake_stinky.png');
     this.load.image('odie_shake_pinky', '/assets/sprites/odie_shake_pinky.png');
     this.load.image('odie_shake_livliv', '/assets/sprites/odie_shake_livliv.png');
+    this.load.image('pink_oogi', '/assets/sprites/pink_oogi.png');
+    this.load.image('pink_oogi_idle_cobra', '/assets/sprites/pink_oogi_idle_cobra.png');
+    this.load.image('pink_oogi_pincushion', '/assets/sprites/pink_oogi_pincushion.png');
+    this.load.image('pink_oogi_eye_surgery', '/assets/sprites/pink_oogi_eye_surgery.png');
+    this.load.image('pink_oogi_belly_air', '/assets/sprites/pink_oogi_belly_air.png');
+    this.load.image('pink_oogi_belly_splat', '/assets/sprites/pink_oogi_belly_splat.png');
+    this.load.image('pink_oogi_inchworm', '/assets/sprites/pink_oogi_inchworm.png');
+    this.load.image('hairy_ball', '/assets/sprites/hairy_ball.png');
+    this.load.image('hairy_ball_idle_wave', '/assets/sprites/hairy_ball_idle_wave.png');
+    this.load.image('blue_lizard', '/assets/sprites/blue_lizard.png');
+    this.load.image('blue_lizard_idle_lick', '/assets/sprites/blue_lizard_idle_lick.png');
     this.load.image('kitten', '/assets/sprites/kitten.png');
     this.load.image('kitten_swipe', '/assets/sprites/kitten_swipe.png');
     this.load.image('kitten_bff', '/assets/sprites/kitten_bff.png');
@@ -1197,11 +1397,18 @@ export class BedroomScene extends Phaser.Scene {
     this.load.image('prop_kitchen_oven_mitt', '/assets/sprites/prop_kitchen_oven_mitt.png');
     this.load.image('prop_kitchen_tennis_ball', '/assets/sprites/prop_kitchen_tennis_ball.png');
     this.load.image('prop_kitchen_cereal', '/assets/sprites/prop_kitchen_cereal.png');
+    this.load.image('prop_family_boardgame', '/assets/sprites/prop_family_boardgame.png');
+    this.load.image('prop_family_pillow', '/assets/sprites/prop_family_pillow.png');
+    this.load.image('prop_family_basket', '/assets/sprites/prop_family_basket.png');
+    this.load.image('prop_family_marker_cup', '/assets/sprites/prop_family_marker_cup.png');
+    this.load.image('prop_family_snowman', '/assets/sprites/prop_family_snowman.png');
+    this.load.image('prop_family_floor_lamp', '/assets/sprites/prop_family_floor_lamp.png');
     this.load.image('fixture_fan', '/assets/sprites/fixture_fan.png');
     this.load.image('fixture_switch', '/assets/sprites/fixture_switch.png');
     this.load.image('fixture_litter_box', '/assets/sprites/fixture_litter_box.png');
     this.load.image('fixture_desk', '/assets/sprites/fixture_desk.png');
     this.load.image('kitchen_table', '/assets/sprites/kitchen_table.png');
+    this.load.image('family_coffee_table', '/assets/sprites/family_coffee_table.png');
     this.load.image('fixture_kitchen_mat', '/assets/sprites/fixture_kitchen_mat.png');
   }
 
@@ -1256,6 +1463,8 @@ export class BedroomScene extends Phaser.Scene {
     this.updateLitterBoxStinkVisuals();
     this.updateLivLivStinkWaves();
     this.updateActiveDiaperProjectile(dt);
+    this.updateActiveBlowoutAnim(rawDt);
+    this.updateActiveBlowoutProjectile(dt);
 
     switch (this.phase) {
       case 'player_setup':
@@ -1281,6 +1490,9 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     this.updateIdleFidgets(rawDt);
+    this.updateMinionIdles(rawDt);
+    this.updateStolenEyesOrbit(rawDt);
+    this.updateCameraPanning(rawDt);
     this.drawAimOverlays();
 
     this.snapshotEmitCooldown -= rawDt;
@@ -1315,10 +1527,7 @@ export class BedroomScene extends Phaser.Scene {
     if (!comp) {
       return;
     }
-    if (
-      id === 'livliv' &&
-      (!this.isLivLivCurrentlyUnlocked() || !this.isLivLivDiaperReady())
-    ) {
+    if (id === 'livliv' && !this.isLivLivSelectable()) {
       return;
     }
 
@@ -1609,10 +1818,7 @@ export class BedroomScene extends Phaser.Scene {
       if (!comp || comp.sittingOut) {
         return false;
       }
-      if (
-        id === 'livliv' &&
-        (!this.isLivLivCurrentlyUnlocked() || !this.isLivLivDiaperReady())
-      ) {
+      if (id === 'livliv' && !this.isLivLivSelectable()) {
         return false;
       }
       return true;
@@ -1669,10 +1875,7 @@ export class BedroomScene extends Phaser.Scene {
       if (!comp || comp.sittingOut) {
         return false;
       }
-      if (
-        id === 'livliv' &&
-        (!this.isLivLivCurrentlyUnlocked() || !this.isLivLivDiaperReady())
-      ) {
+      if (id === 'livliv' && !this.isLivLivSelectable()) {
         return false;
       }
       return true;
@@ -1718,10 +1921,7 @@ export class BedroomScene extends Phaser.Scene {
       if (!comp || comp.sittingOut) {
         continue;
       }
-      if (
-        id === 'livliv' &&
-        (!this.isLivLivCurrentlyUnlocked() || !this.isLivLivDiaperReady())
-      ) {
+      if (id === 'livliv' && !this.isLivLivSelectable()) {
         continue;
       }
       available.push(id);
@@ -1978,7 +2178,7 @@ export class BedroomScene extends Phaser.Scene {
       case 'freeze_enemies':
         this.drClawStunnedTurns += 1;
         this.drClawStunBadge?.setVisible(true);
-        if (!this.isOdieBoss() && this.drClawHp > 0) {
+        if (!this.isOdieBoss() && !this.isPinkOogiBoss() && this.drClawHp > 0) {
           this.sfx.playDrClawNeutralMeow();
         }
         if (this.drClawContainer) {
@@ -2011,7 +2211,7 @@ export class BedroomScene extends Phaser.Scene {
           meta.accentHex,
           meta.glowHex,
         );
-        this.pushLog(`❄️ Freeze Ray froze ${this.getBossName()} & all kittens!`);
+        this.pushLog(`❄️ Freeze Ray froze ${this.getBossName()} & all minions!`);
         break;
 
       case 'weak_enemies':
@@ -2021,11 +2221,11 @@ export class BedroomScene extends Phaser.Scene {
           clawPos.x,
           clawPos.y - 40,
           meta.icon,
-          'ENEMIES WEAKENED!',
+          'STINK CLOUD! ENEMIES WEAK!',
           meta.accentHex,
           meta.glowHex,
         );
-        this.pushLog('🌿 Catnip Cloud weakened enemies for the next turn!');
+        this.pushLog('💨 Stink Cloud weakened enemies for the next turn!');
         break;
 
       case 'stinky_brick_boom':
@@ -2286,12 +2486,24 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     const bffKitten = closest;
+    const minionKindName =
+      bffKitten.variant === 'hairy_ball'
+        ? 'Hairy Ball'
+        : bffKitten.variant === 'blue_lizard'
+          ? 'Blue Lizard'
+          : 'Kitten';
     bffKitten.isBff = true;
     bffKitten.befriending = true;
     bffKitten.highFivedThisTurn = false;
     bffKitten.stunnedTurns = 0;
+    bffKitten.bellyFlopLaunched = false;
+    if (bffKitten.variant === 'blue_lizard') {
+      bffKitten.lizardStage = 'grounded';
+      bffKitten.sprite?.setFlipY(false);
+      bffKitten.sprite?.setRotation(0);
+    }
     bffKitten.stunText.setVisible(false);
-    bffKitten.label = 'BFF Kitten';
+    bffKitten.label = `BFF ${minionKindName}`;
     bffKitten.container.disableInteractive();
     this.physicsWorld?.destroyBody(bffKitten.id);
 
@@ -2305,16 +2517,17 @@ export class BedroomScene extends Phaser.Scene {
       0xec4899,
       0xfbcfe8,
     );
-    this.pushLog('💖 Pinky called over a kitten to become BFFs!');
+    this.pushLog(`💖 Pinky called over a ${minionKindName} to become BFFs!`);
 
-    // Step 1 (420ms): Kitten trots happily right over to Pinky
-    const meetX = pinky.restPos.x + 56;
+    // Step 1 (760ms): Minion trots happily right over to Pinky and turns its butt toward her!
+    const meetX = pinky.restPos.x + 68;
     const meetY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 4;
+    this.cancelIdleFidget('pinky', true);
     this.tweens.add({
       targets: bffKitten.container,
       x: meetX,
-      y: meetY - 26,
-      duration: 210,
+      y: meetY - 38,
+      duration: 380,
       ease: 'Sine.easeOut',
       onComplete: () => {
         if (!bffKitten.container.scene || bffKitten.removed) {
@@ -2323,55 +2536,123 @@ export class BedroomScene extends Phaser.Scene {
         this.tweens.add({
           targets: bffKitten.container,
           y: meetY,
-          duration: 210,
+          duration: 380,
           ease: 'Bounce.easeOut',
           onComplete: () => {
             if (!bffKitten.container.scene || bffKitten.removed) {
               return;
             }
-            // Step 2 (360ms): The Butt Sniff!
-            this.spawnFloatingText(
-              pinky.restPos.x + 36,
-              meetY - 52,
-              '👃 *SNIFF SNIFF!*',
-              '#ec4899',
-              20,
-            );
-            for (const [idx, heart] of (['💕', '💖', '✨'] as const).entries()) {
-              this.spawnFloatingText(
-                meetX + (idx - 1) * 26,
-                meetY - 26 - idx * 8,
-                heart,
-                '#ec4899',
-                22,
-              );
-            }
+            // Minion turns around so its butt faces Pinky!
+            bffKitten.sprite?.setFlipX(true);
+
+            // Step 2 (1500ms): Slow, unmistakable 3-sniff Butt Sniff animation!
+            const setPinkySniffPose = (sniffing: boolean): void => {
+              if (!pinky.sprite || !pinky.container.scene) {
+                return;
+              }
+              const key =
+                sniffing && this.textures.exists('pinky_idle_sniff')
+                  ? 'pinky_idle_sniff'
+                  : 'pinky';
+              if (this.textures.exists(key)) {
+                pinky.sprite.setTexture(key);
+                this.scaleImageToHeight(pinky.sprite, 64);
+                pinky.baseSpriteScaleX = pinky.sprite.scaleX;
+                pinky.baseSpriteScaleY = pinky.sprite.scaleY;
+              }
+            };
 
             if (!pinky.activeOnField) {
+              setPinkySniffPose(true);
+              // Lean right up behind the minion's butt and perform 3 slow, clear sniffs!
               this.tweens.add({
                 targets: pinky.container,
-                x: pinky.restPos.x + 28,
-                y: pinky.restPos.y - 6,
-                duration: 160,
-                yoyo: true,
-                ease: 'Sine.easeInOut',
+                x: pinky.restPos.x + 30,
+                y: pinky.restPos.y - 4,
+                duration: 240,
+                ease: 'Sine.easeOut',
+                onComplete: () => {
+                  if (!pinky.container.scene) {
+                    return;
+                  }
+                  this.tweens.add({
+                    targets: pinky.container,
+                    x: pinky.restPos.x + 40,
+                    y: pinky.restPos.y - 10,
+                    duration: 200,
+                    yoyo: true,
+                    repeat: 2,
+                    ease: 'Sine.easeInOut',
+                  });
+                },
               });
             }
 
-            // Step 3 (350ms later): BFF Outfit Transformation & Box2D recreate!
-            this.time.delayedCall(360, () => {
+            // Toggle Pinky's wiggling nose sniff sprite & float hearts across the 1.5s sniff
+            this.spawnFloatingText(
+              pinky.restPos.x + 48,
+              meetY - 58,
+              '👃 *SNIFF...*',
+              '#ec4899',
+              22,
+            );
+            this.time.delayedCall(260, () => setPinkySniffPose(false));
+            this.time.delayedCall(460, () => {
+              setPinkySniffPose(true);
+              this.spawnFloatingText(meetX - 6, meetY - 40, '💕', '#ec4899', 24);
+            });
+            this.time.delayedCall(720, () => setPinkySniffPose(false));
+            this.time.delayedCall(920, () => {
+              setPinkySniffPose(true);
+              this.spawnFloatingText(
+                pinky.restPos.x + 52,
+                meetY - 72,
+                '👃 *SNIFF SNIFF!*',
+                '#ec4899',
+                23,
+              );
+              this.spawnFloatingText(meetX + 12, meetY - 46, '💖', '#ec4899', 24);
+            });
+            this.time.delayedCall(1220, () => {
+              setPinkySniffPose(false);
+              this.spawnFloatingText(meetX, meetY - 52, '✨', '#f59e0b', 24);
+            });
+
+            // Step 3 (1500ms later): Pinky hops back & BFF Transformation completes!
+            this.time.delayedCall(1500, () => {
+              setPinkySniffPose(false);
+              if (pinky.container.scene && !pinky.activeOnField) {
+                this.tweens.add({
+                  targets: pinky.container,
+                  x: pinky.restPos.x,
+                  y: pinky.restPos.y,
+                  duration: 280,
+                  ease: 'Back.easeOut',
+                });
+              }
               if (!bffKitten.container.scene || bffKitten.removed) {
                 return;
               }
-              const finalX = pinky.restPos.x + 76;
+              const finalX = pinky.restPos.x + 82;
               const finalY = FLOOR_Y - KITTEN_HEIGHT_PX * 0.5 - 4;
               bffKitten.hp = bffKitten.maxHp;
               bffKitten.befriending = false;
-              if (bffKitten.sprite && this.textures.exists('kitten_bff')) {
+              if (
+                bffKitten.variant === 'kitten' &&
+                bffKitten.sprite &&
+                this.textures.exists('kitten_bff')
+              ) {
                 bffKitten.sprite.setTexture('kitten_bff');
                 this.scaleImageToHeight(bffKitten.sprite, KITTEN_BFF_DISPLAY_HEIGHT_PX);
                 bffKitten.baseSpriteScaleX = bffKitten.sprite.scaleX;
                 bffKitten.baseSpriteScaleY = bffKitten.sprite.scaleY;
+                bffKitten.sprite.setFlipX(false);
+              } else if (bffKitten.sprite) {
+                // Keep Hairy Ball / Blue Lizard's own marker sprite facing right with a bright BFF glow!
+                bffKitten.sprite.setFlipX(true);
+                bffKitten.sprite.setFlipY(false);
+                bffKitten.sprite.setRotation(0);
+                bffKitten.sprite.setTint(0xfbcfe8);
               } else if (bffKitten.bodyGraphics) {
                 this.drawKittenShape(bffKitten.bodyGraphics, true);
               }
@@ -2404,7 +2685,7 @@ export class BedroomScene extends Phaser.Scene {
               this.sfx.playPowerUp();
               this.spawnBurstRing(finalX, finalY, 64, 0xfbcfe8, 0xec4899);
               this.spawnFloatingText(finalX, finalY - 56, '💖 NEW BFF!', '#ec4899', 22);
-              this.pushLog('💖 BFF Kitten joined your team! Ready to high-five & pounce!');
+              this.pushLog(`💖 ${bffKitten.label} joined your team! Ready to high-five & pounce!`);
               this.emitSnapshot();
             });
           },
@@ -2437,6 +2718,78 @@ export class BedroomScene extends Phaser.Scene {
     }
     this.sfx.playDiaperPull();
     this.pushLog("👶 Liv Liv's Dirty Diaper is FULL and ready to blast!");
+    this.emitSnapshot();
+  }
+
+  public fillLivLivBlowout(): void {
+    this.livLivBlowoutCharge = Math.max(
+      1,
+      Math.floor(this.tuning.livLivBlowoutChargeTurns),
+    );
+    const livliv = this.companions.get('livliv');
+    if (livliv) {
+      this.spawnBurstRing(
+        livliv.container.x,
+        livliv.container.y - 16,
+        72,
+        0xfef08a,
+        0xf97316,
+      );
+      this.spawnFloatingText(
+        livliv.container.x,
+        livliv.container.y - 84,
+        '💥 BLOWOUT READY!!',
+        '#ea580c',
+        24,
+      );
+    }
+    this.sfx.playPowerUp();
+    this.pushLog(
+      `💥 Liv Liv's ${this.tuning.livLivBlowoutDamageMultiplier}× BLOWOUT special is FULLY CHARGED!`,
+    );
+    this.emitSnapshot();
+  }
+
+  private beginLivLivBlowoutLaunch(livliv: CompanionRuntime): void {
+    const direction = pickBlowoutDirection(this.livLivBlind);
+    // Firing either Liv Liv move resets BOTH cooldowns!
+    this.livLivDiaperCharge = 0;
+    this.livLivBlowoutCharge = 0;
+    this.livLivReadyBadge?.setVisible(false);
+    this.livLivStinkWavesGraphics?.clear();
+
+    this.cancelIdleFidget('livliv', false);
+    this.setLivLivPose('blowout');
+    if (livliv.sprite) {
+      livliv.sprite.setFlipX(direction === 'left');
+    }
+
+    this.activeBlowoutAnim = {
+      elapsed: 0,
+      direction,
+      fartPlayed: false,
+      fired: false,
+      puffCount: 0,
+    };
+
+    this.statusIcon = '💥';
+    this.statusBanner =
+      direction === 'left'
+        ? '🙈 OH NO! BLIND WRONG-WAY BLOWOUT!!'
+        : `💥 LIV LIV BLOWOUT!! (${this.tuning.livLivBlowoutDamageMultiplier}× DAMAGE!)`;
+
+    this.spawnFloatingText(
+      livliv.restPos.x,
+      livliv.restPos.y - 88,
+      direction === 'left' ? '🙈 WRONG WAY BLOWOUT!!' : '💥 BLOWOUT!!',
+      direction === 'left' ? '#9333ea' : '#ea580c',
+      26,
+    );
+    this.pushLog(
+      direction === 'left'
+        ? '🙈 Blind Liv Liv turned the WRONG WAY for BLOWOUT!!'
+        : `💥 Liv Liv bent over and charged up a ${this.tuning.livLivBlowoutDamageMultiplier}× BLOWOUT!`,
+    );
     this.emitSnapshot();
   }
 
@@ -2565,6 +2918,7 @@ export class BedroomScene extends Phaser.Scene {
     this.drClawBaseScaleY = 1;
     this.drClawPose = 'idle';
     this.odiePose = 'idle';
+    this.pinkOogiPose = 'idle';
     this.drClawPoseTimer = 0;
     this.drClawHpBar = null;
     this.drClawStunBadge = null;
@@ -2579,6 +2933,27 @@ export class BedroomScene extends Phaser.Scene {
     this.odieBarkPendingFire = false;
     this.odieBarkWindupLeft = 0;
     this.activeOdieShake = null;
+    this.openingPanActive = false;
+    this.openingPanElapsed = 0;
+    this.cameraSpotlightX = null;
+    this.cameraSpotlightLeft = 0;
+    this.lastLaunchedCompanionId = null;
+    this.giraffeBlind = false;
+    this.livLivBlind = false;
+    this.oogiEyeWindupPending = false;
+    this.oogiEyeWindupLeft = 0;
+    this.oogiEyeTargetHero = null;
+    this.activePinkOogiBellyFlop = null;
+    if (this.activeEyeWave) {
+      this.activeEyeWave.container.destroy(true);
+      this.activeEyeWave = null;
+    }
+    for (const se of this.stolenEyesVisuals) {
+      se.sprite.destroy();
+    }
+    this.stolenEyesVisuals.length = 0;
+    this.blindAimBadgeText?.destroy();
+    this.blindAimBadgeText = null;
 
     if (this.activeSonicBark) {
       this.activeSonicBark.container.destroy(true);
@@ -2589,6 +2964,8 @@ export class BedroomScene extends Phaser.Scene {
       this.activeDiaperProjectile.container.destroy(true);
       this.activeDiaperProjectile = null;
     }
+    this.activeBlowoutAnim = null;
+    this.destroyBlowoutProjectile();
 
     this.livLivPose = 'idle';
     this.livLivPoseTimer = 0;
@@ -2732,6 +3109,26 @@ export class BedroomScene extends Phaser.Scene {
     this.preset = this.tuning.randomizeRoomLayout
       ? generateRandomizedRoomPreset(this.tuning.roomPreset)
       : getRoomPreset(this.tuning.roomPreset);
+    this.currentWorldWidth = this.preset.worldWidth ?? WORLD_WIDTH;
+    this.cameras?.main?.setBounds(0, 0, this.currentWorldWidth, WORLD_HEIGHT);
+
+    // Unlock Permanent Super Launch Range Boost (~1.42x) upon reaching Level 3 / Family Room!
+    let superLaunchJustUnlocked = false;
+    if (
+      shouldUnlockSuperLaunch(
+        this.levelNumber,
+        this.tuning.roomPreset,
+        Boolean(this.upgrades.superLaunchUnlocked),
+      )
+    ) {
+      this.upgrades = {
+        ...this.upgrades,
+        superLaunchUnlocked: true,
+      };
+      this.persistProgress();
+      superLaunchJustUnlocked = true;
+    }
+
     const effectiveBossMax = this.getEffectiveDrClawMaxHp();
     const nextBossHp = fullReset ? effectiveBossMax : preservedClawHp;
     this.physicsWorld = new PhysicsWorld(
@@ -2768,13 +3165,19 @@ export class BedroomScene extends Phaser.Scene {
       this.turnNumber = 1;
       this.drClawStunnedTurns = 0;
       this.livLivDiaperCharge = 0;
+      this.livLivBlowoutCharge = 0;
       this.lastTurnMemory = null;
       this.activeModifiers = createEmptyTurnModifiers();
+      this.oogiMinionSpawnToggle = 0;
       this.eventLog = [];
       this.pushLog(`🏠 Level ${this.levelNumber} — ${this.preset.name}!`);
     } else {
       this.pushLog(
-        this.isKitchenTheme() ? '🧹 Reset kitchen props!' : '🧹 Reset bedroom props!',
+        this.isFamilyRoomTheme()
+          ? '🧹 Reset family room props!'
+          : this.isKitchenTheme()
+            ? '🧹 Reset kitchen props!'
+            : '🧹 Reset bedroom props!',
       );
     }
 
@@ -2822,6 +3225,49 @@ export class BedroomScene extends Phaser.Scene {
 
     this.ensureDefaultTargetSelected();
     this.updateSetupBanner();
+
+    // Opening camera pan in 2x-wide rooms: show Boss Pink Oogi on far right, then pan smoothly to heroes!
+    if (this.currentWorldWidth > WORLD_WIDTH && this.cameras?.main) {
+      const maxScroll = this.currentWorldWidth - WORLD_WIDTH;
+      this.cameras.main.scrollX = maxScroll;
+      this.cameraTargetScrollX = maxScroll;
+      this.openingPanActive = true;
+      this.openingPanElapsed = 0;
+      if (this.isPinkOogiBoss()) {
+        this.spawnFloatingText(
+          this.preset.drClawPos.x - 40,
+          this.preset.drClawPos.y - 165,
+          '🎀 BOSS PINK OOGI!',
+          '#db2777',
+          26,
+        );
+      }
+    } else if (this.cameras?.main) {
+      this.cameras.main.scrollX = 0;
+      this.cameraTargetScrollX = 0;
+      this.openingPanActive = false;
+    }
+
+    // Announce Permanent Super Launch Level-Up on Level 3 / Family Room load!
+    if (superLaunchJustUnlocked || (fullReset && this.isFamilyRoomTheme())) {
+      const pct = Math.round((this.tuning.wideRoomSpeedBoostMultiplier - 1) * 100);
+      this.sfx.playLevelUp();
+      this.spawnPowerUpFloatAndPuff(
+        WORLD_WIDTH * 0.5,
+        FLOOR_Y - 24,
+        '🚀',
+        superLaunchJustUnlocked
+          ? `PERMANENT LEVEL UP! +${pct}% THROW RANGE!`
+          : `SUPER LAUNCH ACTIVE! (+${pct}% RANGE)`,
+        0xdb2777,
+        0xfbcfe8,
+        'bottom',
+      );
+      this.pushLog(
+        `⭐ PERMANENT LEVEL UP! Super Launch unlocked (+${pct}% throw range across all levels)!`,
+      );
+    }
+
     this.emitSnapshot();
   }
 
@@ -2835,18 +3281,29 @@ export class BedroomScene extends Phaser.Scene {
     }
     g.clear();
 
-    const bgKey = this.isKitchenTheme() ? 'bg_kitchen' : 'bg_bedroom';
+    const bgKey = this.isFamilyRoomTheme()
+      ? 'bg_family_room'
+      : this.isKitchenTheme()
+        ? 'bg_kitchen'
+        : 'bg_bedroom';
     if (this.textures.exists(bgKey)) {
       this.bgImage = this.add
-        .image(WORLD_WIDTH * 0.5, WORLD_HEIGHT * 0.5, bgKey)
-        .setDisplaySize(WORLD_WIDTH, WORLD_HEIGHT)
+        .image(this.currentWorldWidth * 0.5, WORLD_HEIGHT * 0.5, bgKey)
+        .setDisplaySize(this.currentWorldWidth, WORLD_HEIGHT)
         .setDepth(DEPTH_BG);
     } else {
       // Safe fallback room fill if texture ever fails to load
-      g.fillStyle(this.isKitchenTheme() ? 0xfef9c3 : 0xdff2ff, 1);
-      g.fillRect(0, 0, WORLD_WIDTH, FLOOR_Y);
+      g.fillStyle(
+        this.isFamilyRoomTheme()
+          ? 0xfef3c7
+          : this.isKitchenTheme()
+            ? 0xfef9c3
+            : 0xdff2ff,
+        1,
+      );
+      g.fillRect(0, 0, this.currentWorldWidth, FLOOR_Y);
       g.fillStyle(this.isKitchenTheme() ? 0xe2e8f0 : 0xd6a676, 1);
-      g.fillRect(0, FLOOR_Y, WORLD_WIDTH, WORLD_HEIGHT - FLOOR_Y);
+      g.fillRect(0, FLOOR_Y, this.currentWorldWidth, WORLD_HEIGHT - FLOOR_Y);
     }
 
     // Hand-drawn Sharpie & marker wooden shelves from active preset
@@ -2927,18 +3384,18 @@ export class BedroomScene extends Phaser.Scene {
     // Floor
     pw.createStaticBox(
       { id: 'wall_floor', kind: 'wall', isStatic: true, tag: 'floor' },
-      WORLD_WIDTH * 0.5,
+      this.currentWorldWidth * 0.5,
       FLOOR_Y + WALL_THICKNESS * 0.5,
-      WORLD_WIDTH + WALL_THICKNESS * 2,
+      this.currentWorldWidth + WALL_THICKNESS * 2,
       WALL_THICKNESS,
       wallOpts,
     );
     // Ceiling
     pw.createStaticBox(
       { id: 'wall_ceiling', kind: 'wall', isStatic: true, tag: 'ceiling' },
-      WORLD_WIDTH * 0.5,
+      this.currentWorldWidth * 0.5,
       -WALL_THICKNESS * 0.5,
-      WORLD_WIDTH + WALL_THICKNESS * 2,
+      this.currentWorldWidth + WALL_THICKNESS * 2,
       WALL_THICKNESS,
       wallOpts,
     );
@@ -2954,7 +3411,7 @@ export class BedroomScene extends Phaser.Scene {
     // Right wall
     pw.createStaticBox(
       { id: 'wall_right', kind: 'wall', isStatic: true, tag: 'right' },
-      WORLD_WIDTH + WALL_THICKNESS * 0.5 - 12,
+      this.currentWorldWidth + WALL_THICKNESS * 0.5 - 12,
       WORLD_HEIGHT * 0.5,
       WALL_THICKNESS,
       WORLD_HEIGHT + WALL_THICKNESS * 2,
@@ -3004,7 +3461,11 @@ export class BedroomScene extends Phaser.Scene {
       .container(desk.x, desk.y)
       .setDepth(DEPTH_ENTITIES - 1);
 
-    const tableKey = this.isKitchenTheme() ? 'kitchen_table' : 'fixture_desk';
+    const tableKey = this.isFamilyRoomTheme()
+      ? 'family_coffee_table'
+      : this.isKitchenTheme()
+        ? 'kitchen_table'
+        : 'fixture_desk';
     if (this.textures.exists(tableKey)) {
       const sprite = this.add
         .image(0, 0, tableKey)
@@ -3984,10 +4445,16 @@ export class BedroomScene extends Phaser.Scene {
     }
     const key =
       pose === 'kick'
-        ? 'giraffe_kick'
+        ? this.giraffeBlind
+          ? 'giraffe_kick_blind'
+          : 'giraffe_kick'
         : pose === 'hammer'
-          ? 'giraffe_hammer'
-          : 'giraffe';
+          ? this.giraffeBlind
+            ? 'giraffe_hammer_blind'
+            : 'giraffe_hammer'
+          : this.giraffeBlind
+            ? 'giraffe_blind'
+            : 'giraffe';
     if (this.textures.exists(key)) {
       this.giraffeSprite.setTexture(key);
       this.scaleImageToHeight(this.giraffeSprite, GIRAFFE_DISPLAY_HEIGHT_PX);
@@ -4012,8 +4479,9 @@ export class BedroomScene extends Phaser.Scene {
   private createDrClaw(): void {
     const { x, y } = this.preset.drClawPos;
     const isOdie = this.isOdieBoss();
-    const width = isOdie ? 110 : 94;
-    const height = isOdie ? 154 : 128;
+    const isPinkOogi = this.isPinkOogiBoss();
+    const width = isPinkOogi ? 128 : isOdie ? 110 : 94;
+    const height = isPinkOogi ? 216 : isOdie ? 154 : 128;
 
     this.physicsWorld?.createStaticBox(
       { id: 'dr_claw', kind: 'boss', isStatic: true },
@@ -4033,8 +4501,12 @@ export class BedroomScene extends Phaser.Scene {
     const children: Phaser.GameObjects.GameObject[] = [];
     let sprite: Phaser.GameObjects.Image | null = null;
 
-    const bossKey = isOdie ? 'odie' : 'dr_claw';
-    const bossDisplayH = isOdie ? ODIE_DISPLAY_HEIGHT_PX : DR_CLAW_DISPLAY_HEIGHT_PX;
+    const bossKey = isPinkOogi ? 'pink_oogi' : isOdie ? 'odie' : 'dr_claw';
+    const bossDisplayH = isPinkOogi
+      ? PINK_OOGI_DISPLAY_HEIGHT_PX
+      : isOdie
+        ? ODIE_DISPLAY_HEIGHT_PX
+        : DR_CLAW_DISPLAY_HEIGHT_PX;
 
     if (this.textures.exists(bossKey)) {
       sprite = this.add.image(0, 0, bossKey).setOrigin(0.5, 0.5);
@@ -4044,16 +4516,17 @@ export class BedroomScene extends Phaser.Scene {
       children.push(sprite);
     } else {
       const g = this.add.graphics();
-      g.fillStyle(isOdie ? 0xb45309 : 0x7c3aed, 1);
+      g.fillStyle(isPinkOogi ? 0xec4899 : isOdie ? 0xb45309 : 0x7c3aed, 1);
       g.fillRoundedRect(-width * 0.5, -height * 0.5, width, height, 24);
-      g.lineStyle(4, isOdie ? 0x451a03 : 0x3b0764, 1);
+      g.lineStyle(4, isPinkOogi ? 0x831843 : isOdie ? 0x451a03 : 0x3b0764, 1);
       g.strokeRoundedRect(-width * 0.5, -height * 0.5, width, height, 24);
       children.push(g);
     }
 
-    const hpBar = this.createHpBar(isOdie ? 110 : 96, isOdie ? -104 : -88);
+    const hpBarY = isPinkOogi ? -144 : isOdie ? -104 : -88;
+    const hpBar = this.createHpBar(isPinkOogi ? 124 : isOdie ? 110 : 96, hpBarY);
     const stunBadge = this.add
-      .text(0, isOdie ? -124 : -108, '⚡ STUNNED!', {
+      .text(0, hpBarY - 20, '⚡ STUNNED!', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '14px',
         fontStyle: 'bold',
@@ -4078,6 +4551,7 @@ export class BedroomScene extends Phaser.Scene {
     this.drClawSprite = sprite;
     this.drClawPose = 'idle';
     this.odiePose = 'idle';
+    this.pinkOogiPose = 'idle';
     this.drClawPoseTimer = 0;
     this.drClawHpBar = hpBar;
     this.drClawStunBadge = stunBadge;
@@ -4167,7 +4641,64 @@ export class BedroomScene extends Phaser.Scene {
     }
   }
 
+  private setPinkOogiPose(pose: PinkOogiPose): void {
+    this.pinkOogiPose = pose;
+    if (pose !== 'idle' && pose !== 'cobra') {
+      this.cancelIdleFidget('boss', false);
+    }
+    if (!this.drClawSprite || !this.isPinkOogiBoss()) {
+      return;
+    }
+    const key =
+      pose === 'cobra'
+        ? 'pink_oogi_idle_cobra'
+        : pose === 'pincushion'
+          ? 'pink_oogi_pincushion'
+          : pose === 'eye_surgery'
+            ? 'pink_oogi_eye_surgery'
+            : pose === 'belly_air'
+              ? 'pink_oogi_belly_air'
+              : pose === 'belly_splat'
+                ? 'pink_oogi_belly_splat'
+                : pose === 'inchworm'
+                  ? 'pink_oogi_inchworm'
+                  : 'pink_oogi';
+    const targetH =
+      pose === 'belly_splat'
+        ? 112
+        : pose === 'inchworm'
+          ? 148
+          : pose === 'belly_air'
+            ? 190
+            : PINK_OOGI_DISPLAY_HEIGHT_PX;
+    if (this.textures.exists(key)) {
+      this.drClawSprite.setTexture(key);
+      this.scaleImageToHeight(this.drClawSprite, targetH);
+      this.drClawBaseScaleX = this.drClawSprite.scaleX;
+      this.drClawBaseScaleY = this.drClawSprite.scaleY;
+    }
+    this.drClawSprite.setPosition(0, 0);
+    if (pose === 'idle') {
+      this.drClawSprite.setFlipX(false);
+      this.drClawSprite.setRotation(0);
+      this.drClawSprite.setScale(this.drClawBaseScaleX, this.drClawBaseScaleY);
+      if (this.drClawContainer) {
+        this.drClawContainer.setPosition(
+          this.preset.drClawPos.x,
+          this.preset.drClawPos.y,
+        );
+        this.drClawContainer.setRotation(0);
+      }
+    }
+  }
+
   private setDrClawPose(pose: DrClawPose): void {
+    if (this.isPinkOogiBoss()) {
+      if (pose === 'idle') {
+        this.setPinkOogiPose('idle');
+      }
+      return;
+    }
     if (this.isOdieBoss()) {
       if (pose === 'idle') {
         this.setOdiePose('idle');
@@ -4217,11 +4748,21 @@ export class BedroomScene extends Phaser.Scene {
       return;
     }
     const key =
-      pose === 'diaper_pull'
-        ? 'livliv_diaper_pull'
-        : pose === 'throw'
-          ? 'livliv_throw'
-          : 'livliv';
+      pose === 'blowout'
+        ? this.livLivBlind
+          ? 'livliv_blowout_blind'
+          : 'livliv_blowout'
+        : pose === 'diaper_pull'
+          ? this.livLivBlind
+            ? 'livliv_diaper_pull_blind'
+            : 'livliv_diaper_pull'
+          : pose === 'throw'
+            ? this.livLivBlind
+              ? 'livliv_throw_blind'
+              : 'livliv_throw'
+            : this.livLivBlind
+              ? 'livliv_blind'
+              : 'livliv';
     const targetH =
       pose === 'idle'
         ? LIVLIV_DISPLAY_HEIGHT_PX
@@ -4235,6 +4776,7 @@ export class BedroomScene extends Phaser.Scene {
     livliv.sprite.setRotation(0);
     livliv.sprite.setPosition(0, 0);
     if (pose === 'idle') {
+      livliv.sprite.setFlipX(false);
       livliv.sprite.setScale(livliv.baseSpriteScaleX, livliv.baseSpriteScaleY);
       livliv.container.setPosition(livliv.restPos.x, livliv.restPos.y);
       livliv.container.setRotation(0);
@@ -4250,15 +4792,23 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     g.clear();
+    const diaperReady = this.isLivLivDiaperReady();
+    const blowoutReady = this.isLivLivBlowoutReady();
     const ready =
-      this.isLivLivDiaperReady() &&
+      (diaperReady || blowoutReady) &&
       !livliv.sittingOut &&
-      this.activeLaunchAnim?.compId !== 'livliv';
+      this.activeLaunchAnim?.compId !== 'livliv' &&
+      !this.activeBlowoutAnim;
 
     badge.setVisible(ready);
     if (!ready) {
       return;
     }
+    badge.setText(
+      blowoutReady && this.getResolvedLivLivAttackMode() === 'blowout'
+        ? '💥 BLOWOUT!'
+        : '💨 READY!',
+    );
 
     const t = this.sceneElapsedSec;
     const pulse = 1 + Math.sin(t * 6.2) * 0.08;
@@ -4311,7 +4861,9 @@ export class BedroomScene extends Phaser.Scene {
       this.drClawPoseTimer > 0 &&
       !this.hairballPendingFire &&
       !this.odieBarkPendingFire &&
-      !this.activeOdieShake
+      !this.activeOdieShake &&
+      !this.oogiEyeWindupPending &&
+      !this.activePinkOogiBellyFlop
     ) {
       this.drClawPoseTimer = Math.max(0, this.drClawPoseTimer - dt);
       if (this.drClawContainer && this.drClawPoseTimer < 0.16) {
@@ -4323,15 +4875,21 @@ export class BedroomScene extends Phaser.Scene {
         );
       }
       if (this.drClawPoseTimer <= 0) {
-        if (this.isOdieBoss() && this.odiePose !== 'idle') {
+        if (this.isPinkOogiBoss() && this.pinkOogiPose !== 'idle') {
+          this.setPinkOogiPose('idle');
+        } else if (this.isOdieBoss() && this.odiePose !== 'idle') {
           this.setOdiePose('idle');
-        } else if (!this.isOdieBoss() && this.drClawPose !== 'idle') {
+        } else if (!this.isOdieBoss() && !this.isPinkOogiBoss() && this.drClawPose !== 'idle') {
           this.setDrClawPose('idle');
         }
       }
     }
 
-    if (this.livLivPoseTimer > 0 && this.activeLaunchAnim?.compId !== 'livliv') {
+    if (
+      this.livLivPoseTimer > 0 &&
+      this.activeLaunchAnim?.compId !== 'livliv' &&
+      !this.activeBlowoutAnim
+    ) {
       this.livLivPoseTimer = Math.max(0, this.livLivPoseTimer - dt);
       if (this.livLivPoseTimer <= 0 && this.livLivPose !== 'idle') {
         this.setLivLivPose('idle');
@@ -4516,8 +5074,9 @@ export class BedroomScene extends Phaser.Scene {
       typeof mode === 'boolean' ? (mode ? 'ball' : 'rest') : mode;
 
     if (comp.id === 'livliv') {
-      if (this.textures.exists('livliv')) {
-        comp.sprite.setTexture('livliv');
+      const livKey = this.livLivBlind ? 'livliv_blind' : 'livliv';
+      if (this.textures.exists(livKey)) {
+        comp.sprite.setTexture(livKey);
         this.scaleImageToHeight(comp.sprite, LIVLIV_DISPLAY_HEIGHT_PX);
         comp.baseSpriteScaleX = comp.sprite.scaleX;
         comp.baseSpriteScaleY = comp.sprite.scaleY;
@@ -4621,6 +5180,29 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   private getPropTextureKey(def: RoomPropDef): string {
+    const isFamilyProp = this.isFamilyRoomTheme() || def.id.startsWith('family_');
+    if (isFamilyProp) {
+      switch (def.material) {
+        case 'wood':
+          return 'prop_family_boardgame';
+        case 'pillow':
+          return 'prop_family_pillow';
+        case 'rubber':
+          return 'prop_rubber';
+        case 'heavy_box':
+          return 'prop_family_basket';
+        case 'plastic':
+          return 'prop_family_marker_cup';
+        case 'lamp':
+          return 'prop_family_floor_lamp';
+        case 'breakable':
+          if (def.label.toLowerCase().includes('gift')) {
+            return 'prop_gift_box';
+          }
+          return 'prop_family_snowman';
+      }
+    }
+
     const isKitchenProp = this.isKitchenTheme() || def.id.startsWith('kitchen_');
     if (isKitchenProp) {
       switch (def.material) {
@@ -4825,6 +5407,12 @@ export class BedroomScene extends Phaser.Scene {
     this.giraffePoseTimer = 0;
     if (this.giraffeSprite) {
       this.giraffeSprite.setFlipX(false);
+    }
+
+    // If Liv Liv is firing her 5-turn Blowout special on her turn, execute Blowout directly!
+    if (comp.id === 'livliv' && this.getResolvedLivLivAttackMode() === 'blowout') {
+      this.beginLivLivBlowoutLaunch(comp);
+      return;
     }
 
     this.activeLaunchAnim = {
@@ -5277,17 +5865,40 @@ export class BedroomScene extends Phaser.Scene {
 
     const cfg = this.getCompanionConfig(comp.id);
     const origin = this.getLaunchOrigin();
-    const targetPos = this.resolveTargetPosition(comp.targetId);
+    const isBlinded = isCompanionBlinded(
+      comp.id,
+      this.giraffeBlind,
+      this.livLivBlind,
+    );
+    const blindPlan = isBlinded
+      ? buildBlindRandomAim(this.collectTargets())
+      : null;
+    const targetPos = this.resolveTargetPosition(
+      blindPlan ? blindPlan.targetId : comp.targetId,
+    );
     const gravityDown = this.getGravityDownPxPerSec2();
 
-    const effectiveArc =
-      this.tuning.aimControlMode === 'strength'
+    const effectiveArc = blindPlan
+      ? blindPlan.arcValue
+      : this.tuning.aimControlMode === 'strength'
         ? DEFAULT_ARC_VALUE
         : comp.arcValue;
-    const effectivePower =
-      this.tuning.aimControlMode === 'arc'
+    const effectivePower = blindPlan
+      ? blindPlan.powerValue
+      : this.tuning.aimControlMode === 'arc'
         ? DEFAULT_POWER_VALUE
         : comp.powerValue;
+
+    if (isBlinded) {
+      this.spawnFloatingText(
+        origin.x + 12,
+        origin.y - 104,
+        '🙈 BLIND RANDOM AIM!',
+        '#a855f7',
+        21,
+      );
+      this.pushLog(`🙈 ${cfg.name} launched blind with random aim!`);
+    }
 
     const velocity = computeLaunchVelocity(
       origin,
@@ -5325,6 +5936,7 @@ export class BedroomScene extends Phaser.Scene {
     comp.activeOnField = true;
     comp.hoppingBack = false;
     comp.pausedForSwipe = false;
+    this.lastLaunchedCompanionId = comp.id;
     comp.flightSpinRadPerSec = opts?.initialSpinRadPerSec ?? 0;
     comp.lastBounceAtSec = -10;
     comp.lastHitEnemyAtSec.clear();
@@ -5354,17 +5966,40 @@ export class BedroomScene extends Phaser.Scene {
 
     const cfg = this.getCompanionConfig('livliv');
     const origin = this.getLaunchOriginForCompanion('livliv');
-    const targetPos = this.resolveTargetPosition(comp.targetId);
+    const isBlinded = isCompanionBlinded(
+      'livliv',
+      this.giraffeBlind,
+      this.livLivBlind,
+    );
+    const blindPlan = isBlinded
+      ? buildBlindRandomAim(this.collectTargets())
+      : null;
+    const targetPos = this.resolveTargetPosition(
+      blindPlan ? blindPlan.targetId : comp.targetId,
+    );
     const gravityDown = this.getGravityDownPxPerSec2();
 
-    const effectiveArc =
-      this.tuning.aimControlMode === 'strength'
+    const effectiveArc = blindPlan
+      ? blindPlan.arcValue
+      : this.tuning.aimControlMode === 'strength'
         ? DEFAULT_ARC_VALUE
         : comp.arcValue;
-    const effectivePower =
-      this.tuning.aimControlMode === 'arc'
+    const effectivePower = blindPlan
+      ? blindPlan.powerValue
+      : this.tuning.aimControlMode === 'arc'
         ? DEFAULT_POWER_VALUE
         : comp.powerValue;
+
+    if (isBlinded) {
+      this.spawnFloatingText(
+        origin.x + 14,
+        origin.y - 84,
+        '🙈 BLIND DIAPER TOSS!',
+        '#a855f7',
+        21,
+      );
+      this.pushLog('🙈 Liv Liv fired her Diaper blind with random aim!');
+    }
 
     const velocity = computeLaunchVelocity(
       origin,
@@ -5420,8 +6055,9 @@ export class BedroomScene extends Phaser.Scene {
       lifeLeft: DIAPER_PROJECTILE_LIFETIME_SEC,
     };
 
-    // Reset Liv Liv's diaper charge upon firing; Liv Liv stays safely at restPos!
+    // Reset BOTH Liv Liv cooldowns upon firing either move; Liv Liv stays safely at restPos!
     this.livLivDiaperCharge = 0;
+    this.livLivBlowoutCharge = 0;
     this.livLivReadyBadge?.setVisible(false);
     this.livLivStinkWavesGraphics?.clear();
 
@@ -5448,7 +6084,7 @@ export class BedroomScene extends Phaser.Scene {
     if (
       diaper.lifeLeft <= 0 ||
       pos.x < -80 ||
-      pos.x > WORLD_WIDTH + 80 ||
+      pos.x > this.currentWorldWidth + 80 ||
       pos.y > WORLD_HEIGHT + 80
     ) {
       this.explodeDiaperProjectile(null);
@@ -5466,6 +6102,303 @@ export class BedroomScene extends Phaser.Scene {
       diaper.container.destroy(true);
     }
     this.activeDiaperProjectile = null;
+  }
+
+  private destroyBlowoutProjectile(): void {
+    const proj = this.activeBlowoutProjectile;
+    if (!proj) {
+      return;
+    }
+    proj.done = true;
+    if (proj.container.scene) {
+      proj.container.destroy(true);
+    }
+    this.activeBlowoutProjectile = null;
+  }
+
+  private updateActiveBlowoutAnim(rawDt: number): void {
+    const anim = this.activeBlowoutAnim;
+    if (!anim) {
+      return;
+    }
+    const livliv = this.companions.get('livliv');
+    if (!livliv) {
+      this.activeBlowoutAnim = null;
+      return;
+    }
+
+    anim.elapsed += rawDt;
+    const dirSign = anim.direction === 'right' ? 1 : -1;
+
+    if (anim.elapsed < LIVLIV_BLOWOUT_BEND_SEC) {
+      // Comical straining wobble while green stink puffs build behind her diaper!
+      const p = clamp(anim.elapsed / LIVLIV_BLOWOUT_BEND_SEC, 0, 1);
+      const jitterX = Math.sin(this.sceneElapsedSec * 50) * (2 + p * 5);
+      const jitterY = Math.cos(this.sceneElapsedSec * 44) * (1.5 + p * 3);
+      livliv.container.setPosition(
+        livliv.restPos.x + jitterX,
+        livliv.restPos.y + jitterY,
+      );
+      if (livliv.sprite) {
+        const swell = 1 + Math.sin(p * Math.PI) * 0.14;
+        livliv.sprite.setScale(
+          livliv.baseSpriteScaleX * swell,
+          livliv.baseSpriteScaleY * (2 - swell),
+        );
+      }
+      const wantedPuffs = Math.floor(anim.elapsed / 0.24) + 1;
+      if (anim.puffCount < wantedPuffs) {
+        anim.puffCount = wantedPuffs;
+        this.spawnBurstRing(
+          livliv.restPos.x + dirSign * 30,
+          livliv.restPos.y + 8,
+          28 + wantedPuffs * 8,
+          0xbef264,
+          0x65a30d,
+        );
+      }
+      return;
+    }
+
+    if (!anim.fired) {
+      anim.fired = true;
+      anim.fartPlayed = true;
+      livliv.container.setPosition(livliv.restPos.x, livliv.restPos.y);
+      if (livliv.sprite) {
+        livliv.sprite.setScale(livliv.baseSpriteScaleX, livliv.baseSpriteScaleY);
+      }
+
+      // FART BLAST!! Blow her diaper right off in a straight-line supersonic shot!
+      this.sfx.playBlowoutFart();
+      const blastX = livliv.restPos.x + dirSign * 34;
+      const blastY = livliv.restPos.y + 4;
+      this.spawnBurstRing(blastX, blastY, 110, 0x84cc16, 0xfacc15);
+      this.spawnFloatingText(
+        blastX + dirSign * 18,
+        blastY - 64,
+        '💨 *PFFFRRRRRRT!!*',
+        '#65a30d',
+        26,
+      );
+      this.cameras?.main?.shake(220, 0.01);
+
+      const container = this.add.container(blastX, blastY).setDepth(DEPTH_EFFECTS_FRONT + 4);
+      let sprite: Phaser.GameObjects.Image | null = null;
+      if (this.textures.exists('diaper_projectile')) {
+        sprite = this.add
+          .image(0, 0, 'diaper_projectile')
+          .setDisplaySize(66, 46)
+          .setOrigin(0.5, 0.5);
+        container.add(sprite);
+      } else {
+        const g = this.add.graphics();
+        g.fillStyle(0xfef9c3, 1);
+        g.fillRoundedRect(-28, -18, 56, 36, 12);
+        g.lineStyle(4, 0x111827, 1);
+        g.strokeRoundedRect(-28, -18, 56, 36, 12);
+        container.add(g);
+      }
+
+      this.activeBlowoutProjectile = {
+        direction: anim.direction,
+        container,
+        sprite,
+        x: blastX,
+        y: blastY,
+        vx: dirSign * this.tuning.livLivBlowoutSpeedPx,
+        lifeLeft: LIVLIV_BLOWOUT_PROJECTILE_LIFETIME_SEC,
+        done: false,
+        hitIds: new Set<string>(),
+      };
+
+      this.livLivPoseTimer = LIVLIV_BLOWOUT_HOLD_SEC;
+      this.activeBlowoutAnim = null;
+      this.advanceLaunchQueueState();
+      this.emitSnapshot();
+    }
+  }
+
+  private updateActiveBlowoutProjectile(dt: number): void {
+    const proj = this.activeBlowoutProjectile;
+    if (!proj || proj.done) {
+      return;
+    }
+
+    proj.lifeLeft -= dt;
+    proj.x += proj.vx * dt;
+    proj.container.setPosition(proj.x, proj.y);
+    if (proj.sprite) {
+      proj.sprite.rotation += (proj.direction === 'right' ? 28 : -28) * dt;
+    }
+
+    // Thick lime-green fart-rocket trail!
+    this.stinkTrails.push({
+      x: proj.x - (proj.direction === 'right' ? 22 : -22),
+      y: proj.y + (Math.random() * 14 - 7),
+      life: 0.42,
+      color: 0x84cc16,
+    });
+
+    const stats = this.getStatMultipliers();
+    const tenXDamage = computeBlowoutDamage(
+      this.tuning.livliv.baseDamage,
+      this.tuning.livLivBlowoutDamageMultiplier,
+      stats.damageMultiplier,
+      this.activeModifiers.doubleDamageActive,
+    );
+
+    if (proj.direction === 'right') {
+      // Straight-line sweep through props, minions, and Boss!
+      for (const prop of Array.from(this.props.values())) {
+        if (prop.shattered || proj.hitIds.has(prop.def.id)) {
+          continue;
+        }
+        const halfW = prop.def.width * 0.5 + 32;
+        const halfH = prop.def.height * 0.5 + 32;
+        if (
+          Math.abs(prop.container.x - proj.x) <= halfW &&
+          Math.abs(prop.container.y - proj.y) <= halfH
+        ) {
+          proj.hitIds.add(prop.def.id);
+          if (prop.material.shatterSpeedThreshold > 0) {
+            this.shatterProp(prop);
+          } else {
+            this.physicsWorld?.setBodyVelocityScreen(prop.def.id, 1050, -380);
+          }
+        }
+      }
+
+      for (const minion of Array.from(this.kittens.values())) {
+        if (minion.removed || minion.isBff || proj.hitIds.has(minion.id)) {
+          continue;
+        }
+        if (
+          Math.abs(minion.container.x - proj.x) <= 56 &&
+          Math.abs(minion.container.y - proj.y) <= 72
+        ) {
+          proj.hitIds.add(minion.id);
+          this.sfx.playDiaperSplat();
+          this.spawnBurstRing(minion.container.x, minion.container.y, 72, 0x84cc16, 0xfacc15);
+          this.damageKitten(
+            minion,
+            tenXDamage,
+            `💥 Liv Liv BLOWOUT ${this.tuning.livLivBlowoutDamageMultiplier}×`,
+          );
+        }
+      }
+
+      if (this.drClawContainer && this.drClawHp > 0 && !proj.hitIds.has('dr_claw')) {
+        const bossHalfW = this.isPinkOogiBoss() ? 86 : 74;
+        const bossHalfH = this.isPinkOogiBoss() ? 140 : 110;
+        if (
+          Math.abs(this.drClawContainer.x - proj.x) <= bossHalfW &&
+          Math.abs(this.drClawContainer.y - proj.y) <= bossHalfH
+        ) {
+          proj.hitIds.add('dr_claw');
+          this.sfx.playDiaperSplat();
+          this.cameras?.main?.shake(340, 0.016);
+          this.spawnBurstRing(
+            this.drClawContainer.x,
+            this.drClawContainer.y,
+            175,
+            0x84cc16,
+            0xfacc15,
+          );
+          this.spawnFloatingText(
+            this.drClawContainer.x,
+            this.drClawContainer.y - 125,
+            `💥 BLOWOUT! ${this.tuning.livLivBlowoutDamageMultiplier}× DAMAGE!!`,
+            '#ea580c',
+            28,
+          );
+          this.damageDrClaw(
+            tenXDamage,
+            `💥 Liv Liv BLOWOUT ${this.tuning.livLivBlowoutDamageMultiplier}×`,
+          );
+          this.destroyBlowoutProjectile();
+          if (
+            this.phase === 'player_launching' &&
+            this.pendingLaunchIndex >= this.pendingLaunchOrder.length &&
+            !this.waitingManualSecondLaunch &&
+            !this.activeLaunchAnim
+          ) {
+            this.enterSettlingPhase();
+          }
+          return;
+        }
+      }
+    } else {
+      // BLIND WRONG-WAY MISFIRE!! Sweeps straight LEFT into our own heroes!
+      const ffDmg = Math.max(1, Math.round(this.tuning.livLivBlowoutFriendlyFireDamage));
+
+      for (const allyId of ['pinky', 'stinky'] as const) {
+        const comp = this.companions.get(allyId);
+        if (!comp || comp.sittingOut || proj.hitIds.has(allyId)) {
+          continue;
+        }
+        if (
+          Math.abs(comp.container.x - proj.x) <= 46 &&
+          Math.abs(comp.container.y - proj.y) <= 72
+        ) {
+          proj.hitIds.add(allyId);
+          this.sfx.playDiaperSplat();
+          this.spawnBurstRing(comp.container.x, comp.container.y, 68, 0x84cc16, 0xef4444);
+          this.spawnFloatingText(
+            comp.container.x,
+            comp.container.y - 62,
+            '🙈 OOPS! BLOWOUT HIT!',
+            '#dc2626',
+            21,
+          );
+          this.damageCompanion(comp, ffDmg, '💥 Blind Blowout Misfire');
+        }
+      }
+
+      if (this.giraffeContainer && this.giraffeHp > 0 && !proj.hitIds.has('giraffe')) {
+        if (
+          Math.abs(this.giraffeContainer.x - proj.x) <= 56 &&
+          Math.abs(this.giraffeContainer.y - proj.y) <= 95
+        ) {
+          proj.hitIds.add('giraffe');
+          this.sfx.playDiaperSplat();
+          this.cameras?.main?.shake(240, 0.012);
+          this.spawnBurstRing(
+            this.giraffeContainer.x,
+            this.giraffeContainer.y,
+            96,
+            0x84cc16,
+            0xef4444,
+          );
+          this.spawnFloatingText(
+            this.giraffeContainer.x,
+            this.giraffeContainer.y - 118,
+            '🙈 OOPS! BLOWOUT HIT GIRAFFE!',
+            '#dc2626',
+            22,
+          );
+          this.damageGiraffe(ffDmg, '💥 Blind Blowout Misfire');
+        }
+      }
+    }
+
+    // Wall impact / expiration
+    if (
+      proj.lifeLeft <= 0 ||
+      proj.x <= WALL_THICKNESS ||
+      proj.x >= this.currentWorldWidth - WALL_THICKNESS
+    ) {
+      this.sfx.playDiaperSplat();
+      this.spawnBurstRing(proj.x, proj.y, 110, 0x84cc16, 0xfacc15);
+      this.destroyBlowoutProjectile();
+      if (
+        this.phase === 'player_launching' &&
+        this.pendingLaunchIndex >= this.pendingLaunchOrder.length &&
+        !this.waitingManualSecondLaunch &&
+        !this.activeLaunchAnim
+      ) {
+        this.enterSettlingPhase();
+      }
+    }
   }
 
   private explodeDiaperProjectile(directHitMeta: PhysicsBodyMeta | null): void {
@@ -5626,6 +6559,10 @@ export class BedroomScene extends Phaser.Scene {
       return;
     }
 
+    if (this.activeBlowoutAnim) {
+      return;
+    }
+
     if (this.activeLaunchAnim) {
       this.updateCompanionLaunchAnimation(dt);
       return;
@@ -5673,7 +6610,11 @@ export class BedroomScene extends Phaser.Scene {
         ignoreIds,
       ) ?? true;
 
-    if (settled) {
+    const blowoutInFlight =
+      this.activeBlowoutAnim !== null ||
+      (this.activeBlowoutProjectile !== null && !this.activeBlowoutProjectile.done);
+
+    if (settled && !blowoutInFlight) {
       this.settleHoldElapsed += dt;
     } else {
       this.settleHoldElapsed = 0;
@@ -5876,15 +6817,29 @@ export class BedroomScene extends Phaser.Scene {
     this.odieBarkWindupLeft = 0;
     this.activeOdieShake = null;
     this.odieShakeFxGraphics?.clear();
+    this.oogiEyeWindupPending = false;
+    this.oogiEyeWindupLeft = 0;
+    this.oogiEyeTargetHero = null;
+    this.activePinkOogiBellyFlop = null;
+    if (this.activeEyeWave) {
+      this.activeEyeWave.container.destroy(true);
+      this.activeEyeWave = null;
+    }
     this.drClawPoseTimer = 0;
-    if (this.isOdieBoss()) {
+    if (this.isPinkOogiBoss()) {
+      this.setPinkOogiPose('idle');
+    } else if (this.isOdieBoss()) {
       this.setOdiePose('idle');
     } else {
       this.setDrClawPose('idle');
     }
     this.fanBoostByBodyId.clear();
     const bossName = this.getBossName();
-    this.statusIcon = this.isOdieBoss() ? '🐶' : '😼';
+    this.statusIcon = this.isPinkOogiBoss()
+      ? '🎀'
+      : this.isOdieBoss()
+        ? '🐶'
+        : '😼';
     this.statusBanner = `${bossName}'s Turn! Toys hopping back!`;
 
     // Check if Odie catches an active toy inside his Shake Danger Zone!
@@ -5992,6 +6947,65 @@ export class BedroomScene extends Phaser.Scene {
         kitten.hopProgress = 0;
         kitten.hopReachesGiraffe = false;
         kitten.hopReachesBoss = bffHop.reachedBoss;
+      } else if (kitten.variant === 'blue_lizard') {
+        // Blue Lizard crawls upside-down along ceiling toward Giraffe, then drops down!
+        if (kitten.lizardStage === 'ceiling_idle' || kitten.lizardStage === 'ceiling_crawling') {
+          const effectiveCrawl = this.activeModifiers.enemiesWeakenedActive
+            ? this.tuning.blueLizardCrawlDistanceFraction * WEAK_ENEMIES_SCALE
+            : this.tuning.blueLizardCrawlDistanceFraction;
+          const dropTargetX = this.pickBlueLizardDropTargetX();
+          const crawl = computeBlueLizardNextCeilingX(
+            kitten.container.x,
+            dropTargetX,
+            effectiveCrawl,
+          );
+          kitten.lizardStage = 'ceiling_crawling';
+          kitten.hopping = true;
+          kitten.hopStartX = kitten.container.x;
+          kitten.hopStartY = BLUE_LIZARD_CEILING_Y;
+          kitten.hopTargetX = crawl.nextX;
+          kitten.hopBaseY = BLUE_LIZARD_CEILING_Y;
+          kitten.hopProgress = 0;
+          kitten.hopReachesGiraffe = crawl.shouldDrop;
+          kitten.hopReachesBoss = false;
+          this.physicsWorld?.setBodyGravityScale(kitten.id, 0);
+          this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+          continue;
+        } else if (kitten.lizardStage === 'grounded') {
+          const hop = computeKittenNextX(
+            kitten.container.x,
+            this.preset.giraffePos.x,
+            this.tuning.blueLizardCrawlDistanceFraction,
+          );
+          kitten.hopping = true;
+          kitten.hopStartX = kitten.container.x;
+          kitten.hopStartY = kitten.container.y;
+          kitten.hopTargetX = hop.nextX;
+          kitten.hopBaseY = floorBaseY;
+          kitten.hopProgress = 0;
+          kitten.hopReachesGiraffe = hop.reachedGiraffe;
+          kitten.hopReachesBoss = false;
+        } else {
+          continue;
+        }
+      } else if (kitten.variant === 'hairy_ball') {
+        const effectiveRoll = this.activeModifiers.enemiesWeakenedActive
+          ? this.tuning.hairyBallRollDistanceFraction * WEAK_ENEMIES_SCALE
+          : this.tuning.hairyBallRollDistanceFraction;
+        const roll = computeKittenNextX(
+          kitten.container.x,
+          this.preset.giraffePos.x,
+          effectiveRoll,
+        );
+        kitten.bellyFlopLaunched = false;
+        kitten.hopping = true;
+        kitten.hopStartX = kitten.container.x;
+        kitten.hopStartY = kitten.container.y;
+        kitten.hopTargetX = roll.nextX;
+        kitten.hopBaseY = FLOOR_Y - HAIRY_BALL_DISPLAY_HEIGHT_PX * 0.5 - 2;
+        kitten.hopProgress = 0;
+        kitten.hopReachesGiraffe = roll.reachedGiraffe;
+        kitten.hopReachesBoss = false;
       } else {
         const effectiveHopFraction = this.activeModifiers.enemiesWeakenedActive
           ? this.tuning.kittenHopDistanceFraction * WEAK_ENEMIES_SCALE
@@ -6015,22 +7029,56 @@ export class BedroomScene extends Phaser.Scene {
       this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
     }
 
-    // 3. Boss action (stunned check vs Odie Shake / Sonic Bark OR Dr. Claw Kittens + Hairball)
+    // 3. Boss action (stunned check vs Pink Oogi / Odie / Dr. Claw)
     if (this.drClawStunnedTurns > 0) {
       this.drClawStunnedTurns -= 1;
       this.drClawStunBadge?.setVisible(this.drClawStunnedTurns > 0);
-      if (!this.isOdieBoss()) {
+      if (!this.isOdieBoss() && !this.isPinkOogiBoss()) {
         this.sfx.playDrClawNeutralMeow();
       }
       this.statusIcon = '⚡';
       this.statusBanner = `⚡ ${bossName} is stunned!`;
-      this.pushLog(`⚡ ${bossName} is stunned and skips his attack!`);
+      this.pushLog(`⚡ ${bossName} is stunned and skips a turn!`);
       this.spawnFloatingText(
         this.preset.drClawPos.x,
-        this.preset.drClawPos.y - 90,
+        this.preset.drClawPos.y - (this.isPinkOogiBoss() ? 148 : 90),
         `⚡ ${bossName} is stunned!`,
         '#facc15',
       );
+    } else if (this.isPinkOogiBoss()) {
+      // Pink Oogi spawns Hairy Ball & Blue Lizard minions, then chooses Belly Flop (when 2+ Hairy Balls) or Eye Surgery!
+      this.spawnFamilyRoomMinions();
+      const activeHairyBalls = this.countActiveHairyBalls();
+      const blindCandidate = pickBlindTarget(
+        this.giraffeBlind,
+        this.livLivBlind,
+        this.isLivLivCurrentlyUnlocked(),
+      );
+      const attackChoice = computeOogiAttackChoice(
+        activeHairyBalls,
+        this.tuning.pinkOogiBellyFlopMinBalls,
+        blindCandidate !== null,
+      );
+      if (attackChoice === 'belly_flop') {
+        this.startPinkOogiBellyFlop();
+      } else if (attackChoice === 'eye_surgery' && blindCandidate) {
+        this.oogiEyeWindupPending = true;
+        this.oogiEyeWindupLeft = PINK_OOGI_EYE_WINDUP_SEC;
+        this.oogiEyeTargetHero = blindCandidate;
+        this.setPinkOogiPose('eye_surgery');
+        this.spawnFloatingText(
+          this.preset.drClawPos.x - 40,
+          this.preset.drClawPos.y - 148,
+          '👁️ EYE SURGERY!',
+          '#a855f7',
+          24,
+        );
+        this.statusIcon = '👁️';
+        this.statusBanner = 'Pink Oogi is casting Eye Surgery!';
+      } else {
+        this.statusIcon = '🎀';
+        this.statusBanner = 'Pink Oogi sent out her minions!';
+      }
     } else if (this.isOdieBoss()) {
       if (caughtCompId) {
         const caughtCfg = this.getCompanionConfig(caughtCompId);
@@ -6162,6 +7210,7 @@ export class BedroomScene extends Phaser.Scene {
 
     this.kittens.set(id, {
       id,
+      variant: 'kitten',
       label,
       hp: this.tuning.kittenMaxHp,
       maxHp: this.tuning.kittenMaxHp,
@@ -6207,6 +7256,1114 @@ export class BedroomScene extends Phaser.Scene {
       duration: 220,
       ease: 'Back.easeOut',
     });
+  }
+
+  private countActiveHairyBalls(): number {
+    let count = 0;
+    for (const m of this.kittens.values()) {
+      if (!m.removed && !m.isBff && m.variant === 'hairy_ball') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private countActiveBlueLizards(): number {
+    let count = 0;
+    for (const m of this.kittens.values()) {
+      if (!m.removed && !m.isBff && m.variant === 'blue_lizard') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private pickBlueLizardDropTargetX(): number {
+    for (const comp of this.companions.values()) {
+      if (comp.activeOnField && !comp.sittingOut && comp.container.x > this.preset.giraffePos.x + 80) {
+        return comp.container.x;
+      }
+    }
+    return this.preset.giraffePos.x;
+  }
+
+  private spawnFamilyRoomMinions(): void {
+    const maxMinions = Math.max(2, this.tuning.kittenMaxAlive);
+    if (this.countEnemyKittens() >= maxMinions) {
+      return;
+    }
+
+    const hairyCount = this.countActiveHairyBalls();
+    const lizardCount = this.countActiveBlueLizards();
+    let spawnedHairy = false;
+    let spawnedLizard = false;
+
+    // Ensure both Hairy Ball and Blue Lizard get lively representation on Pink Oogi's turns!
+    if (
+      hairyCount < 2 ||
+      (this.oogiMinionSpawnToggle % 2 === 0 && this.countEnemyKittens() < maxMinions)
+    ) {
+      const spawnX = clamp(
+        this.preset.drClawPos.x - 135 - hairyCount * 76,
+        600,
+        this.currentWorldWidth - 260,
+      );
+      const spawnY = FLOOR_Y - HAIRY_BALL_DISPLAY_HEIGHT_PX * 0.5 - 2;
+      this.createHairyBall(spawnX, spawnY);
+      spawnedHairy = true;
+    }
+
+    if (
+      this.countEnemyKittens() < maxMinions &&
+      (lizardCount < 2 && (!spawnedHairy || this.oogiMinionSpawnToggle % 2 === 0))
+    ) {
+      const lizardX = this.currentWorldWidth - WALL_THICKNESS - 28;
+      const lizardY = FLOOR_Y - 120;
+      this.createBlueLizard(lizardX, lizardY);
+      spawnedLizard = true;
+    } else if (!spawnedHairy && this.countEnemyKittens() < maxMinions) {
+      const spawnX = clamp(
+        this.preset.drClawPos.x - 145 - hairyCount * 72,
+        600,
+        this.currentWorldWidth - 260,
+      );
+      this.createHairyBall(spawnX, FLOOR_Y - HAIRY_BALL_DISPLAY_HEIGHT_PX * 0.5 - 2);
+      spawnedHairy = true;
+    }
+
+    this.oogiMinionSpawnToggle += 1;
+
+    if (spawnedHairy && spawnedLizard) {
+      this.pushLog('🎀 Pink Oogi summoned a Hairy Ball & a wall-climbing Blue Lizard!');
+    } else if (spawnedHairy) {
+      this.pushLog('🟣 Pink Oogi summoned a spiky Hairy Ball!');
+    } else if (spawnedLizard) {
+      this.pushLog('🦎 A Blue Lizard is climbing up the wall!');
+    }
+  }
+
+  private createHairyBall(x: number, y: number): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+    const id = `hairy_ball_${this.nextEntitySeq++}`;
+    const label = `Hairy Ball #${this.countActiveHairyBalls() + 1}`;
+    const radius = 24;
+
+    pw.createDynamicCircle(
+      { id, kind: 'kitten', isStatic: false, tag: 'hairy_ball' },
+      x,
+      y,
+      radius,
+      {
+        density: 0.75,
+        friction: 0.45,
+        restitution: 0.48,
+        linearDamping: 0.14,
+        categoryBits: COLLISION_CATEGORY.KITTEN,
+        maskBits: COLLISION_MASK.KITTEN,
+      },
+    );
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES + 1);
+    let sprite: Phaser.GameObjects.Image | null = null;
+    let bodyGraphics: Phaser.GameObjects.Graphics | null = null;
+    const children: Phaser.GameObjects.GameObject[] = [];
+
+    if (this.textures.exists('hairy_ball')) {
+      sprite = this.add.image(0, 0, 'hairy_ball').setOrigin(0.5, 0.5);
+      this.scaleImageToHeight(sprite, HAIRY_BALL_DISPLAY_HEIGHT_PX);
+      children.push(sprite);
+    } else {
+      bodyGraphics = this.add.graphics();
+      bodyGraphics.fillStyle(0xec4899, 1);
+      bodyGraphics.fillCircle(0, 0, radius);
+      bodyGraphics.lineStyle(3, 0x111827, 1);
+      bodyGraphics.strokeCircle(0, 0, radius);
+      children.push(bodyGraphics);
+    }
+
+    const maxHp = this.tuning.hairyBallMaxHp;
+    const hpBar = this.createHpBar(44, -36);
+    this.updateHpBar(hpBar, maxHp, maxHp, 0xec4899);
+
+    const stunText = this.add
+      .text(0, -50, '⚡', { fontSize: '15px' })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    const bffBadge = this.add
+      .text(0, -52, '💖 BFF', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '#ec4899',
+        padding: { x: 4, y: 1 },
+      })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    children.push(hpBar.container, stunText, bffBadge);
+    container.add(children);
+    container.setSize(62, 62);
+    container.setInteractive({ useHandCursor: true });
+    container.on('pointerup', () => {
+      if (!this.didDragAim) {
+        const runtime = this.kittens.get(id);
+        if (runtime && !runtime.isBff) {
+          this.selectTarget(id);
+        }
+      }
+    });
+
+    this.kittens.set(id, {
+      id,
+      variant: 'hairy_ball',
+      label,
+      hp: maxHp,
+      maxHp,
+      stunnedTurns: 0,
+      justSpawned: true,
+      removed: false,
+      isBff: false,
+      befriending: false,
+      highFivedThisTurn: false,
+      swiping: false,
+      swipeElapsed: 0,
+      swipeDefender: null,
+      swipeHitApplied: false,
+      swipeStartPos: { x, y },
+      swipeTargetPos: { x, y },
+      container,
+      sprite,
+      baseSpriteScaleX: sprite?.scaleX ?? 1,
+      baseSpriteScaleY: sprite?.scaleY ?? 1,
+      bodyGraphics,
+      hpBar,
+      stunText,
+      bffBadge,
+      hopping: false,
+      hopStartX: x,
+      hopStartY: y,
+      hopTargetX: x,
+      hopBaseY: y,
+      hopProgress: 0,
+      hopReachesGiraffe: false,
+      hopReachesBoss: false,
+      guardJumpedThisTurn: false,
+      guardJumping: false,
+      guardJumpTimeLeft: 0,
+      bellyFlopLaunched: false,
+      bellyFlopLaunchLife: 0,
+      idleAnimTimer: Math.random() * HAIRY_BALL_IDLE_TOGGLE_SEC,
+      idleAnimActive: false,
+      idleAnimElapsed: 0,
+    });
+
+    container.setScale(0.3);
+    this.tweens.add({
+      targets: container,
+      scaleX: 1,
+      scaleY: 1,
+      duration: 220,
+      ease: 'Back.easeOut',
+    });
+  }
+
+  private createBlueLizard(x: number, y: number): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+    const id = `blue_lizard_${this.nextEntitySeq++}`;
+    const label = `Blue Lizard #${this.countActiveBlueLizards() + 1}`;
+    const boxW = 54;
+    const boxH = 30;
+
+    pw.createDynamicBox(
+      { id, kind: 'kitten', isStatic: false, tag: 'blue_lizard' },
+      x,
+      y,
+      boxW,
+      boxH,
+      {
+        density: 0.55,
+        friction: 0.7,
+        restitution: 0.15,
+        linearDamping: 0.25,
+        fixedRotation: true,
+        gravityScale: 0,
+        categoryBits: COLLISION_CATEGORY.KITTEN,
+        maskBits: COLLISION_MASK.KITTEN,
+      },
+    );
+
+    const container = this.add.container(x, y).setDepth(DEPTH_ENTITIES + 2);
+    let sprite: Phaser.GameObjects.Image | null = null;
+    let bodyGraphics: Phaser.GameObjects.Graphics | null = null;
+    const children: Phaser.GameObjects.GameObject[] = [];
+
+    if (this.textures.exists('blue_lizard')) {
+      sprite = this.add.image(0, 0, 'blue_lizard').setOrigin(0.5, 0.5);
+      this.scaleImageToHeight(sprite, BLUE_LIZARD_DISPLAY_HEIGHT_PX);
+      // Climbing UP the right wall initially
+      sprite.setRotation(Math.PI * 0.5);
+      children.push(sprite);
+    } else {
+      bodyGraphics = this.add.graphics();
+      bodyGraphics.fillStyle(0x64748b, 1);
+      bodyGraphics.fillRoundedRect(-24, -14, 48, 28, 10);
+      bodyGraphics.lineStyle(3, 0x111827, 1);
+      bodyGraphics.strokeRoundedRect(-24, -14, 48, 28, 10);
+      children.push(bodyGraphics);
+    }
+
+    const maxHp = this.tuning.blueLizardMaxHp;
+    const hpBar = this.createHpBar(44, 28);
+    this.updateHpBar(hpBar, maxHp, maxHp, 0x3b82f6);
+
+    const stunText = this.add
+      .text(0, 42, '⚡', { fontSize: '15px' })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    const bffBadge = this.add
+      .text(0, 42, '💖 BFF', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '#ec4899',
+        padding: { x: 4, y: 1 },
+      })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    children.push(hpBar.container, stunText, bffBadge);
+    container.add(children);
+    container.setSize(68, 46);
+    container.setInteractive({ useHandCursor: true });
+    container.on('pointerup', () => {
+      if (!this.didDragAim) {
+        const runtime = this.kittens.get(id);
+        if (runtime && !runtime.isBff) {
+          this.selectTarget(id);
+        }
+      }
+    });
+
+    this.kittens.set(id, {
+      id,
+      variant: 'blue_lizard',
+      label,
+      hp: maxHp,
+      maxHp,
+      stunnedTurns: 0,
+      justSpawned: true,
+      removed: false,
+      isBff: false,
+      befriending: false,
+      highFivedThisTurn: false,
+      swiping: false,
+      swipeElapsed: 0,
+      swipeDefender: null,
+      swipeHitApplied: false,
+      swipeStartPos: { x, y },
+      swipeTargetPos: { x, y },
+      container,
+      sprite,
+      baseSpriteScaleX: sprite?.scaleX ?? 1,
+      baseSpriteScaleY: sprite?.scaleY ?? 1,
+      bodyGraphics,
+      hpBar,
+      stunText,
+      bffBadge,
+      hopping: false,
+      hopStartX: x,
+      hopStartY: y,
+      hopTargetX: x,
+      hopBaseY: BLUE_LIZARD_CEILING_Y,
+      hopProgress: 0,
+      hopReachesGiraffe: false,
+      hopReachesBoss: false,
+      guardJumpedThisTurn: false,
+      guardJumping: false,
+      guardJumpTimeLeft: 0,
+      lizardStage: 'climbing_wall',
+      lizardClimbProgress: 0,
+      lizardStartY: y,
+      idleAnimTimer:
+        BLUE_LIZARD_LICK_MIN_SEC +
+        Math.random() * (BLUE_LIZARD_LICK_MAX_SEC - BLUE_LIZARD_LICK_MIN_SEC),
+      idleAnimActive: false,
+      idleAnimElapsed: 0,
+    });
+  }
+
+  private startPinkOogiBellyFlop(): void {
+    const homePos = { ...this.preset.drClawPos };
+    const slamPos: Vec2 = {
+      x: clamp(homePos.x - 190, 500, this.currentWorldWidth - 260),
+      y: FLOOR_Y - 56,
+    };
+    this.activePinkOogiBellyFlop = {
+      elapsed: 0,
+      homePos,
+      slamPos,
+      waggleSoundCount: 0,
+      slammed: false,
+      inchwormStarted: false,
+      cameraPanWaitSec: 0,
+      inchwormElapsed: 0,
+      postStandHoldSec: 0,
+    };
+    this.setPinkOogiPose('belly_air');
+    this.statusIcon = '💥';
+    this.statusBanner = '🎀 PINK OOGI BELLY FLOP!!';
+    this.spawnFloatingText(
+      homePos.x - 40,
+      homePos.y - 165,
+      '🎀 BELLY FLOP!!',
+      '#db2777',
+      28,
+    );
+    this.pushLog('🎀 Pink Oogi leaped into the air for a BELLY FLOP barrage!');
+  }
+
+  private updatePinkOogiBellyFlop(rawDt: number, canBeginInchworm: boolean): void {
+    const bf = this.activePinkOogiBellyFlop;
+    if (!bf || !this.drClawContainer) {
+      return;
+    }
+
+    bf.elapsed += rawDt;
+    const t = bf.elapsed;
+    const apexY = FLOOR_Y - 320;
+
+    if (t < PINK_OOGI_BELLY_LEAP_SEC) {
+      // Stage 1a: Spring high into the air!
+      const p = clamp(t / PINK_OOGI_BELLY_LEAP_SEC, 0, 1);
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      const x = Phaser.Math.Linear(bf.homePos.x, bf.slamPos.x, easeOut);
+      const y = Phaser.Math.Linear(bf.homePos.y, apexY, easeOut);
+      this.drClawContainer.setPosition(x, y);
+      this.drClawSprite?.setRotation(Phaser.Math.Linear(0, -0.14, easeOut));
+    } else if (t < PINK_OOGI_BELLY_WAGGLE_END_SEC) {
+      // Stage 1b: Playful back-and-forth mid-air waggle!
+      const wT = t - PINK_OOGI_BELLY_LEAP_SEC;
+      const waggle = Math.sin(wT * 20);
+      this.drClawContainer.setPosition(
+        bf.slamPos.x + waggle * 34,
+        apexY + Math.cos(wT * 10) * 10,
+      );
+      if (this.drClawSprite) {
+        this.drClawSprite.setRotation(waggle * 0.24);
+        this.drClawSprite.setScale(
+          this.drClawBaseScaleX * (1 + Math.abs(waggle) * 0.08),
+          this.drClawBaseScaleY * (1 - Math.abs(waggle) * 0.06),
+        );
+      }
+      const expectedSounds = Math.floor(wT / 0.28) + 1;
+      if (bf.waggleSoundCount < expectedSounds) {
+        bf.waggleSoundCount = expectedSounds;
+        this.sfx.playOogiWaggle();
+      }
+    } else if (t < PINK_OOGI_BELLY_SLAM_END_SEC) {
+      // Stage 2: Rapid belly-flop plummet to the floor!
+      const p = clamp(
+        (t - PINK_OOGI_BELLY_WAGGLE_END_SEC) /
+          Math.max(0.01, PINK_OOGI_BELLY_SLAM_END_SEC - PINK_OOGI_BELLY_WAGGLE_END_SEC),
+        0,
+        1,
+      );
+      const easeIn = p * p * p;
+      this.drClawContainer.setPosition(
+        bf.slamPos.x,
+        Phaser.Math.Linear(apexY, bf.slamPos.y, easeIn),
+      );
+      this.drClawSprite?.setRotation(0);
+    } else if (t < PINK_OOGI_BELLY_SPLAT_HOLD_SEC) {
+      // Stage 2b: Giant pancake splashdown launching all Hairy Balls!
+      if (!bf.slammed) {
+        bf.slammed = true;
+        this.setPinkOogiPose('belly_splat');
+        this.drClawContainer.setPosition(bf.slamPos.x, bf.slamPos.y);
+        this.sfx.playOogiBellyFlop();
+        this.cameras?.main?.shake(280, 0.012);
+        this.spawnBurstRing(bf.slamPos.x, bf.slamPos.y + 18, 160, 0xec4899, 0xfacc15);
+        this.spawnFloatingText(
+          bf.slamPos.x,
+          bf.slamPos.y - 78,
+          '💥 BELLY FLOP BARRAGE!!',
+          '#db2777',
+          26,
+        );
+        this.launchAllHairyBallsFromBellyFlop();
+      }
+      const holdP = clamp(
+        (t - PINK_OOGI_BELLY_SLAM_END_SEC) /
+          Math.max(0.01, PINK_OOGI_BELLY_SPLAT_HOLD_SEC - PINK_OOGI_BELLY_SLAM_END_SEC),
+        0,
+        1,
+      );
+      const squish = Math.sin(holdP * Math.PI) * 0.14;
+      this.drClawSprite?.setScale(
+        this.drClawBaseScaleX * (1 + squish),
+        this.drClawBaseScaleY * (1 - squish * 0.7),
+      );
+    } else if (!canBeginInchworm) {
+      // Hold pancake splat on the floor while camera tracks flying Hairy Balls & hero reactions!
+      this.drClawContainer.setPosition(bf.slamPos.x, bf.slamPos.y);
+      this.drClawSprite?.setScale(this.drClawBaseScaleX, this.drClawBaseScaleY);
+    } else if (bf.cameraPanWaitSec < PINK_OOGI_INCHWORM_CAM_WAIT_SEC) {
+      // Give the camera a clean beat to glide right back to Pink Oogi before she inchworms!
+      bf.cameraPanWaitSec += rawDt;
+      this.drClawContainer.setPosition(bf.slamPos.x, bf.slamPos.y);
+    } else if (bf.inchwormElapsed < PINK_OOGI_INCHWORM_DURATION_SEC) {
+      // Stage 3: Clearly visible Inchworm Crawl-Back rightward to her boss home spot!
+      if (!bf.inchwormStarted) {
+        bf.inchwormStarted = true;
+        this.setPinkOogiPose('inchworm');
+      }
+      bf.inchwormElapsed += rawDt;
+      const crawlP = clamp(
+        bf.inchwormElapsed / Math.max(0.01, PINK_OOGI_INCHWORM_DURATION_SEC),
+        0,
+        1,
+      );
+      // 4 distinct inchworm scoot steps (bunch up -> stretch forward!)
+      const stepCount = 4;
+      const stepPhase = crawlP * stepCount;
+      const stepIdx = Math.floor(stepPhase);
+      const localP = stepPhase - stepIdx;
+      const stepEased = localP < 0.45 ? 0 : (localP - 0.45) / 0.55;
+      const totalStepProgress = clamp((stepIdx + stepEased) / stepCount, 0, 1);
+
+      const x = Phaser.Math.Linear(bf.slamPos.x, bf.homePos.x, totalStepProgress);
+      const arch = Math.sin(localP * Math.PI);
+      const y = FLOOR_Y - 72 - arch * 18;
+      this.drClawContainer.setPosition(x, y);
+      if (this.drClawSprite) {
+        const stretchX = 1.18 - arch * 0.38;
+        const stretchY = 0.86 + arch * 0.36;
+        this.drClawSprite.setScale(
+          this.drClawBaseScaleX * stretchX,
+          this.drClawBaseScaleY * stretchY,
+        );
+        this.drClawSprite.setRotation(0);
+      }
+    } else if (bf.postStandHoldSec < PINK_OOGI_INCHWORM_POST_HOLD_SEC) {
+      // Brief beat standing tall back at her home spot before panning back to Giraffe!
+      if (this.pinkOogiPose !== 'idle') {
+        this.setPinkOogiPose('idle');
+        this.drClawContainer.setPosition(bf.homePos.x, bf.homePos.y);
+        this.physicsWorld?.setBodyPositionScreen('dr_claw', bf.homePos.x, bf.homePos.y, 0);
+      }
+      bf.postStandHoldSec += rawDt;
+    } else {
+      // Finished! Cleanly release Belly Flop state so enemy turn can end and pan back to start.
+      this.activePinkOogiBellyFlop = null;
+      this.setPinkOogiPose('idle');
+      this.drClawContainer.setPosition(bf.homePos.x, bf.homePos.y);
+      this.physicsWorld?.setBodyPositionScreen('dr_claw', bf.homePos.x, bf.homePos.y, 0);
+    }
+  }
+
+  private launchAllHairyBallsFromBellyFlop(): void {
+    const pw = this.physicsWorld;
+    if (!pw) {
+      return;
+    }
+    const baseSpeed = this.tuning.pinkOogiBellyFlopLaunchSpeedPx;
+    let launchedCount = 0;
+
+    for (const ball of this.kittens.values()) {
+      if (ball.removed || ball.isBff || ball.variant !== 'hairy_ball') {
+        continue;
+      }
+      ball.hopping = false;
+      ball.swiping = false;
+      ball.bellyFlopLaunched = true;
+      ball.bellyFlopLaunchLife = 3.2;
+      pw.setBodyGravityScale(ball.id, 0.55);
+      const vx = -(baseSpeed + launchedCount * 95);
+      const vy = -(260 + (launchedCount % 3) * 90);
+      pw.setBodyVelocityScreen(ball.id, vx, vy);
+      this.spawnBurstRing(ball.container.x, ball.container.y, 56, 0xec4899, 0xfef08a);
+      launchedCount += 1;
+    }
+
+    if (launchedCount > 0) {
+      this.pushLog(
+        `💥 Pink Oogi's Belly Flop launched ${launchedCount} Hairy Ball${launchedCount > 1 ? 's' : ''} with enhanced damage!`,
+      );
+    }
+  }
+
+  private fireOogiEyeWave(targetHero: BlindableHeroId): void {
+    if (this.activeEyeWave) {
+      this.activeEyeWave.container.destroy(true);
+      this.activeEyeWave = null;
+    }
+    const startX = (this.drClawContainer?.x ?? this.preset.drClawPos.x) - 64;
+    const startY = (this.drClawContainer?.y ?? this.preset.drClawPos.y) - 42;
+    const targetPos = this.getBlindHeroPos(targetHero);
+    const dx = targetPos.x - startX;
+    const dy = targetPos.y - startY;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const speed = this.tuning.pinkOogiEyeWaveSpeedPx;
+
+    const container = this.add.container(startX, startY).setDepth(DEPTH_EFFECTS_FRONT + 4);
+    const graphics = this.add.graphics();
+    container.add(graphics);
+
+    this.activeEyeWave = {
+      id: `eye_wave_${this.nextEntitySeq++}`,
+      targetHero,
+      container,
+      graphics,
+      x: startX,
+      y: startY,
+      vx: (dx / dist) * speed,
+      vy: (dy / dist) * speed,
+      elapsed: 0,
+      lifeLeft: EYE_WAVE_LIFETIME_SEC,
+      hit: false,
+    };
+    this.drawEyeWaveVisual(this.activeEyeWave);
+    this.sfx.playOogiEyeWave();
+    this.drClawPoseTimer = 0.45;
+    this.pushLog(
+      `👁️ Pink Oogi fired an Eye Surgery gravity wave at ${targetHero === 'giraffe' ? 'Giraffe' : 'Liv Liv'}!`,
+    );
+  }
+
+  private getBlindHeroPos(hero: BlindableHeroId): Vec2 {
+    if (hero === 'livliv') {
+      const liv = this.companions.get('livliv');
+      if (liv) {
+        return { x: liv.container.x, y: liv.container.y - 18 };
+      }
+    }
+    return {
+      x: this.giraffeContainer?.x ?? this.preset.giraffePos.x,
+      y: (this.giraffeContainer?.y ?? this.preset.giraffePos.y) - 36,
+    };
+  }
+
+  private drawEyeWaveVisual(wave: EyeWaveRuntime): void {
+    const g = wave.graphics;
+    g.clear();
+    const pulse = 1 + Math.sin(wave.elapsed * 18) * 0.14;
+    for (let ring = 0; ring < 3; ring += 1) {
+      const r = (14 + ring * 11) * pulse;
+      const alpha = 0.92 - ring * 0.24;
+      g.lineStyle(5, 0x111827, alpha * 0.55);
+      g.strokeCircle(ring * 14, Math.sin(wave.elapsed * 14 + ring) * 6, r);
+      g.lineStyle(3.5, ring % 2 === 0 ? 0xa855f7 : 0xec4899, alpha);
+      g.strokeCircle(ring * 14, Math.sin(wave.elapsed * 14 + ring) * 6, r);
+    }
+    g.fillStyle(0xfef08a, 0.9);
+    g.fillCircle(-2, 0, 7);
+  }
+
+  private updateActiveEyeWave(dt: number): void {
+    const wave = this.activeEyeWave;
+    if (!wave || wave.hit) {
+      return;
+    }
+    wave.elapsed += dt;
+    wave.lifeLeft -= dt;
+
+    // Check if Pinky or Stinky intercepts the gravity wave before it reaches Giraffe or Liv Liv!
+    const blockerCandidates: Array<{
+      id: CompanionId;
+      x: number;
+      y: number;
+      radiusPx: number;
+      sittingOut: boolean;
+    }> = [];
+    for (const id of ['stinky', 'pinky'] as const) {
+      const comp = this.companions.get(id);
+      if (comp && !comp.sittingOut) {
+        blockerCandidates.push({
+          id,
+          x: comp.container.x,
+          y: comp.container.y,
+          radiusPx: id === 'stinky' ? 34 : 26,
+          sittingOut: comp.sittingOut,
+        });
+      }
+    }
+    const blockerId = findEyeWaveBlocker(
+      { x: wave.x, y: wave.y },
+      EYE_WAVE_RADIUS_PX,
+      blockerCandidates,
+    );
+    if (blockerId) {
+      const blocker = this.companions.get(blockerId);
+      const cfg = this.getCompanionConfig(blockerId);
+      wave.hit = true;
+      wave.container.destroy(true);
+      this.activeEyeWave = null;
+      const bx = blocker?.container.x ?? wave.x;
+      const by = blocker?.container.y ?? wave.y;
+      if (blocker) {
+        this.flashContainer(blocker.container);
+      }
+      this.sfx.playCounterMove();
+      this.spawnBurstRing(bx, by, 72, 0x38bdf8, 0xa855f7);
+      this.focusCameraOnDamage(bx, 0.85);
+      this.spawnFloatingText(
+        bx,
+        by - 62,
+        `🛡️ ${cfg.name.toUpperCase()} BLOCKED EYE SURGERY!`,
+        '#0284c7',
+        22,
+      );
+      this.pushLog(`🛡️ ${cfg.name} blocked Pink Oogi's Eye Surgery gravity wave!`);
+      this.emitSnapshot();
+      return;
+    }
+
+    // Gentle homing toward the chosen hero so it smoothly curves across the 2560px room
+    const targetPos = this.getBlindHeroPos(wave.targetHero);
+    const dx = targetPos.x - wave.x;
+    const dy = targetPos.y - wave.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist <= EYE_WAVE_RADIUS_PX + 28) {
+      wave.hit = true;
+      wave.container.destroy(true);
+      this.activeEyeWave = null;
+      this.applyHeroBlind(wave.targetHero);
+      return;
+    }
+
+    const speed = this.tuning.pinkOogiEyeWaveSpeedPx;
+    wave.vx = (dx / Math.max(1, dist)) * speed;
+    wave.vy = (dy / Math.max(1, dist)) * speed;
+    wave.x += wave.vx * dt;
+    wave.y += wave.vy * dt;
+    wave.container.setPosition(wave.x, wave.y);
+    this.drawEyeWaveVisual(wave);
+
+    if (wave.lifeLeft <= 0 || wave.x < -80 || wave.x > this.currentWorldWidth + 80) {
+      wave.hit = true;
+      wave.container.destroy(true);
+      this.activeEyeWave = null;
+    }
+  }
+
+  private applyHeroBlind(hero: BlindableHeroId): void {
+    const pos = this.getBlindHeroPos(hero);
+    if (hero === 'giraffe') {
+      if (this.giraffeBlind) {
+        return;
+      }
+      this.giraffeBlind = true;
+      this.cancelIdleFidget('giraffe', false);
+      this.setGiraffePose('idle');
+    } else {
+      if (this.livLivBlind) {
+        return;
+      }
+      this.livLivBlind = true;
+      this.cancelIdleFidget('livliv', false);
+      this.setLivLivPose('idle');
+    }
+
+    this.sfx.playOogiEyeWave();
+    this.spawnBurstRing(pos.x, pos.y - 18, 64, 0xa855f7, 0xec4899);
+    this.focusCameraOnDamage(pos.x, 0.85);
+    const heroName = hero === 'giraffe' ? 'Giraffe' : 'Liv Liv';
+    this.spawnFloatingText(
+      pos.x,
+      pos.y - 94,
+      `🙈 ${heroName.toUpperCase()} BLIND!`,
+      '#a855f7',
+      23,
+    );
+    this.pushLog(
+      `🙈 Pink Oogi stole ${heroName}'s eyes! Hit Pink Oogi to get them back!`,
+    );
+
+    // Spawn floating stolen_eyes sprite that zips back across the room to orbit Pink Oogi!
+    if (this.textures.exists('stolen_eyes')) {
+      const eyesSprite = this.add
+        .image(pos.x, pos.y - 26, 'stolen_eyes')
+        .setDepth(DEPTH_EFFECTS_FRONT + 6);
+      this.scaleImageToHeight(eyesSprite, 48);
+      const orbitPhase = this.stolenEyesVisuals.length * Math.PI;
+      const visual: StolenEyesVisual = { hero, sprite: eyesSprite, orbitPhase };
+      this.stolenEyesVisuals.push(visual);
+      const bossPos = this.drClawContainer ?? this.preset.drClawPos;
+      this.tweens.add({
+        targets: eyesSprite,
+        x: bossPos.x - 56,
+        y: bossPos.y - 96,
+        duration: 780,
+        ease: 'Cubic.easeInOut',
+      });
+    }
+
+    this.emitSnapshot();
+  }
+
+  private returnStolenEyesFromOogi(): void {
+    if (!this.giraffeBlind && !this.livLivBlind) {
+      return;
+    }
+    const wasGiraffeBlind = this.giraffeBlind;
+    const wasLivLivBlind = this.livLivBlind;
+    this.giraffeBlind = false;
+    this.livLivBlind = false;
+
+    if (wasGiraffeBlind) {
+      this.setGiraffePose('idle');
+    }
+    if (wasLivLivBlind) {
+      this.setLivLivPose('idle');
+    }
+
+    this.sfx.playEyesReturned();
+    this.pushLog('👀 Pink Oogi took damage and returned the stolen eyes!');
+
+    for (const visual of this.stolenEyesVisuals.splice(0)) {
+      const targetPos = this.getBlindHeroPos(visual.hero);
+      this.tweens.killTweensOf(visual.sprite);
+      this.tweens.add({
+        targets: visual.sprite,
+        x: targetPos.x,
+        y: targetPos.y - 24,
+        scaleX: visual.sprite.scaleX * 0.5,
+        scaleY: visual.sprite.scaleY * 0.5,
+        alpha: 0,
+        duration: 620,
+        ease: 'Back.easeIn',
+        onComplete: () => {
+          visual.sprite.destroy();
+          this.spawnBurstRing(targetPos.x, targetPos.y - 24, 52, 0xfacc15, 0x22c55e);
+          this.spawnFloatingText(
+            targetPos.x,
+            targetPos.y - 84,
+            '👀 EYES BACK!',
+            '#16a34a',
+            22,
+          );
+        },
+      });
+    }
+
+    this.emitSnapshot();
+  }
+
+  private updateStolenEyesOrbit(rawDt: number): void {
+    if (this.stolenEyesVisuals.length === 0 || !this.drClawContainer) {
+      return;
+    }
+    const bx = this.drClawContainer.x;
+    const by = this.drClawContainer.y - 96;
+    for (const visual of this.stolenEyesVisuals) {
+      if (this.tweens.isTweening(visual.sprite)) {
+        continue;
+      }
+      visual.orbitPhase += rawDt * 2.8;
+      visual.sprite.setPosition(
+        bx + Math.cos(visual.orbitPhase) * 68,
+        by + Math.sin(visual.orbitPhase * 1.5) * 18,
+      );
+      visual.sprite.setRotation(Math.sin(visual.orbitPhase * 2) * 0.14);
+    }
+  }
+
+  private triggerPinkOogiPincushion(comp: CompanionRuntime): void {
+    if (!this.isPinkOogiBoss() || this.drClawHp <= 0 || comp.sittingOut) {
+      return;
+    }
+    this.setPinkOogiPose('pincushion');
+    this.drClawPoseTimer = PINK_OOGI_PINCUSHION_HOLD_SEC;
+    this.sfx.playOogiPincushion();
+    this.triggerSlowMo(0.42, 0.45, 0.24);
+
+    const turns = Math.max(1, Math.round(this.tuning.pinkOogiPincushionPoisonTurns));
+    comp.poisonTurnsLeft = Math.max(comp.poisonTurnsLeft, turns);
+    comp.poisonedThisTurn = true;
+    this.updateCompanionPoisonVisuals(comp);
+
+    const bx = this.drClawContainer?.x ?? this.preset.drClawPos.x;
+    const by = this.drClawContainer?.y ?? this.preset.drClawPos.y;
+    this.spawnBurstRing(bx, by, 128, 0x84cc16, 0xec4899);
+    this.focusCameraOnDamage(bx, CAMERA_DAMAGE_SPOTLIGHT_SEC);
+    this.spawnFloatingText(
+      bx - 20,
+      by - 152,
+      '📌 PINCUSHION! POISONED!',
+      '#65a30d',
+      24,
+    );
+    const cfg = this.getCompanionConfig(comp.id);
+    this.pushLog(
+      `📌 Pink Oogi's Pincushion counterstrike poisoned ${cfg.name} for ${turns} turn${turns > 1 ? 's' : ''}!`,
+    );
+    this.emitSnapshot();
+  }
+
+  private updateMinionIdles(rawDt: number): void {
+    for (const m of this.kittens.values()) {
+      if (m.removed || m.swiping || m.befriending) {
+        continue;
+      }
+      if (m.variant === 'hairy_ball' && m.sprite) {
+        if (m.hopping || m.bellyFlopLaunched) {
+          // Spin rapidly as it rolls or flies!
+          m.sprite.rotation -= (m.bellyFlopLaunched ? 18 : 9) * rawDt;
+          continue;
+        }
+        // Idle animation: waving spikes!
+        m.idleAnimTimer = (m.idleAnimTimer ?? 0) + rawDt;
+        const step = Math.floor(m.idleAnimTimer / HAIRY_BALL_IDLE_TOGGLE_SEC);
+        const wantWave = step % 2 === 1;
+        if (wantWave !== Boolean(m.idleAnimActive)) {
+          m.idleAnimActive = wantWave;
+          const key = wantWave ? 'hairy_ball_idle_wave' : 'hairy_ball';
+          if (this.textures.exists(key)) {
+            m.sprite.setTexture(key);
+            this.scaleImageToHeight(m.sprite, HAIRY_BALL_DISPLAY_HEIGHT_PX);
+            m.baseSpriteScaleX = m.sprite.scaleX;
+            m.baseSpriteScaleY = m.sprite.scaleY;
+          }
+        }
+        m.sprite.setRotation(Math.sin(this.sceneElapsedSec * 5.2) * 0.09);
+      } else if (m.variant === 'blue_lizard' && m.sprite) {
+        if (
+          m.lizardStage === 'climbing_wall' ||
+          m.lizardStage === 'drop_telegraph' ||
+          m.lizardStage === 'dropping' ||
+          m.hopping
+        ) {
+          continue;
+        }
+        // Idle animation: periodic tongue eyeball lick!
+        if (!m.idleAnimActive) {
+          m.idleAnimTimer = (m.idleAnimTimer ?? BLUE_LIZARD_LICK_MIN_SEC) - rawDt;
+          if (m.idleAnimTimer <= 0) {
+            m.idleAnimActive = true;
+            m.idleAnimElapsed = 0;
+            if (this.textures.exists('blue_lizard_idle_lick')) {
+              m.sprite.setTexture('blue_lizard_idle_lick');
+              this.scaleImageToHeight(m.sprite, BLUE_LIZARD_DISPLAY_HEIGHT_PX);
+              m.baseSpriteScaleX = m.sprite.scaleX;
+              m.baseSpriteScaleY = m.sprite.scaleY;
+            }
+          }
+        } else {
+          m.idleAnimElapsed = (m.idleAnimElapsed ?? 0) + rawDt;
+          if (m.idleAnimElapsed >= BLUE_LIZARD_LICK_DURATION_SEC) {
+            m.idleAnimActive = false;
+            m.idleAnimElapsed = 0;
+            m.idleAnimTimer =
+              BLUE_LIZARD_LICK_MIN_SEC +
+              Math.random() * (BLUE_LIZARD_LICK_MAX_SEC - BLUE_LIZARD_LICK_MIN_SEC);
+            if (this.textures.exists('blue_lizard')) {
+              m.sprite.setTexture('blue_lizard');
+              this.scaleImageToHeight(m.sprite, BLUE_LIZARD_DISPLAY_HEIGHT_PX);
+              m.baseSpriteScaleX = m.sprite.scaleX;
+              m.baseSpriteScaleY = m.sprite.scaleY;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private focusCameraOnDamage(x: number, holdSec = CAMERA_DAMAGE_SPOTLIGHT_SEC): void {
+    if (this.currentWorldWidth <= WORLD_WIDTH || !Number.isFinite(x)) {
+      return;
+    }
+    this.cameraSpotlightX = clamp(x, 0, this.currentWorldWidth);
+    this.cameraSpotlightLeft = Math.max(this.cameraSpotlightLeft, holdSec);
+  }
+
+  private updateCameraPanning(rawDt: number): void {
+    const cam = this.cameras?.main;
+    if (!cam) {
+      return;
+    }
+    const maxScroll = Math.max(0, this.currentWorldWidth - WORLD_WIDTH);
+    if (maxScroll <= 0) {
+      cam.scrollX = 0;
+      this.cameraTargetScrollX = 0;
+      this.cameraSpotlightLeft = 0;
+      return;
+    }
+
+    if (this.cameraSpotlightLeft > 0) {
+      this.cameraSpotlightLeft = Math.max(0, this.cameraSpotlightLeft - rawDt);
+      if (this.cameraSpotlightLeft <= 0) {
+        this.cameraSpotlightX = null;
+      }
+    }
+
+    // 1. Opening panoramic glide from Boss Pink Oogi (right) back to Giraffe & friends (left)
+    if (this.openingPanActive) {
+      if (this.phase !== 'player_setup' || this.planningStep !== 'pick_toys') {
+        this.openingPanActive = false;
+      } else {
+        this.openingPanElapsed += rawDt;
+        if (this.openingPanElapsed < CAMERA_OPENING_HOLD_SEC) {
+          cam.scrollX = maxScroll;
+          return;
+        }
+        const panP = clamp(
+          (this.openingPanElapsed - CAMERA_OPENING_HOLD_SEC) /
+            Math.max(0.01, CAMERA_OPENING_PAN_SEC),
+          0,
+          1,
+        );
+        const eased =
+          panP < 0.5
+            ? 4 * panP * panP * panP
+            : 1 - Math.pow(-2 * panP + 2, 3) / 2;
+        cam.scrollX = Phaser.Math.Linear(maxScroll, 0, eased);
+        if (panP >= 1) {
+          this.openingPanActive = false;
+          cam.scrollX = 0;
+        }
+        return;
+      }
+    }
+
+    // 2. Contextual smooth panning for Aiming, Launching, Super Stink, Settling, and Enemy Turn
+    let focusX = this.preset.giraffePos.x + 260;
+    let lerpRate = CAMERA_SMOOTH_LERP_RATE;
+
+    const allowDamageSpotlight =
+      this.cameraSpotlightLeft > 0 &&
+      this.cameraSpotlightX !== null &&
+      this.phase !== 'player_setup' &&
+      !(this.activePinkOogiBellyFlop && this.activePinkOogiBellyFlop.inchwormStarted);
+
+    if (allowDamageSpotlight && this.cameraSpotlightX !== null) {
+      focusX = this.cameraSpotlightX;
+      lerpRate = CAMERA_DAMAGE_LERP_RATE;
+    } else if (this.phase === 'player_setup') {
+      if (this.planningStep === 'pick_toys') {
+        focusX = WORLD_WIDTH * 0.5;
+      } else {
+        const aimId = this.getEffectiveAimCompanionId();
+        const aimComp = aimId ? this.companions.get(aimId) : undefined;
+        const targetPos = this.resolveTargetPosition(aimComp?.targetId ?? null);
+        // Frame the target and incoming dotted arc cleanly!
+        focusX = targetPos.x - 160;
+      }
+    } else if (
+      this.phase === 'player_launching' ||
+      this.phase === 'super_stink' ||
+      this.phase === 'settling'
+    ) {
+      if (this.activeBlowoutProjectile && !this.activeBlowoutProjectile.done) {
+        focusX =
+          this.activeBlowoutProjectile.x +
+          (this.activeBlowoutProjectile.direction === 'right' ? 280 : -280);
+        lerpRate = CAMERA_BLOWOUT_LERP_RATE;
+      } else if (this.activeBlowoutAnim) {
+        focusX = this.preset.giraffePos.x + 140;
+      } else if (this.activeDiaperProjectile && !this.activeDiaperProjectile.exploded) {
+        focusX = this.activeDiaperProjectile.container.x + 120;
+      } else {
+        const activeToys: Array<{ id: CompanionId; x: number; speedPx: number }> = [];
+        for (const comp of this.companions.values()) {
+          if (comp.activeOnField && !comp.sittingOut) {
+            const vel = this.physicsWorld?.getBodyVelocityScreen(comp.id);
+            const speedPx = vel ? Math.hypot(vel.x, vel.y) : 0;
+            activeToys.push({ id: comp.id, x: comp.container.x, speedPx });
+          }
+        }
+        const anyFastToy = activeToys.some((t) => t.speedPx > 140);
+        // If no toy is actively flying fast (especially during settling!), pan directly to
+        // whichever moving body is still awake and preventing the turn from ending!
+        const unsettledBody =
+          !anyFastToy && this.physicsWorld
+            ? this.physicsWorld.getFastestAwakeDynamicBody(
+                this.tuning.settleSpeedThresholdMps,
+              )
+            : null;
+        if (unsettledBody) {
+          focusX = unsettledBody.x;
+        } else {
+          const trackedX = pickCameraLaunchFocusX(
+            activeToys,
+            this.lastLaunchedCompanionId,
+          );
+          if (trackedX !== null) {
+            focusX = trackedX + 120;
+          } else if (this.waitingManualSecondLaunch) {
+            const secondId = this.getManualSecondCompanionId();
+            const secondComp = secondId ? this.companions.get(secondId) : undefined;
+            focusX = this.resolveTargetPosition(secondComp?.targetId ?? null).x - 160;
+          }
+        }
+      }
+    } else if (this.phase === 'enemy_turn') {
+      if (this.activeEyeWave && !this.activeEyeWave.hit) {
+        focusX = this.activeEyeWave.x - 120;
+      } else if (
+        this.activePinkOogiBellyFlop &&
+        !this.activePinkOogiBellyFlop.slammed
+      ) {
+        focusX = this.preset.drClawPos.x - 220;
+      } else if (this.oogiEyeWindupPending) {
+        focusX = this.preset.drClawPos.x - 220;
+      } else {
+        // Track leftmost flying Belly Flop Hairy Ball, dropping Blue Lizard, or moving threat!
+        let threatX: number | null = null;
+        for (const m of this.kittens.values()) {
+          if (m.removed || m.isBff) {
+            continue;
+          }
+          if (
+            m.bellyFlopLaunched ||
+            m.lizardStage === 'drop_telegraph' ||
+            m.lizardStage === 'dropping' ||
+            m.hopping ||
+            m.swiping
+          ) {
+            if (threatX === null || m.container.x < threatX) {
+              threatX = m.container.x;
+            }
+          }
+        }
+        if (threatX !== null) {
+          focusX = threatX - 100;
+        } else if (this.activePinkOogiBellyFlop) {
+          // Pan cleanly back right to Pink Oogi to watch her full inchworm crawl-back!
+          focusX = (this.drClawContainer?.x ?? this.preset.drClawPos.x) - 180;
+        } else {
+          // Follow hopping companions back to Giraffe
+          for (const comp of this.companions.values()) {
+            if (comp.activeOnField && comp.hoppingBack && !comp.sittingOut) {
+              focusX = comp.container.x;
+              break;
+            }
+          }
+        }
+      }
+    } else if (this.phase === 'victory') {
+      focusX = this.preset.drClawPos.x - 200;
+    } else if (this.phase === 'defeat') {
+      focusX = WORLD_WIDTH * 0.5;
+    }
+
+    this.cameraTargetScrollX = computeWideCameraScrollX(
+      focusX,
+      this.currentWorldWidth,
+      WORLD_WIDTH,
+    );
+    const alpha = 1 - Math.exp(-lerpRate * rawDt);
+    cam.scrollX = Phaser.Math.Linear(cam.scrollX, this.cameraTargetScrollX, alpha);
   }
 
   private drawKittenShape(
@@ -6407,11 +8564,30 @@ export class BedroomScene extends Phaser.Scene {
       if (
         this.activeHairball.lifeLeft <= 0 ||
         pos.x < 0 ||
-        pos.x > WORLD_WIDTH ||
+        pos.x > this.currentWorldWidth ||
         pos.y > WORLD_HEIGHT
       ) {
         this.destroyHairball(false);
       }
+    }
+
+    // Pink Oogi Eye Surgery windup & wave flight
+    if (this.oogiEyeWindupPending) {
+      this.oogiEyeWindupLeft = Math.max(0, this.oogiEyeWindupLeft - rawDt);
+      const bossPos = this.preset.drClawPos;
+      if (this.drClawContainer) {
+        const wobble = Math.sin(this.sceneElapsedSec * 36) * 4;
+        this.drClawContainer.setPosition(bossPos.x - 10 + wobble, bossPos.y);
+      }
+      if (this.oogiEyeWindupLeft <= 0) {
+        this.oogiEyeWindupPending = false;
+        const targetHero = this.oogiEyeTargetHero ?? 'giraffe';
+        this.oogiEyeTargetHero = null;
+        this.fireOogiEyeWave(targetHero);
+      }
+    }
+    if (this.activeEyeWave && !this.activeEyeWave.hit) {
+      this.updateActiveEyeWave(dt);
     }
 
     // Odie Shake Special Attack choreography (runs on rawDt during slow-mo!)
@@ -6509,57 +8685,249 @@ export class BedroomScene extends Phaser.Scene {
       }
     }
 
-    // Update hopping kittens
+    // Update hopping / rolling / ceiling-crawling / climbing / dropping minions
     let anyKittenHopping = false;
+    let anyBellyFlopBallFlying = false;
     for (const kitten of Array.from(this.kittens.values())) {
-      if (kitten.removed || !kitten.hopping || kitten.swiping) {
+      if (kitten.removed || kitten.swiping) {
+        continue;
+      }
+
+      // Blue Lizard climbing up the right wall to the ceiling right after spawning
+      if (kitten.variant === 'blue_lizard' && kitten.lizardStage === 'climbing_wall') {
+        anyKittenHopping = true;
+        kitten.lizardClimbProgress = clamp(
+          (kitten.lizardClimbProgress ?? 0) + dt / BLUE_LIZARD_CLIMB_SEC,
+          0,
+          1,
+        );
+        const wallX = this.currentWorldWidth - WALL_THICKNESS - 26;
+        const nextY = Phaser.Math.Linear(
+          kitten.lizardStartY ?? FLOOR_Y - 120,
+          BLUE_LIZARD_CEILING_Y,
+          kitten.lizardClimbProgress,
+        );
+        kitten.container.setPosition(wallX, nextY);
+        this.physicsWorld?.setBodyPositionScreen(kitten.id, wallX, nextY, 0);
+        this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+        if (kitten.lizardClimbProgress >= 1) {
+          kitten.lizardStage = 'ceiling_idle';
+          if (kitten.sprite) {
+            kitten.sprite.setRotation(0);
+            kitten.sprite.setFlipY(true);
+          }
+          // Scoot slightly inward onto the ceiling from the corner
+          const ceilingX = this.currentWorldWidth - WALL_THICKNESS - 92;
+          kitten.container.setPosition(ceilingX, BLUE_LIZARD_CEILING_Y);
+          this.physicsWorld?.setBodyPositionScreen(kitten.id, ceilingX, BLUE_LIZARD_CEILING_Y, 0);
+        }
+        continue;
+      }
+
+      // Blue Lizard telegraphing on ceiling right above its target before letting go!
+      if (kitten.variant === 'blue_lizard' && kitten.lizardStage === 'drop_telegraph') {
+        anyKittenHopping = true;
+        kitten.lizardDropTelegraphLeft = Math.max(
+          0,
+          (kitten.lizardDropTelegraphLeft ?? BLUE_LIZARD_DROP_TELEGRAPH_SEC) - rawDt,
+        );
+        const baseX = kitten.lizardDropStartX ?? kitten.container.x;
+        const wiggleX = Math.sin(this.sceneElapsedSec * 42) * 6;
+        const peelY =
+          BLUE_LIZARD_CEILING_Y +
+          (1 - kitten.lizardDropTelegraphLeft / BLUE_LIZARD_DROP_TELEGRAPH_SEC) * 14;
+        kitten.container.setPosition(baseX + wiggleX, peelY);
+        this.physicsWorld?.setBodyPositionScreen(kitten.id, baseX + wiggleX, peelY, 0);
+        this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+        if (kitten.sprite) {
+          kitten.sprite.setRotation(Math.sin(this.sceneElapsedSec * 36) * 0.22);
+        }
+        if (kitten.lizardDropTelegraphLeft <= 0) {
+          kitten.lizardStage = 'dropping';
+          kitten.lizardDropElapsed = 0;
+          kitten.lizardStartY = peelY;
+          kitten.lizardDropStartX = baseX;
+          if (kitten.sprite) {
+            kitten.sprite.setFlipY(false);
+            kitten.sprite.setRotation(0);
+          }
+          this.physicsWorld?.setBodyGravityScale(kitten.id, 0);
+          this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+          this.triggerSlowMo(0.55, 0.72, 0.25);
+        }
+        continue;
+      }
+
+      // Blue Lizard dropping smoothly & clearly from ceiling down onto a hero!
+      if (kitten.variant === 'blue_lizard' && kitten.lizardStage === 'dropping') {
+        anyKittenHopping = true;
+        kitten.lizardDropElapsed = (kitten.lizardDropElapsed ?? 0) + rawDt;
+        const dropP = clamp(
+          kitten.lizardDropElapsed / BLUE_LIZARD_DROP_FALL_SEC,
+          0,
+          1,
+        );
+        // Smooth readable ease-in-quad descent with playful falling sway!
+        const eased = dropP * dropP;
+        const startY = kitten.lizardStartY ?? BLUE_LIZARD_CEILING_Y;
+        const endY = FLOOR_Y - 24;
+        const baseX = kitten.lizardDropStartX ?? kitten.container.x;
+        const swayX = Math.sin(dropP * Math.PI * 3) * 14 * (1 - dropP * 0.6);
+        const curX = baseX + swayX;
+        const curY = Phaser.Math.Linear(startY, endY, eased);
+
+        kitten.container.setPosition(curX, curY);
+        this.physicsWorld?.setBodyPositionScreen(kitten.id, curX, curY, 0);
+        this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+        if (kitten.sprite) {
+          kitten.sprite.setRotation(Math.cos(dropP * Math.PI * 3) * 0.28);
+        }
+
+        // Check proximity to active companion or Giraffe
+        let hitDefender: 'giraffe' | CompanionId | null = null;
+        for (const comp of this.companions.values()) {
+          if (comp.activeOnField && !comp.sittingOut) {
+            if (Math.hypot(comp.container.x - curX, comp.container.y - curY) < 62) {
+              hitDefender = comp.id;
+              break;
+            }
+          }
+        }
+        if (!hitDefender && this.giraffeContainer) {
+          if (
+            Math.hypot(
+              this.giraffeContainer.x - curX,
+              this.giraffeContainer.y - curY,
+            ) < 76
+          ) {
+            hitDefender = 'giraffe';
+          }
+        }
+
+        if (hitDefender) {
+          kitten.lizardStage = 'grounded';
+          kitten.sprite?.setRotation(0);
+          this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+          this.resolveKittenSwipeAndCounter(kitten, hitDefender);
+        } else if (dropP >= 1) {
+          kitten.lizardStage = 'grounded';
+          kitten.sprite?.setRotation(0);
+          this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+          if (Math.abs(curX - this.preset.giraffePos.x) < 120) {
+            this.resolveKittenSwipeAndCounter(kitten, 'giraffe');
+          }
+        }
+        continue;
+      }
+
+      // Belly Flop launched Hairy Ball flying across the room!
+      if (kitten.variant === 'hairy_ball' && kitten.bellyFlopLaunched) {
+        kitten.bellyFlopLaunchLife = Math.max(0, (kitten.bellyFlopLaunchLife ?? 0) - dt);
+        this.stinkTrails.push({
+          x: kitten.container.x,
+          y: kitten.container.y,
+          life: 0.32,
+          color: 0xec4899,
+        });
+        const vel = this.physicsWorld?.getBodyVelocityScreen(kitten.id);
+        const speed = vel ? Math.hypot(vel.x, vel.y) : 0;
+        if (kitten.bellyFlopLaunchLife > 0 && speed > 160 && kitten.container.x > 60) {
+          anyBellyFlopBallFlying = true;
+        } else {
+          kitten.bellyFlopLaunched = false;
+          this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+        }
+        continue;
+      }
+
+      if (!kitten.hopping) {
         continue;
       }
       anyKittenHopping = true;
-      kitten.hopProgress = clamp(
-        kitten.hopProgress + dt / KITTEN_HOP_DURATION_SEC,
-        0,
-        1,
-      );
+      const stepDuration =
+        kitten.variant === 'blue_lizard'
+          ? BLUE_LIZARD_CRAWL_SEC
+          : KITTEN_HOP_DURATION_SEC;
+      kitten.hopProgress = clamp(kitten.hopProgress + dt / stepDuration, 0, 1);
       const t = kitten.hopProgress;
-      const sinArc = Math.sin(t * Math.PI);
       const kx = Phaser.Math.Linear(kitten.hopStartX, kitten.hopTargetX, t);
-      const baseLineY = Phaser.Math.Linear(kitten.hopStartY, kitten.hopBaseY, t);
-      const hopArcHeight = Math.max(
-        KITTEN_HOP_ARC_HEIGHT_PX,
-        Math.abs(kitten.hopBaseY - kitten.hopStartY) * 0.65 + 48,
-      );
-      const ky = baseLineY - sinArc * hopArcHeight;
+
+      let ky: number;
+      if (kitten.variant === 'blue_lizard' && kitten.lizardStage === 'ceiling_crawling') {
+        // Scurry smoothly upside-down across the ceiling!
+        ky = BLUE_LIZARD_CEILING_Y + Math.sin(t * Math.PI * 6) * 2.5;
+      } else if (kitten.variant === 'hairy_ball') {
+        // Roll along the floor with a tiny bouncy bump!
+        ky = kitten.hopBaseY - Math.abs(Math.sin(t * Math.PI * 3)) * 10;
+      } else {
+        const sinArc = Math.sin(t * Math.PI);
+        const baseLineY = Phaser.Math.Linear(kitten.hopStartY, kitten.hopBaseY, t);
+        const hopArcHeight = Math.max(
+          KITTEN_HOP_ARC_HEIGHT_PX,
+          Math.abs(kitten.hopBaseY - kitten.hopStartY) * 0.65 + 48,
+        );
+        ky = baseLineY - sinArc * hopArcHeight;
+        if (kitten.sprite) {
+          const sx = Phaser.Math.Linear(1.1, 0.92, sinArc);
+          const sy = Phaser.Math.Linear(0.9, 1.1, sinArc);
+          kitten.sprite.setScale(
+            kitten.baseSpriteScaleX * sx,
+            kitten.baseSpriteScaleY * sy,
+          );
+        }
+      }
 
       this.physicsWorld?.setBodyPositionScreen(kitten.id, kx, ky, 0);
       this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
       kitten.container.setPosition(kx, ky);
-
-      if (kitten.sprite) {
-        const sx = Phaser.Math.Linear(1.1, 0.92, sinArc);
-        const sy = Phaser.Math.Linear(0.9, 1.1, sinArc);
-        kitten.sprite.setScale(
-          kitten.baseSpriteScaleX * sx,
-          kitten.baseSpriteScaleY * sy,
-        );
-      }
 
       if (kitten.hopProgress >= 1) {
         kitten.hopping = false;
         if (kitten.sprite) {
           kitten.sprite.setScale(kitten.baseSpriteScaleX, kitten.baseSpriteScaleY);
         }
-        this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
-        if (kitten.isBff && kitten.hopReachesBoss && !kitten.removed) {
-          this.resolveBffKittenPounce(kitten);
-        } else if (!kitten.isBff && kitten.hopReachesGiraffe && !kitten.removed) {
-          this.resolveKittenSwipeAndCounter(kitten, 'giraffe');
+        if (kitten.variant === 'blue_lizard' && kitten.lizardStage === 'ceiling_crawling') {
+          if (kitten.hopReachesGiraffe) {
+            // Telegraph clearly on the ceiling before dropping down!
+            kitten.lizardStage = 'drop_telegraph';
+            kitten.lizardDropTelegraphLeft = BLUE_LIZARD_DROP_TELEGRAPH_SEC;
+            kitten.lizardDropStartX = kitten.container.x;
+            this.physicsWorld?.setBodyGravityScale(kitten.id, 0);
+            this.physicsWorld?.setBodyVelocityScreen(kitten.id, 0, 0);
+            this.spawnFloatingText(
+              kitten.container.x,
+              kitten.container.y + 42,
+              '🦎 WATCH OUT! LIZARD DROP!',
+              '#2563eb',
+              22,
+            );
+          } else {
+            kitten.lizardStage = 'ceiling_idle';
+            this.physicsWorld?.setBodyGravityScale(kitten.id, 0);
+          }
+        } else {
+          this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+          if (kitten.isBff && kitten.hopReachesBoss && !kitten.removed) {
+            this.resolveBffKittenPounce(kitten);
+          } else if (!kitten.isBff && kitten.hopReachesGiraffe && !kitten.removed) {
+            this.resolveKittenSwipeAndCounter(kitten, 'giraffe');
+          }
         }
       }
     }
 
     // Tick animated kitten paw-swipe + counter-move clashes on real time while the room slows down
     const anyKittenSwiping = this.updateSwipingKittens(rawDt);
+
+    // Pink Oogi Belly Flop full animation (waits for Hairy Ball barrage & left-side swipes before panning back right to inchworm home!)
+    if (this.activePinkOogiBellyFlop) {
+      const canBeginInchworm =
+        !anyCompanionHopping &&
+        !anyKittenHopping &&
+        !anyBellyFlopBallFlying &&
+        !anyKittenSwiping;
+      this.updatePinkOogiBellyFlop(rawDt, canBeginInchworm);
+    }
 
     const hairballDone =
       !this.hairballPendingFire &&
@@ -6568,10 +8936,17 @@ export class BedroomScene extends Phaser.Scene {
       !this.activeOdieShake &&
       !this.odieBarkPendingFire &&
       (!this.activeSonicBark || this.activeSonicBark.destroyed);
-    const dynamicWatchdogSec = Math.max(
-      ENEMY_TURN_WATCHDOG_SEC,
-      WORLD_WIDTH / Math.max(80, this.tuning.companionReturnSpeedPx) + 2.5,
-    );
+    const oogiDone =
+      !this.oogiEyeWindupPending &&
+      (!this.activeEyeWave || this.activeEyeWave.hit) &&
+      !this.activePinkOogiBellyFlop &&
+      !anyBellyFlopBallFlying;
+    const bellyFlopBonusWatchdog = this.activePinkOogiBellyFlop ? 5.0 : 0;
+    const dynamicWatchdogSec =
+      Math.max(
+        ENEMY_TURN_WATCHDOG_SEC,
+        this.currentWorldWidth / Math.max(80, this.tuning.companionReturnSpeedPx) + 3.2,
+      ) + bellyFlopBonusWatchdog;
     const timedOut = this.enemyTurnElapsed >= dynamicWatchdogSec;
 
     if (
@@ -6581,7 +8956,8 @@ export class BedroomScene extends Phaser.Scene {
         !anyKittenHopping &&
         !anyKittenSwiping &&
         hairballDone &&
-        odieDone)
+        odieDone &&
+        oogiDone)
     ) {
       if (timedOut) {
         this.forceFinishEnemyTurn();
@@ -7003,7 +9379,7 @@ export class BedroomScene extends Phaser.Scene {
     this.spawnBurstRing(fxX, fxY, 72, 0xfbcfe8, 0xec4899);
     this.spawnFloatingText(fxX, fxY - 104, '💖 BFF POUNCE!', '#ec4899', 24);
     this.damageDrClaw(dmg, '💖 BFF Pounce');
-    this.pushLog(`💖 BFF Kitten heroically pounced on ${this.getBossName()} for ${dmg} damage!`);
+    this.pushLog(`💖 ${kitten.label} heroically pounced on ${this.getBossName()} for ${dmg} damage!`);
     this.removeKitten(kitten);
     this.emitSnapshot();
   }
@@ -7043,8 +9419,24 @@ export class BedroomScene extends Phaser.Scene {
     this.hairballCoughStage = 0;
     this.odieBarkPendingFire = false;
     this.odieBarkWindupLeft = 0;
+    this.oogiEyeWindupPending = false;
+    this.oogiEyeWindupLeft = 0;
+    this.oogiEyeTargetHero = null;
+    if (this.activeEyeWave) {
+      this.activeEyeWave.container.destroy(true);
+      this.activeEyeWave = null;
+    }
+    if (this.activePinkOogiBellyFlop) {
+      this.activePinkOogiBellyFlop = null;
+      this.drClawContainer?.setPosition(
+        this.preset.drClawPos.x,
+        this.preset.drClawPos.y,
+      );
+    }
     this.drClawPoseTimer = 0;
-    if (this.isOdieBoss()) {
+    if (this.isPinkOogiBoss()) {
+      this.setPinkOogiPose('idle');
+    } else if (this.isOdieBoss()) {
       this.setOdiePose('idle');
     } else {
       this.setDrClawPose('idle');
@@ -7053,6 +9445,31 @@ export class BedroomScene extends Phaser.Scene {
     for (const kitten of Array.from(this.kittens.values())) {
       if (kitten.removed) {
         continue;
+      }
+      if (kitten.bellyFlopLaunched) {
+        kitten.bellyFlopLaunched = false;
+        this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+      }
+      if (kitten.variant === 'blue_lizard' && kitten.lizardStage === 'climbing_wall') {
+        kitten.lizardStage = 'ceiling_idle';
+        const ceilingX = this.currentWorldWidth - WALL_THICKNESS - 92;
+        kitten.container.setPosition(ceilingX, BLUE_LIZARD_CEILING_Y);
+        this.physicsWorld?.setBodyPositionScreen(kitten.id, ceilingX, BLUE_LIZARD_CEILING_Y, 0);
+        if (kitten.sprite) {
+          kitten.sprite.setRotation(0);
+          kitten.sprite.setFlipY(true);
+        }
+      }
+      if (
+        kitten.variant === 'blue_lizard' &&
+        (kitten.lizardStage === 'drop_telegraph' || kitten.lizardStage === 'dropping')
+      ) {
+        kitten.lizardStage = 'grounded';
+        if (kitten.sprite) {
+          kitten.sprite.setFlipY(false);
+          kitten.sprite.setRotation(0);
+        }
+        this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
       }
       if (kitten.swiping) {
         this.resolveKittenSwipeImmediate(kitten, kitten.swipeDefender ?? 'giraffe');
@@ -7063,11 +9480,16 @@ export class BedroomScene extends Phaser.Scene {
         if (kitten.sprite) {
           kitten.sprite.setScale(kitten.baseSpriteScaleX, kitten.baseSpriteScaleY);
         }
-        this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
-        if (kitten.isBff && kitten.hopReachesBoss) {
-          this.resolveBffKittenPounce(kitten);
-        } else if (!kitten.isBff && kitten.hopReachesGiraffe) {
-          this.resolveKittenSwipeImmediate(kitten, 'giraffe');
+        if (kitten.variant === 'blue_lizard' && kitten.lizardStage === 'ceiling_crawling') {
+          kitten.lizardStage = 'ceiling_idle';
+          this.physicsWorld?.setBodyGravityScale(kitten.id, 0);
+        } else {
+          this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+          if (kitten.isBff && kitten.hopReachesBoss) {
+            this.resolveBffKittenPounce(kitten);
+          } else if (!kitten.isBff && kitten.hopReachesGiraffe) {
+            this.resolveKittenSwipeImmediate(kitten, 'giraffe');
+          }
         }
       }
     }
@@ -7100,7 +9522,7 @@ export class BedroomScene extends Phaser.Scene {
       kitten.guardJumpTimeLeft = 0;
     }
 
-    // Charge Liv Liv's Diaper Blast (+1 per completed turn when unlocked & awake!)
+    // Charge Liv Liv's Diaper Blast & 5-turn Blowout Special (+1 per completed round!)
     if (this.isLivLivCurrentlyUnlocked()) {
       const livliv = this.companions.get('livliv');
       if (livliv && !livliv.sittingOut) {
@@ -7117,7 +9539,24 @@ export class BedroomScene extends Phaser.Scene {
             '#65a30d',
             22,
           );
-          this.pushLog('💨 Liv Liv\'s Dirty Diaper is fully charged and READY!');
+          this.pushLog("💨 Liv Liv's Dirty Diaper is fully charged and READY!");
+        }
+        const wasBlowoutReady = this.isLivLivBlowoutReady();
+        this.livLivBlowoutCharge = advanceBlowoutCharge(
+          this.livLivBlowoutCharge,
+          this.tuning.livLivBlowoutChargeTurns,
+        );
+        if (!wasBlowoutReady && this.isLivLivBlowoutReady()) {
+          this.spawnFloatingText(
+            livliv.restPos.x,
+            livliv.restPos.y - 106,
+            '💥 BLOWOUT READY!!',
+            '#ea580c',
+            24,
+          );
+          this.pushLog(
+            `💥 Liv Liv's ${this.tuning.livLivBlowoutDamageMultiplier}× BLOWOUT special is READY!`,
+          );
         }
       }
     }
@@ -7174,6 +9613,7 @@ export class BedroomScene extends Phaser.Scene {
       for (const kitten of this.kittens.values()) {
         if (
           kitten.removed ||
+          kitten.variant !== 'kitten' ||
           kitten.isBff ||
           kitten.swiping ||
           kitten.befriending ||
@@ -8030,9 +10470,34 @@ export class BedroomScene extends Phaser.Scene {
 
       if (other.kind === 'boss') {
         this.damageDrClaw(damage, sourceLabel);
+        if (this.isPinkOogiBoss() && this.drClawHp > 0) {
+          this.triggerPinkOogiPincushion(comp);
+        }
       } else {
         const kitten = this.kittens.get(other.id);
         if (kitten && !kitten.removed && !kitten.isBff) {
+          if (
+            kitten.variant === 'blue_lizard' &&
+            (kitten.lizardStage === 'ceiling_idle' ||
+              kitten.lizardStage === 'ceiling_crawling' ||
+              kitten.lizardStage === 'climbing_wall' ||
+              kitten.lizardStage === 'drop_telegraph')
+          ) {
+            kitten.lizardStage = 'grounded';
+            kitten.hopping = false;
+            if (kitten.sprite) {
+              kitten.sprite.setFlipY(false);
+              kitten.sprite.setRotation(0);
+            }
+            this.physicsWorld.setBodyGravityScale(kitten.id, 1);
+            this.spawnFloatingText(
+              kitten.container.x,
+              kitten.container.y + 28,
+              '💥 KNOCKED OFF CEILING!',
+              '#2563eb',
+              19,
+            );
+          }
           if (kitten.guardJumping) {
             kitten.guardJumping = false;
             this.triggerSlowMo(0.36, 0.42, 0.24);
@@ -8137,7 +10602,12 @@ export class BedroomScene extends Phaser.Scene {
             this.damageDrClaw(dmg, sourceLabel);
           } else {
             const kitten = this.kittens.get(other.id);
-            if (kitten && !kitten.removed && !kitten.isBff) {
+            if (
+              kitten &&
+              !kitten.removed &&
+              !kitten.isBff &&
+              canPropDamageMinion(kitten.variant)
+            ) {
               this.damageKitten(kitten, dmg, sourceLabel);
             }
           }
@@ -8535,6 +11005,7 @@ export class BedroomScene extends Phaser.Scene {
     const container = this.add
       .container(startX, startY)
       .setDepth(DEPTH_EFFECTS_FRONT + 25)
+      .setScrollFactor(0)
       .setScale(0.28)
       .setAlpha(0);
     this.activePowerUpPuffs.add(container);
@@ -8596,7 +11067,7 @@ export class BedroomScene extends Phaser.Scene {
             const puffX = container.x;
             const puffY = container.y - 8;
             // 3. Vanish in a big cartoon puff!
-            this.spawnCartoonPuff(puffX, puffY, glowHex, accentHex);
+            this.spawnCartoonPuff(puffX, puffY, glowHex, accentHex, true);
             this.tweens.add({
               targets: container,
               scale: holdScale * 1.24,
@@ -8619,15 +11090,34 @@ export class BedroomScene extends Phaser.Scene {
     y: number,
     tintHex: number,
     ringHex: number,
+    fixedToCamera = false,
   ): void {
-    this.spawnBurstRing(x, y, 108, tintHex, ringHex);
+    const sf = fixedToCamera ? 0 : 1;
+    const gRing = this.add.graphics().setDepth(DEPTH_EFFECTS_FRONT).setScrollFactor(sf);
+    gRing.fillStyle(tintHex, 0.35);
+    gRing.fillCircle(0, 0, 108 * 0.45);
+    gRing.lineStyle(5, ringHex, 0.95);
+    gRing.strokeCircle(0, 0, 108 * 0.45);
+    gRing.setPosition(x, y).setScale(0.35);
+    this.tweens.add({
+      targets: gRing,
+      scaleX: 2.1,
+      scaleY: 2.1,
+      alpha: 0,
+      duration: 360,
+      ease: 'Cubic.easeOut',
+      onComplete: () => gRing.destroy(),
+    });
 
     const puffCount = 10;
     for (let i = 0; i < puffCount; i += 1) {
       const angle = (Math.PI * 2 * i) / puffCount + (i % 2 === 0 ? 0.12 : -0.12);
       const dist = 48 + (i % 3) * 26;
       const radius = 22 + (i % 3) * 9;
-      const cloud = this.add.graphics().setDepth(DEPTH_EFFECTS_FRONT + 24);
+      const cloud = this.add
+        .graphics()
+        .setDepth(DEPTH_EFFECTS_FRONT + 24)
+        .setScrollFactor(sf);
       cloud.fillStyle(i % 2 === 0 ? 0xffffff : tintHex, 0.92);
       cloud.fillCircle(0, 0, radius);
       cloud.setPosition(x, y);
@@ -8650,6 +11140,7 @@ export class BedroomScene extends Phaser.Scene {
     const radius = this.tuning.lampShockRadiusPx;
     this.sfx.playElectricShock();
     this.spawnElectricShockVisual(x, y, radius);
+    this.focusCameraOnDamage(x, CAMERA_DAMAGE_SPOTLIGHT_SEC);
 
     const candidates: Array<{ id: string; kind: 'boss' | 'kitten'; x: number; y: number }> = [];
     if (this.drClawHp > 0 && this.drClawContainer) {
@@ -8751,7 +11242,7 @@ export class BedroomScene extends Phaser.Scene {
     kitten.swipeStartPos = { x: kitten.container.x, y: kitten.container.y };
     kitten.swipeTargetPos = defenderPos;
 
-    if (kitten.sprite && this.textures.exists('kitten_swipe')) {
+    if (kitten.variant === 'kitten' && kitten.sprite && this.textures.exists('kitten_swipe')) {
       kitten.sprite.setTexture('kitten_swipe');
       this.scaleImageToHeight(kitten.sprite, KITTEN_SWIPE_DISPLAY_HEIGHT_PX);
       kitten.baseSpriteScaleX = kitten.sprite.scaleX;
@@ -8831,7 +11322,7 @@ export class BedroomScene extends Phaser.Scene {
         );
       }
 
-      // At 0.34s: Paw Swipe connects!
+      // At 0.34s: Minion attack connects!
       if (t >= KITTEN_SWIPE_HIT_SEC && !kitten.swipeHitApplied) {
         kitten.swipeHitApplied = true;
         this.sfx.playPawSwipe();
@@ -8839,7 +11330,7 @@ export class BedroomScene extends Phaser.Scene {
           kitten.swipeTargetPos.x,
           kitten.swipeTargetPos.y - 8,
         );
-        this.applyKittenSwipeDamage(defender, kitten.swipeTargetPos);
+        this.applyKittenSwipeDamage(defender, kitten.swipeTargetPos, kitten);
       }
 
       // At 0.72s: Defender Counter-Move launches the kitten in dramatic slow-mo!
@@ -8868,10 +11359,14 @@ export class BedroomScene extends Phaser.Scene {
     kitten.swiping = false;
     if (!kitten.swipeHitApplied) {
       kitten.swipeHitApplied = true;
-      this.applyKittenSwipeDamage(defender, {
-        x: kitten.container.x,
-        y: kitten.container.y,
-      });
+      this.applyKittenSwipeDamage(
+        defender,
+        {
+          x: kitten.container.x,
+          y: kitten.container.y,
+        },
+        kitten,
+      );
     }
     this.unpauseCompanionIfNoSwipers(defender);
     this.finishKittenCounterLaunch(kitten, defender);
@@ -8880,18 +11375,41 @@ export class BedroomScene extends Phaser.Scene {
   private applyKittenSwipeDamage(
     defender: 'giraffe' | CompanionId,
     targetPos: Vec2,
+    attacker?: KittenRuntime,
   ): void {
+    let baseDmg = this.tuning.kittenSwipeDamage;
+    let callout = '🐾 SWIPE!';
+    let label = 'Kitten Swipe';
+
+    if (attacker?.variant === 'hairy_ball') {
+      baseDmg = attacker.bellyFlopLaunched
+        ? Math.round(
+            this.tuning.hairyBallDamage *
+              this.tuning.pinkOogiBellyFlopDamageMultiplier,
+          )
+        : this.tuning.hairyBallDamage;
+      callout = attacker.bellyFlopLaunched ? '💥 SUPER HAIRY HIT!' : '🟣 SPIKY BONK!';
+      label = attacker.bellyFlopLaunched
+        ? 'Belly Flop Hairy Ball'
+        : 'Hairy Ball Bonk';
+      attacker.bellyFlopLaunched = false;
+    } else if (attacker?.variant === 'blue_lizard') {
+      baseDmg = this.tuning.blueLizardDropDamage;
+      callout = '🦎 LIZARD DROP!';
+      label = 'Blue Lizard Drop';
+    }
+
     const swipeDamage = this.activeModifiers.enemiesWeakenedActive
-      ? Math.max(1, Math.round(this.tuning.kittenSwipeDamage * WEAK_ENEMIES_SCALE))
-      : this.tuning.kittenSwipeDamage;
+      ? Math.max(1, Math.round(baseDmg * WEAK_ENEMIES_SCALE))
+      : baseDmg;
     const swipeSource = this.activeModifiers.enemiesWeakenedActive
-      ? 'Weakened Kitten Swipe'
-      : 'Kitten Swipe';
+      ? `Weakened ${label}`
+      : label;
 
     this.spawnFloatingText(
       targetPos.x,
       targetPos.y - 54,
-      '🐾 SWIPE!',
+      callout,
       '#dc2626',
       20,
     );
@@ -9178,6 +11696,7 @@ export class BedroomScene extends Phaser.Scene {
 
     if (dealt > 0 && this.giraffeContainer) {
       this.flashContainer(this.giraffeContainer);
+      this.focusCameraOnDamage(this.giraffeContainer.x, CAMERA_DAMAGE_SPOTLIGHT_SEC);
       this.spawnFloatingText(
         this.giraffeContainer.x,
         this.giraffeContainer.y - 92,
@@ -9225,6 +11744,7 @@ export class BedroomScene extends Phaser.Scene {
 
     if (dealt > 0) {
       this.flashContainer(comp.container);
+      this.focusCameraOnDamage(comp.container.x, CAMERA_DAMAGE_SPOTLIGHT_SEC);
       this.spawnFloatingText(
         comp.container.x,
         comp.container.y - 40,
@@ -9273,18 +11793,22 @@ export class BedroomScene extends Phaser.Scene {
 
     if (dealt > 0 && this.drClawContainer) {
       this.sfx.playThud();
-      if (!this.isOdieBoss() && !res.knockedOut) {
+      if (!this.isOdieBoss() && !this.isPinkOogiBoss() && !res.knockedOut) {
         this.sfx.playDrClawAngryMeow();
       }
       this.flashContainer(this.drClawContainer);
+      this.focusCameraOnDamage(this.drClawContainer.x, CAMERA_DAMAGE_SPOTLIGHT_SEC);
       this.spawnFloatingText(
         this.drClawContainer.x + (Math.random() * 28 - 14),
-        this.drClawContainer.y - 84,
+        this.drClawContainer.y - (this.isPinkOogiBoss() ? 132 : 84),
         `-${dealt}!`,
         '#dc2626',
         24,
       );
       this.pushLog(`🎯 ${this.getBossName()} took ${dealt} damage (${source})!`);
+      if (this.isPinkOogiBoss() && (this.giraffeBlind || this.livLivBlind)) {
+        this.returnStolenEyesFromOogi();
+      }
     }
 
     this.checkAndApplyBattleOutcome();
@@ -9310,7 +11834,23 @@ export class BedroomScene extends Phaser.Scene {
     );
 
     if (dealt > 0) {
+      if (
+        kitten.variant === 'blue_lizard' &&
+        (kitten.lizardStage === 'ceiling_idle' ||
+          kitten.lizardStage === 'ceiling_crawling' ||
+          kitten.lizardStage === 'climbing_wall' ||
+          kitten.lizardStage === 'drop_telegraph')
+      ) {
+        kitten.lizardStage = 'grounded';
+        kitten.hopping = false;
+        if (kitten.sprite) {
+          kitten.sprite.setFlipY(false);
+          kitten.sprite.setRotation(0);
+        }
+        this.physicsWorld?.setBodyGravityScale(kitten.id, 1);
+      }
       this.flashContainer(kitten.container);
+      this.focusCameraOnDamage(kitten.container.x, CAMERA_DAMAGE_SPOTLIGHT_SEC);
       this.spawnFloatingText(
         kitten.container.x,
         kitten.container.y - 34,
@@ -9368,6 +11908,8 @@ export class BedroomScene extends Phaser.Scene {
     this.waitingManualSecondLaunch = false;
     this.superStinkTimeLeft = 0;
     this.activeLaunchAnim = null;
+    this.activeBlowoutAnim = null;
+    this.destroyBlowoutProjectile();
     this.destroyDiaperProjectile();
     this.destroySonicBark(false);
     if (this.activeOdieShake) {
@@ -9380,6 +11922,14 @@ export class BedroomScene extends Phaser.Scene {
     this.odieShakeFxGraphics?.clear();
     this.odieBarkPendingFire = false;
     this.odieBarkWindupLeft = 0;
+    this.oogiEyeWindupPending = false;
+    this.oogiEyeWindupLeft = 0;
+    this.oogiEyeTargetHero = null;
+    this.activePinkOogiBellyFlop = null;
+    if (this.activeEyeWave) {
+      this.activeEyeWave.container.destroy(true);
+      this.activeEyeWave = null;
+    }
     this.hairballPendingFire = false;
     this.hairballCoughStage = 0;
     this.activeModifiers = createEmptyTurnModifiers();
@@ -9397,7 +11947,9 @@ export class BedroomScene extends Phaser.Scene {
     this.drClawPoseTimer = 0;
     this.livLivPoseTimer = 0;
     this.setGiraffePose('idle');
-    if (this.isOdieBoss()) {
+    if (this.isPinkOogiBoss()) {
+      this.setPinkOogiPose('idle');
+    } else if (this.isOdieBoss()) {
       this.setOdiePose('idle');
     } else {
       this.setDrClawPose('idle');
@@ -9405,13 +11957,17 @@ export class BedroomScene extends Phaser.Scene {
     this.setLivLivPose('idle');
 
     const bossName = this.getBossName();
-    const roomLabel = this.isKitchenTheme() ? 'kitchen' : 'bedroom';
+    const roomLabel = this.isFamilyRoomTheme()
+      ? 'family room'
+      : this.isKitchenTheme()
+        ? 'kitchen'
+        : 'bedroom';
 
     if (outcome === 'victory') {
       this.statusIcon = '🏆';
       this.statusBanner = `YOU WIN! ${bossName} ran away!`;
       this.sfx.playVictory();
-      if (!this.isOdieBoss()) {
+      if (!this.isOdieBoss() && !this.isPinkOogiBoss()) {
         this.sfx.playDrClawAngryMeow({ force: true });
       }
       this.pushLog(`🏆 VICTORY! Giraffe & friends saved the ${roomLabel}!`);
@@ -9489,7 +12045,15 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     for (const kitten of this.kittens.values()) {
-      if (!kitten.removed && !kitten.hopping && !kitten.befriending && !kitten.swiping) {
+      if (
+        !kitten.removed &&
+        !kitten.hopping &&
+        !kitten.befriending &&
+        !kitten.swiping &&
+        kitten.lizardStage !== 'climbing_wall' &&
+        kitten.lizardStage !== 'drop_telegraph' &&
+        kitten.lizardStage !== 'dropping'
+      ) {
         const t = pw.getBodyTransformScreen(kitten.id);
         if (t) {
           kitten.container.setPosition(t.x, t.y);
@@ -9552,6 +12116,7 @@ export class BedroomScene extends Phaser.Scene {
     }
     if (id === 'giraffe') {
       return (
+        !this.giraffeBlind &&
         this.giraffeContainer !== null &&
         this.giraffeSprite !== null &&
         !this.activeLaunchAnim &&
@@ -9568,6 +12133,13 @@ export class BedroomScene extends Phaser.Scene {
         this.drClawPoseTimer > 0
       ) {
         return false;
+      }
+      if (this.isPinkOogiBoss()) {
+        return (
+          (this.pinkOogiPose === 'idle' || this.pinkOogiPose === 'cobra') &&
+          !this.oogiEyeWindupPending &&
+          !this.activePinkOogiBellyFlop
+        );
       }
       return this.isOdieBoss()
         ? this.odiePose === 'idle' &&
@@ -9588,7 +12160,7 @@ export class BedroomScene extends Phaser.Scene {
       return false;
     }
     if (id === 'livliv') {
-      return this.livLivPose === 'idle' && this.livLivPoseTimer <= 0;
+      return !this.livLivBlind && this.livLivPose === 'idle' && this.livLivPoseTimer <= 0;
     }
     return true;
   }
@@ -9607,8 +12179,9 @@ export class BedroomScene extends Phaser.Scene {
 
     if (id === 'giraffe') {
       if (this.giraffeSprite && this.giraffePose === 'idle') {
-        if (this.textures.exists('giraffe')) {
-          this.giraffeSprite.setTexture('giraffe');
+        const gKey = this.giraffeBlind ? 'giraffe_blind' : 'giraffe';
+        if (this.textures.exists(gKey)) {
+          this.giraffeSprite.setTexture(gKey);
           this.scaleImageToHeight(this.giraffeSprite, GIRAFFE_DISPLAY_HEIGHT_PX);
           this.giraffeBaseScaleX = this.giraffeSprite.scaleX;
           this.giraffeBaseScaleY = this.giraffeSprite.scaleY;
@@ -9624,7 +12197,11 @@ export class BedroomScene extends Phaser.Scene {
       if (!this.drClawSprite) {
         return;
       }
-      if (this.isOdieBoss()) {
+      if (this.isPinkOogiBoss()) {
+        if (this.pinkOogiPose === 'idle' || this.pinkOogiPose === 'cobra') {
+          this.setPinkOogiPose('idle');
+        }
+      } else if (this.isOdieBoss()) {
         if (this.odiePose === 'idle') {
           if (this.textures.exists('odie')) {
             this.drClawSprite.setTexture('odie');
@@ -9684,9 +12261,11 @@ export class BedroomScene extends Phaser.Scene {
         state.activeElapsedSec = 0;
         state.lastToggleStep = -1;
         state.durationSec =
-          id === 'boss' && this.isOdieBoss()
-            ? ODIE_WAG_FIDGET_DURATION_SEC
-            : IDLE_FIDGET_DURATIONS_SEC[id];
+          id === 'boss' && this.isPinkOogiBoss()
+            ? PINK_OOGI_COBRA_FIDGET_DURATION_SEC
+            : id === 'boss' && this.isOdieBoss()
+              ? ODIE_WAG_FIDGET_DURATION_SEC
+              : IDLE_FIDGET_DURATIONS_SEC[id];
         this.applyIdleFidgetStart(id);
       }
 
@@ -9731,6 +12310,18 @@ export class BedroomScene extends Phaser.Scene {
         comp.baseSpriteScaleX = comp.sprite.scaleX;
         comp.baseSpriteScaleY = comp.sprite.scaleY;
         comp.sprite.setPosition(0, 0);
+      }
+      return;
+    }
+
+    if (id === 'boss' && this.drClawSprite && this.isPinkOogiBoss()) {
+      this.pinkOogiPose = 'cobra';
+      if (this.textures.exists('pink_oogi_idle_cobra')) {
+        this.drClawSprite.setTexture('pink_oogi_idle_cobra');
+        this.scaleImageToHeight(this.drClawSprite, PINK_OOGI_DISPLAY_HEIGHT_PX);
+        this.drClawBaseScaleX = this.drClawSprite.scaleX;
+        this.drClawBaseScaleY = this.drClawSprite.scaleY;
+        this.drClawSprite.setPosition(0, 0);
       }
       return;
     }
@@ -9796,7 +12387,13 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     if (id === 'boss' && this.drClawSprite) {
-      if (this.isOdieBoss()) {
+      if (this.isPinkOogiBoss()) {
+        // Pink Oogi idle: wiggles and sways smoothly back and forth like a charmed cobra!
+        const cobraWave = Math.sin(t * 5.2);
+        this.drClawSprite.setPosition(cobraWave * 11, 0);
+        this.drClawSprite.setRotation(cobraWave * 0.11);
+        this.drClawSprite.setFlipX(Math.sin(t * 2.6) < 0);
+      } else if (this.isOdieBoss()) {
         const step = Math.floor(t / ODIE_WAG_TOGGLE_SEC);
         if (step !== state.lastToggleStep) {
           state.lastToggleStep = step;
@@ -9843,6 +12440,55 @@ export class BedroomScene extends Phaser.Scene {
       }
       const cfg = this.getCompanionConfig(compId);
       const origin = this.getLaunchOriginForCompanion(compId);
+
+      // When blinded by Pink Oogi's Eye Surgery, show a comical wobbling random-aim indicator instead of a true arc!
+      if (isCompanionBlinded(compId, this.giraffeBlind, this.livLivBlind)) {
+        const wobbleAng = -0.65 + Math.sin(this.sceneElapsedSec * 9.5) * 0.45;
+        for (let i = 1; i <= 7; i += 1) {
+          const dist = i * 26;
+          const px = origin.x + Math.cos(wobbleAng) * dist;
+          const py =
+            origin.y +
+            Math.sin(wobbleAng) * dist +
+            Math.sin(this.sceneElapsedSec * 12 + i) * 9;
+          trajG.fillStyle(0xffffff, arcAlpha * 0.85);
+          trajG.fillCircle(px, py, dotRadius + 2);
+          trajG.fillStyle(0xa855f7, arcAlpha * 0.9);
+          trajG.fillCircle(px, py, dotRadius);
+        }
+        if (!this.blindAimBadgeText) {
+          this.blindAimBadgeText = this.add
+            .text(origin.x + 80, origin.y - 115, '🙈 BLIND! Random Aim!', {
+              fontFamily: 'system-ui, -apple-system, sans-serif',
+              fontSize: '18px',
+              fontStyle: 'bold',
+              color: '#ffffff',
+              backgroundColor: '#9333ea',
+              padding: { x: 10, y: 4 },
+            })
+            .setOrigin(0.5)
+            .setDepth(DEPTH_TARGET_RING + 2);
+        }
+        this.blindAimBadgeText
+          .setPosition(origin.x + 100, origin.y - 112 + Math.sin(this.sceneElapsedSec * 8) * 5)
+          .setVisible(true);
+        return;
+      }
+
+      // Straight-line horizontal preview when aiming Liv Liv's 10x Blowout special!
+      if (compId === 'livliv' && this.getResolvedLivLivAttackMode() === 'blowout') {
+        const lineY = comp.restPos.y + 4;
+        const startX = comp.restPos.x + 34;
+        const endX = this.currentWorldWidth - WALL_THICKNESS - 16;
+        const pts: Vec2[] = [];
+        const step = 48;
+        for (let px = startX; px <= endX; px += step) {
+          pts.push({ x: px, y: lineY });
+        }
+        this.drawTrajectoryDots(trajG, pts, 0xf97316, arcAlpha, dotRadius + 1);
+        return;
+      }
+
       const targetPos = this.resolveTargetPosition(comp.targetId);
       const effectiveArc =
         this.tuning.aimControlMode === 'strength'
@@ -9861,7 +12507,15 @@ export class BedroomScene extends Phaser.Scene {
         effectiveArc,
         effectivePower,
       );
-      const pts = sampleTrajectoryPoints(origin, vel, gravityDown, 26, 0.06);
+      const dotCount = this.currentWorldWidth > WORLD_WIDTH ? 40 : 26;
+      const pts = sampleTrajectoryPoints(
+        origin,
+        vel,
+        gravityDown,
+        dotCount,
+        0.06,
+        this.currentWorldWidth,
+      );
 
       this.drawTrajectoryDots(trajG, pts, cfg.colorHex, arcAlpha, dotRadius);
       if (ringAlpha > 0) {
@@ -9875,6 +12529,8 @@ export class BedroomScene extends Phaser.Scene {
         );
       }
     };
+
+    this.blindAimBadgeText?.setVisible(false);
 
     if (this.phase === 'player_setup') {
       switch (this.planningStep) {
@@ -10029,7 +12685,7 @@ export class BedroomScene extends Phaser.Scene {
       (entry) => now - entry.timeSec <= FLOATING_TEXT_RECENT_WINDOW_SEC,
     );
 
-    const clampedX = clamp(x, 80, WORLD_WIDTH - 80);
+    const clampedX = clamp(x, 80, this.currentWorldWidth - 80);
     let startY = clamp(y, 44, FLOOR_Y - 24);
 
     for (let nudge = 0; nudge < 4; nudge += 1) {
@@ -10123,7 +12779,10 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   private getStatMultipliers() {
-    return computePersistentStatMultipliers(this.upgrades);
+    return computePersistentStatMultipliers(
+      this.upgrades,
+      this.tuning.wideRoomSpeedBoostMultiplier,
+    );
   }
 
   private getEffectiveGiraffeMaxHp(): number {
@@ -10153,11 +12812,22 @@ export class BedroomScene extends Phaser.Scene {
     return this.preset.theme === 'kitchen';
   }
 
+  private isFamilyRoomTheme(): boolean {
+    return this.preset.theme === 'family_room';
+  }
+
   private isOdieBoss(): boolean {
     return this.preset.bossId === 'odie';
   }
 
+  private isPinkOogiBoss(): boolean {
+    return this.preset.bossId === 'pink_oogi';
+  }
+
   private getBossName(): string {
+    if (this.isPinkOogiBoss()) {
+      return 'Pink Oogi';
+    }
     return this.isOdieBoss() ? 'Odie' : 'Dr. Claw';
   }
 
@@ -10169,8 +12839,41 @@ export class BedroomScene extends Phaser.Scene {
     return isDiaperReady(this.livLivDiaperCharge, this.tuning.livLivDiaperChargeTurns);
   }
 
+  private isLivLivBlowoutReady(): boolean {
+    return isBlowoutReady(
+      this.livLivBlowoutCharge,
+      this.tuning.livLivBlowoutChargeTurns,
+    );
+  }
+
+  private isLivLivSelectable(): boolean {
+    if (!this.isLivLivCurrentlyUnlocked()) {
+      return false;
+    }
+    const livliv = this.companions.get('livliv');
+    if (!livliv) {
+      return false;
+    }
+    return canSelectLivLiv(
+      this.isLivLivDiaperReady(),
+      this.isLivLivBlowoutReady(),
+      livliv.sittingOut,
+    );
+  }
+
+  private getResolvedLivLivAttackMode(): LivLivAttackMode {
+    return resolveLivLivAttackMode(
+      this.isLivLivDiaperReady(),
+      this.isLivLivBlowoutReady(),
+    );
+  }
+
   private getEffectiveDrClawMaxHp(): number {
-    const baseHp = this.isOdieBoss() ? this.tuning.odieMaxHp : this.tuning.drClawMaxHp;
+    const baseHp = this.isPinkOogiBoss()
+      ? this.tuning.pinkOogiMaxHp
+      : this.isOdieBoss()
+        ? this.tuning.odieMaxHp
+        : this.tuning.drClawMaxHp;
     return computeLevelBossHp(baseHp, this.levelNumber);
   }
 
@@ -10363,7 +13066,7 @@ export class BedroomScene extends Phaser.Scene {
       targets.push({
         id: 'dr_claw',
         label: this.getBossName(),
-        icon: this.isOdieBoss() ? '🐶' : '😼',
+        icon: this.isPinkOogiBoss() ? '🎀' : this.isOdieBoss() ? '🐶' : '😼',
         kind: 'boss',
         x: this.drClawContainer.x,
         y: this.drClawContainer.y,
@@ -10378,8 +13081,14 @@ export class BedroomScene extends Phaser.Scene {
         targets.push({
           id: kitten.id,
           label: kitten.label,
-          icon: '🐱',
+          icon:
+            kitten.variant === 'hairy_ball'
+              ? '🟣'
+              : kitten.variant === 'blue_lizard'
+                ? '🦎'
+                : '🐱',
           kind: 'kitten',
+          minionVariant: kitten.variant,
           x: kitten.container.x,
           y: kitten.container.y,
           hp: kitten.hp,
@@ -10602,6 +13311,8 @@ export class BedroomScene extends Phaser.Scene {
     const livLivUnlocked = this.isLivLivCurrentlyUnlocked();
     const livLivMaxCharge = Math.max(1, Math.floor(this.tuning.livLivDiaperChargeTurns));
     const livLivReady = this.isLivLivDiaperReady();
+    const livLivBlowoutMax = Math.max(1, Math.floor(this.tuning.livLivBlowoutChargeTurns));
+    const livLivBlowoutReady = this.isLivLivBlowoutReady();
 
     const companionSnapshots: CompanionSnapshot[] = (
       ['stinky', 'pinky', 'livliv'] as const
@@ -10622,6 +13333,10 @@ export class BedroomScene extends Phaser.Scene {
         diaperCharge: isLivLiv ? this.livLivDiaperCharge : undefined,
         diaperMaxCharge: isLivLiv ? livLivMaxCharge : undefined,
         diaperReady: isLivLiv ? livLivReady : undefined,
+        blowoutCharge: isLivLiv ? this.livLivBlowoutCharge : undefined,
+        blowoutMaxCharge: isLivLiv ? livLivBlowoutMax : undefined,
+        blowoutReady: isLivLiv ? livLivBlowoutReady : undefined,
+        selectedAttackMode: isLivLiv ? this.getResolvedLivLivAttackMode() : undefined,
         sittingOut: comp?.sittingOut ?? false,
         poisonTurnsLeft: comp?.poisonTurnsLeft ?? 0,
         activeOnField: comp?.activeOnField ?? false,
@@ -10641,7 +13356,7 @@ export class BedroomScene extends Phaser.Scene {
         if (!c || c.sittingOut) {
           return false;
         }
-        if (id === 'livliv' && (!livLivUnlocked || !livLivReady)) {
+        if (id === 'livliv' && !this.isLivLivSelectable()) {
           return false;
         }
         return true;
@@ -10657,7 +13372,7 @@ export class BedroomScene extends Phaser.Scene {
 
     const roomTheme = this.preset.theme ?? 'bedroom';
     const bossId = this.preset.bossId ?? 'dr_claw';
-    const bossName = bossId === 'odie' ? 'Odie' : 'Dr. Claw';
+    const bossName = this.getBossName();
 
     const snapshot: GameSnapshot = {
       phase: this.phase,
@@ -10670,6 +13385,9 @@ export class BedroomScene extends Phaser.Scene {
       bossId,
       bossName,
       roomTheme,
+      worldWidth: this.currentWorldWidth,
+      giraffeBlind: this.giraffeBlind,
+      livLivBlind: this.livLivBlind,
       drClawHp: this.drClawHp,
       drClawMaxHp: effectiveClawMax,
       drClawStunnedTurns: this.drClawStunnedTurns,
@@ -10700,6 +13418,7 @@ export class BedroomScene extends Phaser.Scene {
         this.upgrades,
         this.consumables,
         this.activeModifiers,
+        this.tuning.wideRoomSpeedBoostMultiplier,
       ),
       activeBodyCount: this.physicsWorld?.getDynamicBodyCount() ?? 0,
       fps: Number.isFinite(actualFps) ? actualFps : 60,

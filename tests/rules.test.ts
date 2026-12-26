@@ -8,24 +8,32 @@ import {
 } from '../src/config/powerUps.ts';
 import {
   addConsumableItem,
+  advanceBlowoutCharge,
   advanceDiaperCharge,
   applyDamage,
   applyFanAcceleration,
   applyPersistentUpgrade,
+  buildBlindRandomAim,
   buildYoloPlan,
+  canPropDamageMinion,
+  canSelectLivLiv,
   canUseCompanionSpecial,
   choosePowerUpEffect,
   clampAimValue,
   classifyHairballHit,
   classifyLitterBitHit,
   computeBffKittenNextX,
+  computeBlowoutDamage,
+  computeBlueLizardNextCeilingX,
   computeDiaperBlastVelocity,
   computeKittenGuardJumpVelocity,
   computeKittenNextX,
   computeLevelBossHp,
+  computeOogiAttackChoice,
   computePersistentStatMultipliers,
   computePoisonedStatMultiplier,
   computeReviveHp,
+  computeWideCameraScrollX,
   consumeInventoryItem,
   countTotalConsumables,
   createInitialCurtainWindState,
@@ -34,6 +42,7 @@ import {
   DEFAULT_BFF_KITTEN_REACH_DISTANCE_PX,
   DEFAULT_KITTEN_REACH_DISTANCE_PX,
   evaluateBattleOutcome,
+  findEyeWaveBlocker,
   findTargetsInShockRadius,
   getCounterMoveLabel,
   getFanSpeedMultiplier,
@@ -42,15 +51,23 @@ import {
   getLevelRoomTheme,
   getNextPlanningStep,
   getPrevPlanningStep,
+  isBlowoutReady,
+  isCompanionBlinded,
   isDiaperReady,
   isInsideOdieShakeZone,
   isLivLivUnlocked,
   MAX_KITTEN_HOP_FRACTION,
   MIN_KITTEN_HOP_FRACTION,
+  pickBlindTarget,
+  pickBlowoutDirection,
+  pickCameraLaunchFocusX,
   pickLitterBoxEffect,
   pickRandomPowerUpDrop,
+  resolveLivLivAttackMode,
+  shouldOogiBellyFlop,
   shouldShatterProp,
   shouldTriggerSuperStink,
+  shouldUnlockSuperLaunch,
   stepAimValue,
   stepCurtainWindState,
   stepDelayMode,
@@ -726,6 +743,7 @@ describe('game rules', () => {
         maxHpBonus: 0,
         damageBonusPct: 0,
         velocityBonusPct: 0,
+        superLaunchMultiplier: 1.0,
       });
     });
   });
@@ -735,17 +753,42 @@ describe('game rules', () => {
       const initial = createInitialUpgrades();
 
       const afterDamage = applyPersistentUpgrade(initial, 'damage_boost');
-      expect(afterDamage).toEqual({ damageLevel: 1, velocityLevel: 0, maxHpLevel: 0 });
-      expect(initial).toEqual({ damageLevel: 0, velocityLevel: 0, maxHpLevel: 0 });
+      expect(afterDamage).toEqual({
+        damageLevel: 1,
+        velocityLevel: 0,
+        maxHpLevel: 0,
+        superLaunchUnlocked: false,
+      });
+      expect(initial).toEqual({
+        damageLevel: 0,
+        velocityLevel: 0,
+        maxHpLevel: 0,
+        superLaunchUnlocked: false,
+      });
 
       const afterVelocity = applyPersistentUpgrade(afterDamage, 'velocity_boost');
-      expect(afterVelocity).toEqual({ damageLevel: 1, velocityLevel: 1, maxHpLevel: 0 });
+      expect(afterVelocity).toEqual({
+        damageLevel: 1,
+        velocityLevel: 1,
+        maxHpLevel: 0,
+        superLaunchUnlocked: false,
+      });
 
       const afterMaxHp = applyPersistentUpgrade(afterVelocity, 'max_hp_boost');
-      expect(afterMaxHp).toEqual({ damageLevel: 1, velocityLevel: 1, maxHpLevel: 1 });
+      expect(afterMaxHp).toEqual({
+        damageLevel: 1,
+        velocityLevel: 1,
+        maxHpLevel: 1,
+        superLaunchUnlocked: false,
+      });
 
       const stackedDamage = applyPersistentUpgrade(afterMaxHp, 'damage_boost');
-      expect(stackedDamage).toEqual({ damageLevel: 2, velocityLevel: 1, maxHpLevel: 1 });
+      expect(stackedDamage).toEqual({
+        damageLevel: 2,
+        velocityLevel: 1,
+        maxHpLevel: 1,
+        superLaunchUnlocked: false,
+      });
       expect(afterMaxHp.damageLevel).toBe(1);
     });
   });
@@ -898,7 +941,7 @@ describe('game rules', () => {
       });
       expect(canUseCompanionSpecial('pinky_bff', false, false, 0)).toEqual({
         allowed: false,
-        reason: 'Need kitten',
+        reason: 'Need minion',
       });
     });
 
@@ -1234,17 +1277,19 @@ describe('game rules', () => {
   });
 
   describe('Kitchen Level, Liv Liv & Odie pure rules', () => {
-    it('alternates room theme & default preset by level parity (odd = bedroom, even = kitchen)', () => {
+    it('cycles room theme & default preset across 3 levels (bedroom -> kitchen -> family_room)', () => {
       expect(getLevelRoomTheme(1)).toBe('bedroom');
       expect(getLevelRoomTheme(2)).toBe('kitchen');
-      expect(getLevelRoomTheme(3)).toBe('bedroom');
-      expect(getLevelRoomTheme(4)).toBe('kitchen');
+      expect(getLevelRoomTheme(3)).toBe('family_room');
+      expect(getLevelRoomTheme(4)).toBe('bedroom');
+      expect(getLevelRoomTheme(5)).toBe('kitchen');
+      expect(getLevelRoomTheme(6)).toBe('family_room');
       expect(getLevelRoomTheme(0)).toBe('bedroom');
 
       expect(getLevelDefaultPreset(1)).toBe('classic_bedroom');
       expect(getLevelDefaultPreset(2)).toBe('kitchen');
-      expect(getLevelDefaultPreset(3)).toBe('classic_bedroom');
-      expect(getLevelDefaultPreset(4)).toBe('kitchen');
+      expect(getLevelDefaultPreset(3)).toBe('family_room');
+      expect(getLevelDefaultPreset(4)).toBe('classic_bedroom');
     });
 
     it('unlocks Liv Liv on Level 2+ OR whenever the kitchen preset is selected', () => {
@@ -1330,6 +1375,178 @@ describe('game rules', () => {
 
     it('returns the Liv Liv counter move label cleanly', () => {
       expect(getCounterMoveLabel('livliv')).toBe('Liv Liv Diaper Toss!');
+    });
+  });
+
+  describe('Level 3 Family Room, Pink Oogi & Wide-Room pure rules', () => {
+    it('unlocks Permanent Super Launch on Level 3+ or Family Room preset and boosts velocity by 1.42x', () => {
+      expect(shouldUnlockSuperLaunch(1, 'classic_bedroom', false)).toBe(false);
+      expect(shouldUnlockSuperLaunch(2, 'kitchen', false)).toBe(false);
+      expect(shouldUnlockSuperLaunch(3, 'classic_bedroom', false)).toBe(true);
+      expect(shouldUnlockSuperLaunch(1, 'family_room', false)).toBe(true);
+      expect(shouldUnlockSuperLaunch(3, 'family_room', true)).toBe(false);
+
+      const boosted = computePersistentStatMultipliers({
+        damageLevel: 0,
+        velocityLevel: 0,
+        maxHpLevel: 0,
+        superLaunchUnlocked: true,
+      });
+      expect(boosted.superLaunchMultiplier).toBeCloseTo(1.42, 4);
+      expect(boosted.velocityMultiplier).toBeCloseTo(1.42, 4);
+      expect(boosted.velocityBonusPct).toBe(42);
+    });
+
+    it('picks unblinded Eye Surgery targets and maps Blind status to the right companions', () => {
+      expect(pickBlindTarget(false, false, false)).toBe('giraffe');
+      expect(pickBlindTarget(true, false, false)).toBeNull();
+      expect(pickBlindTarget(true, false, true)).toBe('livliv');
+      expect(pickBlindTarget(false, true, true)).toBe('giraffe');
+      expect(pickBlindTarget(true, true, true)).toBeNull();
+
+      expect(isCompanionBlinded('stinky', true, false)).toBe(true);
+      expect(isCompanionBlinded('pinky', true, false)).toBe(true);
+      expect(isCompanionBlinded('livliv', true, false)).toBe(false);
+      expect(isCompanionBlinded('livliv', false, true)).toBe(true);
+      expect(isCompanionBlinded('stinky', false, true)).toBe(false);
+    });
+
+    it('builds valid random Blind aims and chooses Belly Flop when enough Hairy Balls are active', () => {
+      const blindAim = buildBlindRandomAim(
+        [
+          { id: 'dr_claw', label: 'Pink Oogi', icon: '🎀', kind: 'boss', x: 2350, y: 540 },
+          { id: 'family_lamp_1', label: 'Lamp', icon: '💡', kind: 'prop', x: 1388, y: 450 },
+        ],
+        () => 0.4,
+      );
+      expect(blindAim.targetId).toBeTruthy();
+      expect(blindAim.arcValue).toBeGreaterThanOrEqual(15);
+      expect(blindAim.arcValue).toBeLessThanOrEqual(92);
+      expect(blindAim.powerValue).toBeGreaterThanOrEqual(28);
+      expect(blindAim.powerValue).toBeLessThanOrEqual(95);
+
+      expect(shouldOogiBellyFlop(1, 2)).toBe(false);
+      expect(shouldOogiBellyFlop(2, 2)).toBe(true);
+      expect(computeOogiAttackChoice(2, 2, true)).toBe('belly_flop');
+      expect(computeOogiAttackChoice(1, 2, true)).toBe('eye_surgery');
+      expect(computeOogiAttackChoice(1, 2, false)).toBe('minion_march');
+    });
+
+    it('clamps wide-room camera scrollX cleanly and advances ceiling-crawling Blue Lizards until drop alignment', () => {
+      expect(computeWideCameraScrollX(0, 2560, 1280)).toBe(0);
+      expect(computeWideCameraScrollX(1280, 2560, 1280)).toBe(640);
+      expect(computeWideCameraScrollX(2500, 2560, 1280)).toBe(1280);
+      expect(computeWideCameraScrollX(900, 1280, 1280)).toBe(0);
+
+      const far = computeBlueLizardNextCeilingX(2200, 145, 0.34);
+      expect(far.nextX).toBeLessThan(2200);
+      expect(far.shouldDrop).toBe(false);
+
+      const near = computeBlueLizardNextCeilingX(240, 145, 0.34);
+      expect(near.shouldDrop).toBe(true);
+    });
+
+    it('prevents environmental props from damaging Hairy Balls while still damaging kittens & lizards', () => {
+      expect(canPropDamageMinion('hairy_ball')).toBe(false);
+      expect(canPropDamageMinion('kitten')).toBe(true);
+      expect(canPropDamageMinion('blue_lizard')).toBe(true);
+    });
+
+    it('follows the actively flying / most recently launched toy instead of averaging two opposite-side toys', () => {
+      // Stinky bounced back left and slowed down, Pinky launched 2nd and cleared the table flying right!
+      expect(
+        pickCameraLaunchFocusX(
+          [
+            { id: 'stinky', x: 320, speedPx: 80 },
+            { id: 'pinky', x: 2150, speedPx: 820 },
+          ],
+          'pinky',
+        ),
+      ).toBe(2150);
+
+      // Even if Stinky is still rolling fast backwards left, Pinky (most recently launched fast toy) keeps focus!
+      expect(
+        pickCameraLaunchFocusX(
+          [
+            { id: 'stinky', x: 400, speedPx: 300 },
+            { id: 'pinky', x: 1980, speedPx: 740 },
+          ],
+          'pinky',
+        ),
+      ).toBe(1980);
+
+      // If Pinky stopped moving while Stinky is still soaring fast, camera switches to Stinky!
+      expect(
+        pickCameraLaunchFocusX(
+          [
+            { id: 'stinky', x: 1850, speedPx: 600 },
+            { id: 'pinky', x: 520, speedPx: 40 },
+          ],
+          'pinky',
+        ),
+      ).toBe(1850);
+
+      expect(pickCameraLaunchFocusX([], null)).toBeNull();
+    });
+
+    it('lets awake Stinky or Pinky block Pink Oogi Eye Surgery gravity wave on contact (ignoring Liv Liv & sitting-out toys)', () => {
+      const blockers = [
+        { id: 'stinky' as const, x: 920, y: 540, radiusPx: 34, sittingOut: false },
+        { id: 'pinky' as const, x: 213, y: 636, radiusPx: 26, sittingOut: false },
+        { id: 'livliv' as const, x: 269, y: 622, radiusPx: 26, sittingOut: false },
+      ];
+
+      // Wave hits Stinky hopping back mid-room -> blocked!
+      expect(findEyeWaveBlocker({ x: 940, y: 545 }, 28, blockers)).toBe('stinky');
+      // Wave aimed at Giraffe's eye level (y=552) passes safely over resting Pinky (y=636)
+      expect(findEyeWaveBlocker({ x: 213, y: 552 }, 28, blockers)).toBeNull();
+      // Wave passing directly through Pinky -> blocked!
+      expect(findEyeWaveBlocker({ x: 225, y: 628 }, 28, blockers)).toBe('pinky');
+      // Wave passing through Liv Liv is NOT blocked by Liv Liv
+      expect(findEyeWaveBlocker({ x: 269, y: 622 }, 28, blockers)).toBeNull();
+      // Sitting-out companion cannot block
+      expect(
+        findEyeWaveBlocker({ x: 920, y: 540 }, 28, [
+          { id: 'stinky', x: 920, y: 540, radiusPx: 34, sittingOut: true },
+        ]),
+      ).toBeNull();
+    });
+
+    it('charges Liv Liv Blowout over 5 rounds, fires straight right when sighted, randomly left/right when blind, and computes 10x damage', () => {
+      let charge = 0;
+      for (let i = 0; i < 4; i += 1) {
+        charge = advanceBlowoutCharge(charge, 5);
+        expect(isBlowoutReady(charge, 5)).toBe(false);
+      }
+      charge = advanceBlowoutCharge(charge, 5);
+      expect(charge).toBe(5);
+      expect(isBlowoutReady(charge, 5)).toBe(true);
+      expect(advanceBlowoutCharge(charge, 5)).toBe(5);
+
+      // Sighted always aims right toward enemies
+      expect(pickBlowoutDirection(false, () => 0.01)).toBe('right');
+      expect(pickBlowoutDirection(false, () => 0.99)).toBe('right');
+
+      // Blind randomly selects left or right
+      expect(pickBlowoutDirection(true, () => 0.1)).toBe('left');
+      expect(pickBlowoutDirection(true, () => 0.8)).toBe('right');
+
+      // 5x damage calculation (default reduced by half from 10x)
+      expect(computeBlowoutDamage(24, 5, 1, false)).toBe(120);
+      expect(computeBlowoutDamage(24, 5, 1, true)).toBe(240);
+
+      // Liv Liv is selectable whenever EITHER Diaper Bomb OR Blowout is ready (and not sitting out)
+      expect(canSelectLivLiv(false, false, false)).toBe(false);
+      expect(canSelectLivLiv(true, false, false)).toBe(true);
+      expect(canSelectLivLiv(false, true, false)).toBe(true);
+      expect(canSelectLivLiv(true, true, false)).toBe(true);
+      expect(canSelectLivLiv(true, true, true)).toBe(false);
+
+      // Attack mode ALWAYS uses Blowout when Blowout is ready (including when both are ready), else Diaper Bomb
+      expect(resolveLivLivAttackMode(false, true)).toBe('blowout');
+      expect(resolveLivLivAttackMode(true, true)).toBe('blowout');
+      expect(resolveLivLivAttackMode(true, false)).toBe('diaper_bomb');
+      expect(resolveLivLivAttackMode(false, false)).toBe('diaper_bomb');
     });
   });
 });

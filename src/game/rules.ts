@@ -4,6 +4,7 @@ import {
   MAX_HP_BONUS_PER_LEVEL,
   PERSISTENT_UPGRADE_CATALOG,
   VELOCITY_BONUS_PER_LEVEL,
+  WIDE_ROOM_SUPER_LAUNCH_MULTIPLIER,
 } from '../config/powerUps.ts';
 import {
   DEFAULT_ARC_VALUE,
@@ -15,6 +16,8 @@ import {
   type FanState,
   type LaunchDelayMode,
   type LitterBoxEffect,
+  type LivLivAttackMode,
+  type MinionVariant,
   type PersistentUpgradeId,
   type PersistentUpgradesState,
   type PlanningStep,
@@ -361,7 +364,7 @@ export function canUseCompanionSpecial(
       return { allowed: false, reason: 'Pinky resting' };
     }
     if (enemyKittenCount <= 0) {
-      return { allowed: false, reason: 'Need kitten' };
+      return { allowed: false, reason: 'Need minion' };
     }
     return { allowed: true };
   }
@@ -691,6 +694,7 @@ export interface PersistentStatMultipliers {
   maxHpBonus: number;
   damageBonusPct: number;
   velocityBonusPct: number;
+  superLaunchMultiplier: number;
 }
 
 /**
@@ -698,6 +702,7 @@ export interface PersistentStatMultipliers {
  */
 export function computePersistentStatMultipliers(
   upgrades: PersistentUpgradesState,
+  superLaunchBoost = WIDE_ROOM_SUPER_LAUNCH_MULTIPLIER,
 ): PersistentStatMultipliers {
   const damageLevel = Math.max(
     0,
@@ -711,13 +716,19 @@ export function computePersistentStatMultipliers(
     0,
     Number.isFinite(upgrades.maxHpLevel) ? upgrades.maxHpLevel : 0,
   );
+  const superLaunchMultiplier = upgrades.superLaunchUnlocked
+    ? Math.max(1, Number.isFinite(superLaunchBoost) ? superLaunchBoost : WIDE_ROOM_SUPER_LAUNCH_MULTIPLIER)
+    : 1;
+  const velocityMultiplier =
+    (1 + velocityLevel * VELOCITY_BONUS_PER_LEVEL) * superLaunchMultiplier;
 
   return {
     damageMultiplier: 1 + damageLevel * DAMAGE_BONUS_PER_LEVEL,
-    velocityMultiplier: 1 + velocityLevel * VELOCITY_BONUS_PER_LEVEL,
+    velocityMultiplier,
     maxHpBonus: maxHpLevel * MAX_HP_BONUS_PER_LEVEL,
     damageBonusPct: Math.round(damageLevel * DAMAGE_BONUS_PER_LEVEL * 100),
-    velocityBonusPct: Math.round(velocityLevel * VELOCITY_BONUS_PER_LEVEL * 100),
+    velocityBonusPct: Math.round((velocityMultiplier - 1) * 100),
+    superLaunchMultiplier,
   };
 }
 
@@ -1149,34 +1160,302 @@ export function stepCurtainWindState(
 }
 
 /**
- * Alternates room themes across levels: odd levels = bedroom, even levels = kitchen.
+ * Cycles room themes across levels: 1=bedroom, 2=kitchen, 3=family_room, 4=bedroom, ...
  */
 export function getLevelRoomTheme(levelNumber: number): RoomTheme {
   const safeLevel = Math.max(
     1,
     Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1,
   );
-  return safeLevel % 2 === 0 ? 'kitchen' : 'bedroom';
+  const mod = (safeLevel - 1) % 3;
+  if (mod === 1) {
+    return 'kitchen';
+  }
+  if (mod === 2) {
+    return 'family_room';
+  }
+  return 'bedroom';
 }
 
 /**
- * Returns the default room preset for a given level number (odd -> classic_bedroom, even -> kitchen).
+ * Returns the default room preset for a given level number
+ * (1->classic_bedroom, 2->kitchen, 3->family_room, cycling cleanly on 4+).
  */
 export function getLevelDefaultPreset(levelNumber: number): RoomPresetId {
-  return getLevelRoomTheme(levelNumber) === 'kitchen'
-    ? 'kitchen'
-    : 'classic_bedroom';
+  const theme = getLevelRoomTheme(levelNumber);
+  if (theme === 'kitchen') {
+    return 'kitchen';
+  }
+  if (theme === 'family_room') {
+    return 'family_room';
+  }
+  return 'classic_bedroom';
 }
 
 /**
- * Liv Liv joins Giraffe's squad starting on Level 2 or whenever the Kitchen preset is active!
+ * Liv Liv joins Giraffe's squad starting on Level 2 or whenever Kitchen / Family Room is active!
  */
 export function isLivLivUnlocked(
   levelNumber: number,
   roomPreset: RoomPresetId,
 ): boolean {
   const safeLevel = Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1;
-  return safeLevel >= 2 || roomPreset === 'kitchen';
+  return safeLevel >= 2 || roomPreset === 'kitchen' || roomPreset === 'family_room';
+}
+
+/**
+ * Permanent Super Launch Range Boost (~1.42x) unlocks upon reaching Level 3 or Family Room!
+ */
+export function shouldUnlockSuperLaunch(
+  levelNumber: number,
+  roomPreset: RoomPresetId,
+  alreadyUnlocked: boolean,
+): boolean {
+  if (alreadyUnlocked) {
+    return false;
+  }
+  const safeLevel = Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1;
+  return safeLevel >= 3 || roomPreset === 'family_room';
+}
+
+export type BlindableHeroId = 'giraffe' | 'livliv';
+
+/**
+ * Picks an unblinded target ('giraffe' or 'livliv') for Pink Oogi's Eye Surgery attack,
+ * returning null if all eligible heroes are already blinded.
+ */
+export function pickBlindTarget(
+  giraffeBlind: boolean,
+  livLivBlind: boolean,
+  livLivUnlocked: boolean,
+  rng: () => number = Math.random,
+): BlindableHeroId | null {
+  const candidates: BlindableHeroId[] = [];
+  if (!giraffeBlind) {
+    candidates.push('giraffe');
+  }
+  if (livLivUnlocked && !livLivBlind) {
+    candidates.push('livliv');
+  }
+  if (candidates.length === 0) {
+    return null;
+  }
+  return pickRandom(candidates, rng);
+}
+
+/**
+ * Returns true if launching `compId` is currently affected by Pink Oogi's Blind status.
+ * Giraffe launches Stinky & Pinky; Liv Liv launches her own Diaper Blast.
+ */
+export function isCompanionBlinded(
+  compId: CompanionId,
+  giraffeBlind: boolean,
+  livLivBlind: boolean,
+): boolean {
+  if (compId === 'livliv') {
+    return livLivBlind;
+  }
+  return giraffeBlind;
+}
+
+/**
+ * Builds a chaotic random aim plan when a blinded hero/companion fires without their eyes!
+ */
+export function buildBlindRandomAim(
+  targets: readonly TargetInfo[],
+  rng: () => number = Math.random,
+): CompanionAimPlan {
+  const nonAlly = targets.filter((t) => t.kind !== 'companion');
+  const pool = nonAlly.length > 0 ? nonAlly : targets;
+  const chosenTargetId = pool.length > 0 ? pickRandom(pool, rng).id : null;
+  return {
+    targetId: chosenTargetId,
+    arcValue: randomIntInRange(15, 92, rng),
+    powerValue: randomIntInRange(28, 95, rng),
+  };
+}
+
+export type PinkOogiAttackChoice = 'belly_flop' | 'eye_surgery' | 'minion_march';
+
+/**
+ * Returns true once enough Hairy Balls are active on the field for Pink Oogi's Belly Flop barrage.
+ */
+export function shouldOogiBellyFlop(
+  activeHairyBallCount: number,
+  minBalls: number,
+): boolean {
+  const safeMin = Math.max(1, Number.isFinite(minBalls) ? Math.floor(minBalls) : 2);
+  return activeHairyBallCount >= safeMin;
+}
+
+/**
+ * Chooses Pink Oogi's turn attack: prioritizes Belly Flop whenever enough Hairy Balls are out,
+ * otherwise fires Eye Surgery when a hero can be blinded.
+ */
+export function computeOogiAttackChoice(
+  activeHairyBallCount: number,
+  minBalls: number,
+  canBlindSomeone: boolean,
+): PinkOogiAttackChoice {
+  if (shouldOogiBellyFlop(activeHairyBallCount, minBalls)) {
+    return 'belly_flop';
+  }
+  if (canBlindSomeone) {
+    return 'eye_surgery';
+  }
+  return 'minion_march';
+}
+
+/**
+ * Clamps horizontal camera scrollX for wide rooms (e.g. 2560px Family Room on 1280px viewport).
+ */
+export function computeWideCameraScrollX(
+  focusX: number,
+  worldWidth: number,
+  viewportWidth: number,
+): number {
+  const maxScroll = Math.max(0, worldWidth - viewportWidth);
+  if (maxScroll <= 0 || !Number.isFinite(focusX)) {
+    return 0;
+  }
+  return clamp(focusX - viewportWidth * 0.5, 0, maxScroll);
+}
+
+/**
+ * Returns true if an environmental room prop collision can damage a minion variant.
+ * Hairy Balls are bouncy rubber puffs and only take damage from heroes or shrapnel!
+ */
+export function canPropDamageMinion(variant: MinionVariant): boolean {
+  return variant !== 'hairy_ball';
+}
+
+export interface EyeWaveBlockerCandidate {
+  id: CompanionId;
+  x: number;
+  y: number;
+  radiusPx: number;
+  sittingOut: boolean;
+}
+
+/**
+ * Checks whether Pink Oogi's Eye Surgery gravity wave collides with Stinky or Pinky,
+ * returning the blocking companion's ID so they intercept it before it reaches Giraffe or Liv Liv.
+ */
+export function findEyeWaveBlocker(
+  wavePos: Vec2,
+  waveRadiusPx: number,
+  candidates: readonly EyeWaveBlockerCandidate[],
+): 'stinky' | 'pinky' | null {
+  if (!Number.isFinite(wavePos.x) || !Number.isFinite(wavePos.y)) {
+    return null;
+  }
+  const safeWaveR = Math.max(0, Number.isFinite(waveRadiusPx) ? waveRadiusPx : 0);
+  let closest: 'stinky' | 'pinky' | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+
+  for (const c of candidates) {
+    if (c.sittingOut || (c.id !== 'stinky' && c.id !== 'pinky')) {
+      continue;
+    }
+    const hitDist = safeWaveR + Math.max(0, c.radiusPx);
+    const d = Math.hypot(c.x - wavePos.x, c.y - wavePos.y);
+    if (d <= hitDist && d < bestDist) {
+      bestDist = d;
+      closest = c.id;
+    }
+  }
+  return closest;
+}
+
+export interface CameraTrackedToy {
+  id: CompanionId;
+  x: number;
+  speedPx: number;
+}
+
+const CAMERA_ACTIVE_MOTION_SPEED_PX = 140;
+
+/**
+ * Picks the horizontal focus X for camera tracking during multi-toy launches:
+ * prioritizes the most recently launched toy while it's actively flying, otherwise
+ * the fastest moving toy (never averaging two opposite-side toys into empty middle space!).
+ */
+export function pickCameraLaunchFocusX(
+  activeToys: readonly CameraTrackedToy[],
+  lastLaunchedId: CompanionId | null,
+): number | null {
+  if (activeToys.length === 0) {
+    return null;
+  }
+
+  const fastToys = activeToys.filter(
+    (toy) => Number.isFinite(toy.speedPx) && toy.speedPx > CAMERA_ACTIVE_MOTION_SPEED_PX,
+  );
+
+  if (fastToys.length > 0) {
+    if (lastLaunchedId) {
+      const recentFast = fastToys.find((toy) => toy.id === lastLaunchedId);
+      if (recentFast) {
+        return recentFast.x;
+      }
+    }
+    let best = fastToys[0];
+    for (let i = 1; i < fastToys.length; i += 1) {
+      const candidate = fastToys[i];
+      if (
+        candidate.speedPx > best.speedPx + 10 ||
+        (Math.abs(candidate.speedPx - best.speedPx) <= 10 && candidate.x > best.x)
+      ) {
+        best = candidate;
+      }
+    }
+    return best.x;
+  }
+
+  if (lastLaunchedId) {
+    const recent = activeToys.find((toy) => toy.id === lastLaunchedId);
+    if (recent) {
+      return recent.x;
+    }
+  }
+
+  let rightmost = activeToys[0];
+  for (let i = 1; i < activeToys.length; i += 1) {
+    if (activeToys[i].x > rightmost.x) {
+      rightmost = activeToys[i];
+    }
+  }
+  return rightmost.x;
+}
+
+export interface BlueLizardCrawlResult {
+  nextX: number;
+  shouldDrop: boolean;
+}
+
+/**
+ * Advances a ceiling-crawling Blue Lizard leftward toward the hero/target X,
+ * flagging `shouldDrop` once positioned overhead within drop range.
+ */
+export function computeBlueLizardNextCeilingX(
+  lizardX: number,
+  targetX: number,
+  crawlFraction: number,
+  dropAlignTolerancePx = 95,
+): BlueLizardCrawlResult {
+  const frac = clamp(crawlFraction, MIN_KITTEN_HOP_FRACTION, MAX_KITTEN_HOP_FRACTION);
+  const nextX = lizardX + (targetX - lizardX) * frac;
+  const tol = Math.max(20, dropAlignTolerancePx);
+  if (Math.abs(nextX - targetX) <= tol || nextX <= targetX + tol) {
+    return {
+      nextX: Math.max(targetX, nextX),
+      shouldDrop: true,
+    };
+  }
+  return {
+    nextX,
+    shouldDrop: false,
+  };
 }
 
 /**
@@ -1201,6 +1480,83 @@ export function isDiaperReady(current: number, maxTurns: number): boolean {
   );
   const safeCurrent = Number.isFinite(current) ? Math.floor(current) : 0;
   return safeCurrent >= safeMax;
+}
+
+/**
+ * Increments Liv Liv's 5-turn Blowout special charge, clamped cleanly to [0, maxTurns].
+ */
+export function advanceBlowoutCharge(current: number, maxTurns: number): number {
+  return advanceDiaperCharge(current, maxTurns);
+}
+
+/**
+ * Returns true when Liv Liv's Blowout special attack is fully charged (default 5 turns).
+ */
+export function isBlowoutReady(current: number, maxTurns: number): boolean {
+  return isDiaperReady(current, maxTurns);
+}
+
+/**
+ * Liv Liv can be selected for her turn whenever she is awake AND either Diaper Bomb OR Blowout is ready!
+ */
+export function canSelectLivLiv(
+  diaperReady: boolean,
+  blowoutReady: boolean,
+  sittingOut: boolean,
+): boolean {
+  if (sittingOut) {
+    return false;
+  }
+  return diaperReady || blowoutReady;
+}
+
+/**
+ * Resolves which attack Liv Liv will execute on her turn:
+ * ALWAYS executes Blowout when Blowout is ready (including when both are ready),
+ * otherwise executes Diaper Bomb!
+ */
+export function resolveLivLivAttackMode(
+  diaperReady: boolean,
+  blowoutReady: boolean,
+): LivLivAttackMode {
+  if (blowoutReady) {
+    return 'blowout';
+  }
+  return diaperReady ? 'diaper_bomb' : 'diaper_bomb';
+}
+
+/**
+ * Selects which horizontal direction Liv Liv's Blowout fires:
+ * always 'right' (toward enemies) when sighted, or randomly 'right' / 'left' when Blind!
+ */
+export function pickBlowoutDirection(
+  isBlind: boolean,
+  rng: () => number = Math.random,
+): 'right' | 'left' {
+  if (!isBlind) {
+    return 'right';
+  }
+  const raw = rng();
+  const safe = Number.isFinite(raw) ? clamp(raw, 0, 1 - Number.EPSILON) : 0;
+  return safe < 0.5 ? 'left' : 'right';
+}
+
+/**
+ * Computes Liv Liv's Blowout damage (default 5x) with persistent upgrades & double-damage buff.
+ */
+export function computeBlowoutDamage(
+  baseDamage: number,
+  blowoutMultiplier = 5,
+  damageStatMult = 1,
+  doubleDamageActive = false,
+): number {
+  const safeBase = Math.max(1, Number.isFinite(baseDamage) ? baseDamage : 1);
+  const safeMult = Math.max(1, Number.isFinite(blowoutMultiplier) ? blowoutMultiplier : 5);
+  const safeStat = Math.max(0.1, Number.isFinite(damageStatMult) ? damageStatMult : 1);
+  return Math.max(
+    1,
+    Math.round(safeBase * safeMult * safeStat * (doubleDamageActive ? 2 : 1)),
+  );
 }
 
 /**

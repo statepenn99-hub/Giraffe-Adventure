@@ -7,6 +7,7 @@ import {
   RoomPresetSchema,
   RoomPropSchema,
   validateAllPresets,
+  WIDE_WORLD_WIDTH,
   WORLD_WIDTH,
 } from '../src/config/defaults.ts';
 import {
@@ -55,6 +56,7 @@ describe('config defaults & Zod schema validation', () => {
       'super_stink_arena',
       'chaos_stress_test',
       'kitchen',
+      'family_room',
     ];
     for (const id of presetIds) {
       const preset = getRoomPreset(id);
@@ -184,6 +186,7 @@ describe('config defaults & Zod schema validation', () => {
       'super_stink_arena',
       'chaos_stress_test',
       'kitchen',
+      'family_room',
     ];
     const SEED_COUNT = 30;
 
@@ -300,8 +303,9 @@ describe('config defaults & Zod schema validation', () => {
           const litterBox = room.litterBox!;
           expect(litterBox.width).toBeGreaterThan(0);
           expect(litterBox.height).toBeGreaterThan(0);
+          const roomMaxWidth = room.worldWidth ?? WORLD_WIDTH;
           expect(litterBox.x).toBeGreaterThan(80);
-          expect(litterBox.x).toBeLessThan(WORLD_WIDTH - 80);
+          expect(litterBox.x).toBeLessThan(roomMaxWidth - 80);
 
           for (const prop of room.props) {
             expect(
@@ -390,6 +394,39 @@ describe('config defaults & Zod schema validation', () => {
         const mats = new Set(kitchen.props.map((p) => p.material));
         for (const material of ALL_SEVEN_MATERIALS) {
           expect(mats.has(material), `kitchen seed=${seed} missing ${material}`).toBe(true);
+        }
+      }
+    });
+
+    it('generates Zod-valid 2x-wide Family Room (2560px) across 30 seeds with all 7 materials, open coffee table, zero overlaps, and Pink Oogi metadata', () => {
+      const staticFamily = getRoomPreset('family_room');
+      expect(staticFamily.worldWidth).toBe(WIDE_WORLD_WIDTH);
+      expect(staticFamily.theme).toBe('family_room');
+      expect(staticFamily.bossId).toBe('pink_oogi');
+      expect(staticFamily.drClawPos.x).toBeGreaterThan(2000);
+
+      for (let seed = 1; seed <= SEED_COUNT; seed++) {
+        const room = generateRandomizedRoomPreset('family_room', createSeededRng(seed));
+        expect(RoomPresetSchema.parse(room).id).toBe('family_room');
+        expect(room.worldWidth).toBe(WIDE_WORLD_WIDTH);
+        expect(room.theme).toBe('family_room');
+        expect(room.bossId).toBe('pink_oogi');
+        expect(room.shelves).toEqual([]);
+        expect(room.desk.y + room.desk.height * 0.5).toBe(FLOOR_Y);
+
+        const mats = new Set(room.props.map((p) => p.material));
+        for (const material of ALL_SEVEN_MATERIALS) {
+          expect(mats.has(material), `family_room seed=${seed} missing ${material}`).toBe(true);
+        }
+
+        // Zero prop-to-prop overlaps
+        for (let i = 0; i < room.props.length; i++) {
+          for (let j = i + 1; j < room.props.length; j++) {
+            expect(
+              boxesOverlap(room.props[i], room.props[j]),
+              `family_room seed=${seed}: prop "${room.props[i].id}" overlaps "${room.props[j].id}"`,
+            ).toBe(false);
+          }
         }
       }
     });

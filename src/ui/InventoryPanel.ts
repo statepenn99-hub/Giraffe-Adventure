@@ -69,6 +69,7 @@ export class InventoryPanel {
 
   private readonly consumableRefs: Record<ConsumableItemId, ConsumableButtonRefs>;
   private readonly upgradeRefs: Record<PersistentUpgradeId, UpgradeRowRefs>;
+  private readonly superLaunchRowRefs: UpgradeRowRefs;
 
   private isExpanded = false;
   private latestSnapshot: GameSnapshot;
@@ -123,7 +124,7 @@ export class InventoryPanel {
     this.weakEnemiesPill = createEl(
       'span',
       'inventory-active-pill inventory-active-pill--debuff',
-      '🌿 Enemies Dizzy',
+      '💨 Enemies Dizzy',
     );
     this.weakEnemiesPill.hidden = true;
 
@@ -266,6 +267,24 @@ export class InventoryPanel {
       builtUpgrades[upgrade.id] = { levelPill, bonusPill };
     }
     this.upgradeRefs = builtUpgrades;
+
+    // Permanent Level 3 Super Launch Range Boost row
+    const superRow = createEl('div', 'inventory-upgrade-row');
+    const superIcon = createEl('span', 'inventory-upgrade-icon', '🚀');
+    superIcon.setAttribute('aria-hidden', 'true');
+    const superText = createEl('div', 'inventory-upgrade-text');
+    superText.append(
+      createEl('div', 'inventory-upgrade-name', 'Super Launch'),
+      createEl('div', 'inventory-upgrade-desc', 'Permanent Level 3 wide-room throw boost!'),
+    );
+    const superBadges = createEl('div', 'inventory-upgrade-badges');
+    const superLevelPill = createEl('span', 'inventory-upgrade-level', 'Lv 3');
+    const superBonusPill = createEl('span', 'inventory-upgrade-bonus', 'Locked');
+    superBadges.append(superLevelPill, superBonusPill);
+    superRow.append(superIcon, superText, superBadges);
+    upgradeList.append(superRow);
+    this.superLaunchRowRefs = { levelPill: superLevelPill, bonusPill: superBonusPill };
+
     upgradeSection.append(upgradeHeading, upgradeList);
 
     this.drawer.append(drawerHeader, consumableSection, upgradeSection);
@@ -388,6 +407,17 @@ export class InventoryPanel {
     this.upgradeRefs.max_hp_boost.bonusPill.classList.toggle(
       'has-bonus',
       inv.maxHpBonus > 0,
+    );
+
+    this.superLaunchRowRefs.levelPill.textContent = inv.superLaunchUnlocked
+      ? '⭐ Active'
+      : 'Lv 3';
+    this.superLaunchRowRefs.bonusPill.textContent = inv.superLaunchUnlocked
+      ? '+42% Range!'
+      : 'Unlock at Lv 3';
+    this.superLaunchRowRefs.bonusPill.classList.toggle(
+      'has-bonus',
+      inv.superLaunchUnlocked,
     );
   }
 

@@ -4,18 +4,90 @@ type WebkitAudioWindow = Window & {
   webkitAudioContext?: typeof AudioContext;
 };
 
+export type CustomClipId =
+  | 'dr_claw_neutral_meow'
+  | 'dr_claw_angry_meow'
+  | 'odie_bark';
+
+export const CUSTOM_CLIP_URLS: Record<CustomClipId, string> = {
+  dr_claw_neutral_meow: '/assets/sounds/neutral_meow.m4a',
+  dr_claw_angry_meow: '/assets/sounds/angry_meow.m4a',
+  odie_bark: '/assets/sounds/odie-bark.m4a',
+};
+
+const CUSTOM_CLIP_TARGET_PEAK = 0.45;
+const CUSTOM_CLIP_MAX_GAIN = 6.0;
+const DR_CLAW_VOICE_COOLDOWN_SEC = 0.35;
+const DR_CLAW_NEUTRAL_COOLDOWN_SEC = 0.25;
+
+/**
+ * Computes a linear gain multiplier that normalizes an AudioBuffer's peak
+ * amplitude to `targetPeak` without exceeding `maxGain`.
+ */
+export function computeNormalizedGain(
+  buffer: AudioBuffer,
+  targetPeak = CUSTOM_CLIP_TARGET_PEAK,
+  maxGain = CUSTOM_CLIP_MAX_GAIN,
+): number {
+  let peak = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch += 1) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i += 1) {
+      const abs = Math.abs(data[i]);
+      if (abs > peak) {
+        peak = abs;
+      }
+    }
+  }
+  if (peak <= 0.0001) {
+    return 1;
+  }
+  return Math.min(maxGain, targetPeak / peak);
+}
+
 export class SynthSfx {
   private ctx: AudioContext | null = null;
   private muted = false;
   private lastBounceTime = 0;
   private lastThudTime = 0;
 
+  private rawClipPromises = new Map<CustomClipId, Promise<ArrayBuffer | null>>();
+  private decodedClips = new Map<CustomClipId, AudioBuffer>();
+  private decodedClipGains = new Map<CustomClipId, number>();
+  private decodingPromises = new Map<CustomClipId, Promise<AudioBuffer | null>>();
+  private activeBossVoice: AudioBufferSourceNode | null = null;
+  private lastBossVoiceTime = -Infinity;
+  private bossVoiceSeq = 0;
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) {
+      this.stopBossVoice();
+    }
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public preloadCustomClips(): void {
+    (Object.keys(CUSTOM_CLIP_URLS) as CustomClipId[]).forEach((clipId) => {
+      void this.fetchRawClip(clipId);
+    });
+  }
+
+  public playDrClawNeutralMeow(): void {
+    this.playBossVoiceClip('dr_claw_neutral_meow', {
+      cooldownSec: DR_CLAW_NEUTRAL_COOLDOWN_SEC,
+      force: false,
+    });
+  }
+
+  public playDrClawAngryMeow(options?: { force?: boolean }): void {
+    this.playBossVoiceClip('dr_claw_angry_meow', {
+      cooldownSec: DR_CLAW_VOICE_COOLDOWN_SEC,
+      force: options?.force ?? false,
+    });
   }
 
   public playLaunch(companion: CompanionId): void {
@@ -175,16 +247,18 @@ export class SynthSfx {
   }
 
   public playSonicBark(): void {
-    const ctx = this.getContext();
-    if (!ctx) {
-      return;
-    }
-    const now = ctx.currentTime;
-    // Punchy double-tone dog "WOOF!" + ringing sonic wave!
-    this.tone(ctx, 'sawtooth', 260, 125, now, 0.11, 0.15);
-    this.tone(ctx, 'sawtooth', 310, 140, now + 0.09, 0.14, 0.16);
-    this.noiseBurst(ctx, now, 0.14, 920, 0.12);
-    this.tone(ctx, 'sine', 760, 480, now + 0.08, 0.22, 0.1);
+    this.playBossVoiceClip('odie_bark', {
+      cooldownSec: 0,
+      force: true,
+      fallback: (ctx) => {
+        const now = ctx.currentTime;
+        // Fallback punchy double-tone dog "WOOF!" + ringing sonic wave
+        this.tone(ctx, 'sawtooth', 260, 125, now, 0.11, 0.15);
+        this.tone(ctx, 'sawtooth', 310, 140, now + 0.09, 0.14, 0.16);
+        this.noiseBurst(ctx, now, 0.14, 920, 0.12);
+        this.tone(ctx, 'sine', 760, 480, now + 0.08, 0.22, 0.1);
+      },
+    });
   }
 
   public playOdieShake(): void {
@@ -265,7 +339,136 @@ export class SynthSfx {
         // Autoplay restriction before user gesture; safely ignore.
       });
     }
+    this.warmDecodedClips(this.ctx);
     return this.ctx;
+  }
+
+  private stopBossVoice(): void {
+    if (this.activeBossVoice) {
+      try {
+        this.activeBossVoice.stop();
+      } catch {
+        // Ignore if source already ended.
+      }
+      this.activeBossVoice = null;
+    }
+  }
+
+  private fetchRawClip(clipId: CustomClipId): Promise<ArrayBuffer | null> {
+    const existing = this.rawClipPromises.get(clipId);
+    if (existing) {
+      return existing;
+    }
+    if (typeof fetch !== 'function') {
+      return Promise.resolve(null);
+    }
+    const url = CUSTOM_CLIP_URLS[clipId];
+    const promise = fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    this.rawClipPromises.set(clipId, promise);
+    return promise;
+  }
+
+  private warmDecodedClips(ctx: AudioContext): void {
+    (Object.keys(CUSTOM_CLIP_URLS) as CustomClipId[]).forEach((clipId) => {
+      if (!this.decodedClips.has(clipId) && !this.decodingPromises.has(clipId)) {
+        void this.ensureDecodedClip(ctx, clipId);
+      }
+    });
+  }
+
+  private ensureDecodedClip(
+    ctx: AudioContext,
+    clipId: CustomClipId,
+  ): Promise<AudioBuffer | null> {
+    const cached = this.decodedClips.get(clipId);
+    if (cached) {
+      return Promise.resolve(cached);
+    }
+    const inFlight = this.decodingPromises.get(clipId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const promise = this.fetchRawClip(clipId)
+      .then(async (raw) => {
+        if (!raw) {
+          return null;
+        }
+        const decoded = await ctx.decodeAudioData(raw.slice(0));
+        this.decodedClips.set(clipId, decoded);
+        this.decodedClipGains.set(clipId, computeNormalizedGain(decoded));
+        return decoded;
+      })
+      .catch(() => null)
+      .finally(() => {
+        this.decodingPromises.delete(clipId);
+      });
+
+    this.decodingPromises.set(clipId, promise);
+    return promise;
+  }
+
+  private playBossVoiceClip(
+    clipId: CustomClipId,
+    options: {
+      cooldownSec: number;
+      force: boolean;
+      fallback?: (ctx: AudioContext) => void;
+    },
+  ): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    if (!options.force && now - this.lastBossVoiceTime < options.cooldownSec) {
+      return;
+    }
+    this.lastBossVoiceTime = now;
+    const seq = ++this.bossVoiceSeq;
+
+    const cached = this.decodedClips.get(clipId);
+    if (cached) {
+      this.startBossVoiceBuffer(ctx, clipId, cached);
+      return;
+    }
+
+    void this.ensureDecodedClip(ctx, clipId).then((decoded) => {
+      if (this.muted || this.bossVoiceSeq !== seq) {
+        return;
+      }
+      if (!decoded) {
+        options.fallback?.(ctx);
+        return;
+      }
+      this.startBossVoiceBuffer(ctx, clipId, decoded);
+    });
+  }
+
+  private startBossVoiceBuffer(
+    ctx: AudioContext,
+    clipId: CustomClipId,
+    buffer: AudioBuffer,
+  ): void {
+    this.stopBossVoice();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const gain = ctx.createGain();
+    const level = this.decodedClipGains.get(clipId) ?? 1;
+    gain.gain.setValueAtTime(level, ctx.currentTime);
+
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.onended = () => {
+      if (this.activeBossVoice === source) {
+        this.activeBossVoice = null;
+      }
+    };
+    this.activeBossVoice = source;
+    source.start(ctx.currentTime);
   }
 
   private tone(

@@ -1148,6 +1148,7 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   public preload(): void {
+    this.sfx.preloadCustomClips();
     this.load.image('bg_bedroom', '/assets/bg-bedroom.jpg');
     this.load.image('bg_kitchen', '/assets/bg-kitchen.jpg');
     this.load.image('giraffe', '/assets/sprites/giraffe.png');
@@ -1977,6 +1978,9 @@ export class BedroomScene extends Phaser.Scene {
       case 'freeze_enemies':
         this.drClawStunnedTurns += 1;
         this.drClawStunBadge?.setVisible(true);
+        if (!this.isOdieBoss() && this.drClawHp > 0) {
+          this.sfx.playDrClawNeutralMeow();
+        }
         if (this.drClawContainer) {
           this.spawnBurstRing(
             this.drClawContainer.x,
@@ -6015,6 +6019,9 @@ export class BedroomScene extends Phaser.Scene {
     if (this.drClawStunnedTurns > 0) {
       this.drClawStunnedTurns -= 1;
       this.drClawStunBadge?.setVisible(this.drClawStunnedTurns > 0);
+      if (!this.isOdieBoss()) {
+        this.sfx.playDrClawNeutralMeow();
+      }
       this.statusIcon = '⚡';
       this.statusBanner = `⚡ ${bossName} is stunned!`;
       this.pushLog(`⚡ ${bossName} is stunned and skips his attack!`);
@@ -6071,6 +6078,9 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     if (spawned > 0) {
+      if (!this.isOdieBoss()) {
+        this.sfx.playDrClawNeutralMeow();
+      }
       this.pushLog(
         `🐱 Dr. Claw summoned ${spawned} kitten${spawned > 1 ? 's' : ''}!`,
       );
@@ -8675,6 +8685,9 @@ export class BedroomScene extends Phaser.Scene {
           this.tuning.lampShockStunTurns,
         );
         this.drClawStunBadge?.setVisible(this.drClawStunnedTurns > 0);
+        if (this.tuning.lampShockDamage <= 0 && !this.isOdieBoss() && this.drClawHp > 0) {
+          this.sfx.playDrClawNeutralMeow();
+        }
         this.damageDrClaw(this.tuning.lampShockDamage, `⚡ ${shockSourceName} Shock`);
         this.spawnFloatingText(
           target.x,
@@ -9260,6 +9273,9 @@ export class BedroomScene extends Phaser.Scene {
 
     if (dealt > 0 && this.drClawContainer) {
       this.sfx.playThud();
+      if (!this.isOdieBoss() && !res.knockedOut) {
+        this.sfx.playDrClawAngryMeow();
+      }
       this.flashContainer(this.drClawContainer);
       this.spawnFloatingText(
         this.drClawContainer.x + (Math.random() * 28 - 14),
@@ -9395,6 +9411,9 @@ export class BedroomScene extends Phaser.Scene {
       this.statusIcon = '🏆';
       this.statusBanner = `YOU WIN! ${bossName} ran away!`;
       this.sfx.playVictory();
+      if (!this.isOdieBoss()) {
+        this.sfx.playDrClawAngryMeow({ force: true });
+      }
       this.pushLog(`🏆 VICTORY! Giraffe & friends saved the ${roomLabel}!`);
       if (this.drClawContainer) {
         this.spawnBurstRing(

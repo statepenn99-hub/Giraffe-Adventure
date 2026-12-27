@@ -405,9 +405,18 @@ export class PhysicsWorld {
   }
 
   public areDynamicBodiesSettled(speedThresholdMps: number, ignoreIds?: Set<string>): boolean {
+    return this.getFastestAwakeDynamicBody(speedThresholdMps, ignoreIds) === null;
+  }
+
+  public getFastestAwakeDynamicBody(
+    minSpeedMps = 0,
+    ignoreIds?: Set<string>,
+  ): { id: string; kind: EntityKind; x: number; y: number; speedMps: number } | null {
     if (this.destroyed) {
-      return true;
+      return null;
     }
+    let best: { id: string; kind: EntityKind; x: number; y: number; speedMps: number } | null =
+      null;
     for (const rec of this.bodies.values()) {
       if (rec.meta.isStatic) {
         continue;
@@ -415,19 +424,24 @@ export class PhysicsWorld {
       if (ignoreIds?.has(rec.meta.id)) {
         continue;
       }
-      if (!b2Body_IsValid(rec.bodyId)) {
-        continue;
-      }
-      if (!b2Body_IsAwake(rec.bodyId)) {
+      if (!b2Body_IsValid(rec.bodyId) || !b2Body_IsAwake(rec.bodyId)) {
         continue;
       }
       const vel = b2Body_GetLinearVelocity(rec.bodyId);
-      const speed = Math.hypot(vel.x, vel.y);
-      if (speed > speedThresholdMps) {
-        return false;
+      const speedMps = Math.hypot(vel.x, vel.y);
+      if (speedMps > minSpeedMps && (!best || speedMps > best.speedMps)) {
+        const transform = b2Body_GetTransform(rec.bodyId);
+        const pos = this.worldToScreen(transform.p.x, transform.p.y);
+        best = {
+          id: rec.meta.id,
+          kind: rec.meta.kind,
+          x: pos.x,
+          y: pos.y,
+          speedMps,
+        };
       }
     }
-    return true;
+    return best;
   }
 
   public destroy(): void {

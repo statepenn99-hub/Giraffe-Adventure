@@ -110,13 +110,15 @@ export function sampleTrajectoryPoints(
   gravityDownPxPerSec2: number,
   count = 24,
   stepSec = 0.065,
+  worldWidth = WORLD_WIDTH,
 ): Vec2[] {
   const points: Vec2[] = [];
+  const maxX = Math.max(WORLD_WIDTH, worldWidth);
   for (let i = 1; i <= count; i++) {
     const t = i * stepSec;
     const x = origin.x + velocity.x * t;
     const y = origin.y + velocity.y * t + 0.5 * gravityDownPxPerSec2 * t * t;
-    if (y > FLOOR_Y + 20 || x < 0 || x > WORLD_WIDTH) {
+    if (y > FLOOR_Y + 20 || x < 0 || x > maxX) {
       break;
     }
     points.push({ x, y });

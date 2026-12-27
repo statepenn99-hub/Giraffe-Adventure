@@ -77,6 +77,10 @@ interface SandboxBindingsState {
   livLivDiaperBlastRadiusPx: number;
   livLivDiaperBlastForce: number;
   livLivDiaperShrapnelCount: number;
+  livLivBlowoutChargeTurns: number;
+  livLivBlowoutDamageMultiplier: number;
+  livLivBlowoutSpeedPx: number;
+  livLivBlowoutFriendlyFireDamage: number;
 
   odieMaxHp: number;
   odieSonicBarkSpeedPx: number;
@@ -84,6 +88,18 @@ interface SandboxBindingsState {
   odieSonicBarkKnockbackPx: number;
   odieShakeRadiusPx: number;
   odieShakeDamagePerHit: number;
+
+  wideRoomSpeedBoostMultiplier: number;
+  pinkOogiMaxHp: number;
+  pinkOogiPincushionPoisonTurns: number;
+  pinkOogiEyeWaveSpeedPx: number;
+  pinkOogiBellyFlopMinBalls: number;
+  pinkOogiBellyFlopLaunchSpeedPx: number;
+  pinkOogiBellyFlopDamageMultiplier: number;
+  hairyBallRollDistanceFraction: number;
+  hairyBallDamage: number;
+  blueLizardCrawlDistanceFraction: number;
+  blueLizardDropDamage: number;
 
   superStinkDurationSec: number;
   superStinkSpeedPx: number;
@@ -149,6 +165,10 @@ function buildBindingsState(
     livLivDiaperBlastRadiusPx: tuning.livLivDiaperBlastRadiusPx,
     livLivDiaperBlastForce: tuning.livLivDiaperBlastForce,
     livLivDiaperShrapnelCount: tuning.livLivDiaperShrapnelCount,
+    livLivBlowoutChargeTurns: tuning.livLivBlowoutChargeTurns,
+    livLivBlowoutDamageMultiplier: tuning.livLivBlowoutDamageMultiplier,
+    livLivBlowoutSpeedPx: tuning.livLivBlowoutSpeedPx,
+    livLivBlowoutFriendlyFireDamage: tuning.livLivBlowoutFriendlyFireDamage,
 
     odieMaxHp: tuning.odieMaxHp,
     odieSonicBarkSpeedPx: tuning.odieSonicBarkSpeedPx,
@@ -156,6 +176,18 @@ function buildBindingsState(
     odieSonicBarkKnockbackPx: tuning.odieSonicBarkKnockbackPx,
     odieShakeRadiusPx: tuning.odieShakeRadiusPx,
     odieShakeDamagePerHit: tuning.odieShakeDamagePerHit,
+
+    wideRoomSpeedBoostMultiplier: tuning.wideRoomSpeedBoostMultiplier,
+    pinkOogiMaxHp: tuning.pinkOogiMaxHp,
+    pinkOogiPincushionPoisonTurns: tuning.pinkOogiPincushionPoisonTurns,
+    pinkOogiEyeWaveSpeedPx: tuning.pinkOogiEyeWaveSpeedPx,
+    pinkOogiBellyFlopMinBalls: tuning.pinkOogiBellyFlopMinBalls,
+    pinkOogiBellyFlopLaunchSpeedPx: tuning.pinkOogiBellyFlopLaunchSpeedPx,
+    pinkOogiBellyFlopDamageMultiplier: tuning.pinkOogiBellyFlopDamageMultiplier,
+    hairyBallRollDistanceFraction: tuning.hairyBallRollDistanceFraction,
+    hairyBallDamage: tuning.hairyBallDamage,
+    blueLizardCrawlDistanceFraction: tuning.blueLizardCrawlDistanceFraction,
+    blueLizardDropDamage: tuning.blueLizardDropDamage,
 
     superStinkDurationSec: tuning.superStinkDurationSec,
     superStinkSpeedPx: tuning.superStinkSpeedPx,
@@ -219,7 +251,12 @@ function formatDebugState(
 ): SandboxDebugState {
   const giraffeHp = Math.max(0, Math.round(snapshot.giraffeHp));
   const bossHp = Math.max(0, Math.round(snapshot.drClawHp));
-  const bossIcon = snapshot.bossId === 'odie' ? '🐶' : '😼';
+  const bossIcon =
+    snapshot.bossId === 'pink_oogi'
+      ? '🎀'
+      : snapshot.bossId === 'odie'
+        ? '🐶'
+        : '😼';
   return {
     turn: `Turn ${snapshot.turnNumber} · ${snapshot.phase}`,
     fps: `${Math.round(snapshot.fps)} FPS`,
@@ -376,6 +413,7 @@ export class SandboxPanel {
         options: {
           'Classic Bedroom': 'classic_bedroom',
           'Kitchen (Odie + Liv Liv)': 'kitchen',
+          'Family Room (Pink Oogi — 2× Wide)': 'family_room',
           'Super Stink Arena': 'super_stink_arena',
           'Chaos Stress (50+)': 'chaos_stress_test',
         },
@@ -717,6 +755,59 @@ export class SandboxPanel {
       this.showToast('💨 Liv Liv diaper is FULL!');
     });
 
+    livLivFolder
+      .addBinding(this.state, 'livLivBlowoutChargeTurns', {
+        label: 'Blowout Turns',
+        min: 1,
+        max: 10,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ livLivBlowoutChargeTurns: ev.value });
+      });
+
+    livLivFolder
+      .addBinding(this.state, 'livLivBlowoutDamageMultiplier', {
+        label: 'Blowout Dmg ×',
+        min: 2,
+        max: 20,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ livLivBlowoutDamageMultiplier: ev.value });
+      });
+
+    livLivFolder
+      .addBinding(this.state, 'livLivBlowoutSpeedPx', {
+        label: 'Blowout Speed',
+        min: 1000,
+        max: 2800,
+        step: 50,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ livLivBlowoutSpeedPx: ev.value });
+      });
+
+    livLivFolder
+      .addBinding(this.state, 'livLivBlowoutFriendlyFireDamage', {
+        label: 'Blind Misfire Dmg',
+        min: 10,
+        max: 100,
+        step: 5,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ livLivBlowoutFriendlyFireDamage: ev.value });
+      });
+
+    livLivFolder.addButton({ title: '💥 Fill Liv Liv Blowout' }).on('click', () => {
+      this.bridge.fillLivLivBlowout();
+      this.showToast('💥 Liv Liv BLOWOUT is READY!');
+    });
+
     // 5. Super Stink & Lamp ⚡
     const comboFolder = this.pane.addFolder({
       title: 'Super Stink & Lamp ⚡',
@@ -983,6 +1074,144 @@ export class SandboxPanel {
       .on('change', (ev) => {
         if (this.isSyncing) return;
         this.bridge.updateTuning({ odieShakeDamagePerHit: ev.value });
+      });
+
+    // 7p. Pink Oogi & Family Room 🎀
+    const oogiFolder = this.pane.addFolder({
+      title: 'Pink Oogi & Family Room 🎀',
+      expanded: false,
+    });
+
+    oogiFolder
+      .addBinding(this.state, 'pinkOogiMaxHp', {
+        label: 'Pink Oogi Max HP',
+        min: 100,
+        max: 600,
+        step: 10,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ pinkOogiMaxHp: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'wideRoomSpeedBoostMultiplier', {
+        label: 'Super Launch ×',
+        min: 1.1,
+        max: 2.0,
+        step: 0.02,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ wideRoomSpeedBoostMultiplier: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'pinkOogiPincushionPoisonTurns', {
+        label: 'Pincushion Poison',
+        min: 1,
+        max: 3,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ pinkOogiPincushionPoisonTurns: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'pinkOogiEyeWaveSpeedPx', {
+        label: 'Eye Wave Speed',
+        min: 450,
+        max: 1400,
+        step: 20,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ pinkOogiEyeWaveSpeedPx: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'pinkOogiBellyFlopMinBalls', {
+        label: 'Belly Flop Balls',
+        min: 1,
+        max: 4,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ pinkOogiBellyFlopMinBalls: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'pinkOogiBellyFlopLaunchSpeedPx', {
+        label: 'Flop Launch Spd',
+        min: 700,
+        max: 1800,
+        step: 20,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ pinkOogiBellyFlopLaunchSpeedPx: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'pinkOogiBellyFlopDamageMultiplier', {
+        label: 'Flop Dmg Mult',
+        min: 1.1,
+        max: 3.0,
+        step: 0.05,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ pinkOogiBellyFlopDamageMultiplier: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'hairyBallRollDistanceFraction', {
+        label: 'Hairy Ball Roll %',
+        min: 0.1,
+        max: 0.6,
+        step: 0.02,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ hairyBallRollDistanceFraction: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'hairyBallDamage', {
+        label: 'Hairy Ball Dmg',
+        min: 3,
+        max: 25,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ hairyBallDamage: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'blueLizardCrawlDistanceFraction', {
+        label: 'Lizard Crawl %',
+        min: 0.1,
+        max: 0.65,
+        step: 0.02,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ blueLizardCrawlDistanceFraction: ev.value });
+      });
+
+    oogiFolder
+      .addBinding(this.state, 'blueLizardDropDamage', {
+        label: 'Lizard Drop Dmg',
+        min: 3,
+        max: 25,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ blueLizardDropDamage: ev.value });
       });
 
     // 7a. Litter Box Hazard 🤢

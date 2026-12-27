@@ -9,6 +9,7 @@ import type {
 } from '../types/game.ts';
 
 export const WORLD_WIDTH = 1280;
+export const WIDE_WORLD_WIDTH = 2560;
 export const WORLD_HEIGHT = 720;
 export const FLOOR_Y = 668;
 export const WALL_THICKNESS = 48;
@@ -25,7 +26,7 @@ export const RoomPropSchema = z.object({
     'breakable',
     'lamp',
   ]),
-  x: z.number().min(80).max(WORLD_WIDTH - 80),
+  x: z.number().min(80).max(WIDE_WORLD_WIDTH - 80),
   y: z.number().min(60).max(FLOOR_Y),
   width: z.number().min(16).max(320),
   height: z.number().min(16).max(320),
@@ -48,58 +49,81 @@ export const RoomPropSchema = z.object({
 });
 
 export const BedroomDeskSchema = z.object({
-  x: z.number().min(240).max(WORLD_WIDTH - 240),
+  x: z.number().min(240).max(WIDE_WORLD_WIDTH - 240),
   y: z.number().min(FLOOR_Y - 160).max(FLOOR_Y),
   width: z.number().min(200).max(400),
   height: z.number().min(120).max(220),
   topThickness: z.number().min(24).max(72),
 });
 
-export const RoomPresetSchema = z.object({
-  id: z.enum([
-    'classic_bedroom',
-    'super_stink_arena',
-    'chaos_stress_test',
-    'kitchen',
-  ]),
-  name: z.string().min(1),
-  description: z.string().min(1),
-  theme: z.enum(['bedroom', 'kitchen']).optional(),
-  bossId: z.enum(['dr_claw', 'odie']).optional(),
-  hasCeilingFan: z.boolean().optional(),
-  hasLitterBox: z.boolean().optional(),
-  hasBlowingCurtains: z.boolean().optional(),
-  giraffePos: z.object({ x: z.number(), y: z.number() }),
-  drClawPos: z.object({ x: z.number(), y: z.number() }),
-  ceilingFan: z.object({
-    x: z.number().min(200).max(WORLD_WIDTH - 200),
-    y: z.number().min(56).max(200),
-    width: z.number().min(90).max(260),
-    height: z.number().min(18).max(60),
-  }),
-  wallSwitch: z.object({
-    x: z.number().min(56).max(WORLD_WIDTH - 56),
-    y: z.number().min(120).max(FLOOR_Y - 120),
-    width: z.number().min(22).max(60),
-    height: z.number().min(36).max(90),
-  }),
-  litterBox: z.object({
-    x: z.number().min(220).max(WORLD_WIDTH - 220),
-    y: z.number().min(FLOOR_Y - 60).max(FLOOR_Y),
-    width: z.number().min(68).max(140),
-    height: z.number().min(22).max(52),
-  }),
-  desk: BedroomDeskSchema,
-  shelves: z.array(
-    z.object({
-      x: z.number(),
-      y: z.number(),
-      width: z.number().positive(),
-      height: z.number().positive(),
+export const RoomPresetSchema = z
+  .object({
+    id: z.enum([
+      'classic_bedroom',
+      'super_stink_arena',
+      'chaos_stress_test',
+      'kitchen',
+      'family_room',
+    ]),
+    name: z.string().min(1),
+    description: z.string().min(1),
+    worldWidth: z.number().min(WORLD_WIDTH).max(WIDE_WORLD_WIDTH).optional(),
+    theme: z.enum(['bedroom', 'kitchen', 'family_room']).optional(),
+    bossId: z.enum(['dr_claw', 'odie', 'pink_oogi']).optional(),
+    hasCeilingFan: z.boolean().optional(),
+    hasLitterBox: z.boolean().optional(),
+    hasBlowingCurtains: z.boolean().optional(),
+    giraffePos: z.object({ x: z.number(), y: z.number() }),
+    drClawPos: z.object({ x: z.number(), y: z.number() }),
+    ceilingFan: z.object({
+      x: z.number().min(200).max(WIDE_WORLD_WIDTH - 200),
+      y: z.number().min(56).max(200),
+      width: z.number().min(90).max(260),
+      height: z.number().min(18).max(60),
     }),
-  ),
-  props: z.array(RoomPropSchema),
-});
+    wallSwitch: z.object({
+      x: z.number().min(56).max(WIDE_WORLD_WIDTH - 56),
+      y: z.number().min(120).max(FLOOR_Y - 120),
+      width: z.number().min(22).max(60),
+      height: z.number().min(36).max(90),
+    }),
+    litterBox: z.object({
+      x: z.number().min(220).max(WIDE_WORLD_WIDTH - 220),
+      y: z.number().min(FLOOR_Y - 60).max(FLOOR_Y),
+      width: z.number().min(68).max(140),
+      height: z.number().min(22).max(52),
+    }),
+    desk: BedroomDeskSchema,
+    shelves: z.array(
+      z.object({
+        x: z.number(),
+        y: z.number(),
+        width: z.number().positive(),
+        height: z.number().positive(),
+      }),
+    ),
+    props: z.array(RoomPropSchema),
+  })
+  .superRefine((preset, ctx) => {
+    const maxWidth = preset.worldWidth ?? WORLD_WIDTH;
+    for (let i = 0; i < preset.props.length; i += 1) {
+      const p = preset.props[i];
+      if (p.x > maxWidth - 80) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['props', i, 'x'],
+          message: `Prop ${p.id} x=${p.x} exceeds room width ${maxWidth - 80}`,
+        });
+      }
+    }
+    if (preset.desk.x > maxWidth - 200) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['desk', 'x'],
+        message: `Desk x=${preset.desk.x} exceeds room width ${maxWidth - 200}`,
+      });
+    }
+  });
 
 export const DEFAULT_MATERIALS: Record<MaterialType, MaterialConfig> = {
   wood: {
@@ -330,6 +354,10 @@ export function createDefaultTuningConfig(): GameTuningConfig {
     livLivDiaperBlastForce: 780,
     livLivDiaperShrapnelCount: 10,
     livLivDiaperShrapnelDamage: 8,
+    livLivBlowoutChargeTurns: 5,
+    livLivBlowoutDamageMultiplier: 5,
+    livLivBlowoutSpeedPx: 1500,
+    livLivBlowoutFriendlyFireDamage: 30,
 
     odieMaxHp: 150,
     odieSonicBarkSpeedPx: 820,
@@ -337,6 +365,20 @@ export function createDefaultTuningConfig(): GameTuningConfig {
     odieSonicBarkKnockbackPx: 880,
     odieShakeRadiusPx: 220,
     odieShakeDamagePerHit: 7,
+
+    wideRoomSpeedBoostMultiplier: 1.42,
+    pinkOogiMaxHp: 300,
+    pinkOogiPincushionPoisonTurns: 1,
+    pinkOogiEyeWaveSpeedPx: 840,
+    pinkOogiBellyFlopMinBalls: 2,
+    pinkOogiBellyFlopLaunchSpeedPx: 1260,
+    pinkOogiBellyFlopDamageMultiplier: 1.75,
+    hairyBallMaxHp: 22,
+    hairyBallRollDistanceFraction: 0.28,
+    hairyBallDamage: 9,
+    blueLizardMaxHp: 18,
+    blueLizardCrawlDistanceFraction: 0.34,
+    blueLizardDropDamage: 11,
 
     superStinkDurationSec: 3.5,
     superStinkSpeedPx: 880,
@@ -1078,6 +1120,188 @@ export const ROOM_PRESETS: Record<RoomPresetId, RoomPresetDef> = {
         y: FLOOR_Y - 200 - 27,
         width: 52,
         height: 52,
+      },
+    ],
+  },
+
+  family_room: {
+    id: 'family_room',
+    name: 'Family Room (Pink Oogi — 2× Wide)',
+    description:
+      'Double-wide Family Room! Pan across the couch, fireplace, and coffee table to battle Boss Pink Oogi, Hairy Balls, and ceiling-crawling Blue Lizards!',
+    worldWidth: WIDE_WORLD_WIDTH,
+    theme: 'family_room',
+    bossId: 'pink_oogi',
+    hasCeilingFan: false,
+    hasLitterBox: false,
+    hasBlowingCurtains: false,
+    giraffePos: { x: 145, y: FLOOR_Y - 78 },
+    drClawPos: { x: 2350, y: FLOOR_Y - 121 },
+    ceilingFan: { x: 1280, y: 98, width: 170, height: 28 },
+    wallSwitch: { x: WIDE_WORLD_WIDTH - WALL_THICKNESS - 20, y: 268, width: 34, height: 56 },
+    litterBox: { x: 1760, y: FLOOR_Y - 17, width: 96, height: 34 },
+    desk: { x: 1280, y: FLOOR_Y - 92, width: 340, height: 184, topThickness: 42 },
+    shelves: [],
+    props: [
+      // Left half of Family Room (near couch & fireplace)
+      {
+        id: 'family_basket_1',
+        label: 'Toy Basket',
+        material: 'heavy_box',
+        x: 520,
+        y: FLOOR_Y - 35,
+        width: 82,
+        height: 68,
+      },
+      {
+        id: 'family_snowman_1',
+        label: 'Ceramic Snowman',
+        material: 'breakable',
+        x: 520,
+        y: FLOOR_Y - 96,
+        width: 44,
+        height: 52,
+        powerUpDrop: 'heal',
+      },
+      {
+        id: 'family_pillow_1',
+        label: 'Throw Pillow',
+        material: 'pillow',
+        x: 780,
+        y: FLOOR_Y - 25,
+        width: 82,
+        height: 48,
+      },
+      {
+        id: 'family_boardgame_1',
+        label: 'Board Games',
+        material: 'wood',
+        x: 960,
+        y: FLOOR_Y - 27,
+        width: 58,
+        height: 52,
+      },
+      {
+        id: 'family_boardgame_2',
+        label: 'Board Games',
+        material: 'wood',
+        x: 1028,
+        y: FLOOR_Y - 27,
+        width: 58,
+        height: 52,
+      },
+      {
+        id: 'family_boardgame_3',
+        label: 'Board Games',
+        material: 'wood',
+        x: 994,
+        y: FLOOR_Y - 76,
+        width: 96,
+        height: 42,
+      },
+      // Underneath the open-underneath 340x184 Coffee Table ([1110..1450])
+      {
+        id: 'family_snowman_2',
+        label: 'Ceramic Snowman',
+        material: 'breakable',
+        x: 1230,
+        y: FLOOR_Y - 27,
+        width: 46,
+        height: 52,
+        powerUpDrop: 'revive',
+      },
+      {
+        id: 'family_ball_1',
+        label: 'Bouncy Ball',
+        material: 'rubber',
+        x: 1350,
+        y: FLOOR_Y - 23,
+        width: 44,
+        height: 44,
+      },
+      // On top of the open Coffee Table (tableTopY = FLOOR_Y - 184)
+      {
+        id: 'family_marker_cup_1',
+        label: 'Marker Cup',
+        material: 'plastic',
+        x: 1175,
+        y: FLOOR_Y - 184 - 23,
+        width: 36,
+        height: 44,
+      },
+      {
+        id: 'family_marker_cup_2',
+        label: 'Marker Cup',
+        material: 'plastic',
+        x: 1217,
+        y: FLOOR_Y - 184 - 23,
+        width: 36,
+        height: 44,
+      },
+      {
+        id: 'family_marker_cup_3',
+        label: 'Marker Cup',
+        material: 'plastic',
+        x: 1196,
+        y: FLOOR_Y - 184 - 67,
+        width: 36,
+        height: 42,
+      },
+      {
+        id: 'family_gift_box',
+        label: 'Gift Box',
+        material: 'breakable',
+        x: 1296,
+        y: FLOOR_Y - 184 - 24,
+        width: 46,
+        height: 46,
+        powerUpDrop: 'double_damage',
+      },
+      {
+        id: 'family_lamp_1',
+        label: 'Shock Lamp',
+        material: 'lamp',
+        x: 1388,
+        y: FLOOR_Y - 184 - 33,
+        width: 48,
+        height: 64,
+      },
+      // Right half of Family Room (near TV console & Pink Oogi!)
+      {
+        id: 'family_pillow_2',
+        label: 'Throw Pillow',
+        material: 'pillow',
+        x: 1620,
+        y: FLOOR_Y - 25,
+        width: 82,
+        height: 48,
+      },
+      {
+        id: 'family_basket_2',
+        label: 'Toy Basket',
+        material: 'heavy_box',
+        x: 1860,
+        y: FLOOR_Y - 35,
+        width: 82,
+        height: 68,
+      },
+      {
+        id: 'family_lamp_2',
+        label: 'Shock Lamp',
+        material: 'lamp',
+        x: 1860,
+        y: FLOOR_Y - 102,
+        width: 48,
+        height: 64,
+      },
+      {
+        id: 'family_ball_2',
+        label: 'Bouncy Ball',
+        material: 'rubber',
+        x: 2040,
+        y: FLOOR_Y - 23,
+        width: 44,
+        height: 44,
       },
     ],
   },

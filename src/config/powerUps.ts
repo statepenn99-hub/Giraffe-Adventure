@@ -31,6 +31,7 @@ export interface ConsumableItemMeta {
 export const DAMAGE_BONUS_PER_LEVEL = 0.15; // +15% damage per level
 export const VELOCITY_BONUS_PER_LEVEL = 0.1; // +10% launch velocity per level
 export const MAX_HP_BONUS_PER_LEVEL = 10; // +10 Max HP per level
+export const WIDE_ROOM_SUPER_LAUNCH_MULTIPLIER = 1.42; // Permanent Level 3 Super Launch boost (+42% speed -> ~2x reach)
 
 export const PERSISTENT_UPGRADE_CATALOG: readonly PersistentUpgradeMeta[] = [
   {
@@ -98,18 +99,18 @@ export const CONSUMABLE_CATALOG: readonly ConsumableItemMeta[] = [
     name: 'Freeze Ray',
     icon: '❄️',
     kind: 'debuff',
-    shortDesc: 'Freezes Dr. Claw & kittens!',
+    shortDesc: 'Freezes the boss & all minions!',
     activeBadge: '❄️ Enemies Frozen',
     accentHex: 0x0891b2,
     glowHex: 0xa5f3fc,
   },
   {
     id: 'weak_enemies',
-    name: 'Catnip Cloud',
-    icon: '🌿',
+    name: 'Stink Cloud',
+    icon: '💨',
     kind: 'debuff',
     shortDesc: 'Enemies hit half as hard!',
-    activeBadge: '🌿 Enemies Dizzy',
+    activeBadge: '💨 Enemies Dizzy',
     accentHex: 0x16a34a,
     glowHex: 0xbbf7d0,
   },
@@ -130,8 +131,8 @@ export const CONSUMABLE_CATALOG: readonly ConsumableItemMeta[] = [
     icon: '💖',
     kind: 'special',
     companionId: 'pinky',
-    shortDesc: 'Befriends a kitten to fight & high-five!',
-    activeBadge: '💖 BFF Kitten!',
+    shortDesc: 'Befriends any minion to fight & high-five!',
+    activeBadge: '💖 BFF Minion!',
     accentHex: 0xec4899,
     glowHex: 0xfbcfe8,
   },
@@ -158,6 +159,7 @@ export function createInitialUpgrades(): PersistentUpgradesState {
     damageLevel: 0,
     velocityLevel: 0,
     maxHpLevel: 0,
+    superLaunchUnlocked: false,
   };
 }
 

@@ -17,6 +17,9 @@ interface PickSquareRefs {
   diaperWrap: HTMLDivElement;
   diaperBadge: HTMLSpanElement;
   diaperFill: HTMLDivElement;
+  blowoutWrap: HTMLDivElement;
+  blowoutBadge: HTMLSpanElement;
+  blowoutFill: HTMLDivElement;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -488,6 +491,18 @@ export class HudController {
     diaperTrack.append(diaperFill);
     diaperWrap.append(diaperBadge, diaperTrack);
 
+    const blowoutWrap = createEl('div', 'pick-blowout-wrap');
+    blowoutWrap.hidden = true;
+    const blowoutBadge = createEl(
+      'span',
+      'pick-blowout-badge is-charging',
+      '💥 Blowout 0/5',
+    );
+    const blowoutTrack = createEl('div', 'pick-blowout-track');
+    const blowoutFill = createEl('div', 'pick-blowout-fill');
+    blowoutTrack.append(blowoutFill);
+    blowoutWrap.append(blowoutBadge, blowoutTrack);
+
     card.append(
       keyBadge,
       orderBadge,
@@ -496,6 +511,7 @@ export class HudController {
       poisonBadge,
       hpWrap,
       diaperWrap,
+      blowoutWrap,
     );
     this.bindClickable(
       card,
@@ -513,6 +529,9 @@ export class HudController {
       diaperWrap,
       diaperBadge,
       diaperFill,
+      blowoutWrap,
+      blowoutBadge,
+      blowoutFill,
     };
   }
 
@@ -658,9 +677,16 @@ export class HudController {
 
     const isArtillery = Boolean(comp.isArtillery);
     const diaperReady = isArtillery ? Boolean(comp.diaperReady) : true;
-    const isCharging = isArtillery && !diaperReady && !comp.sittingOut;
+    const blowoutReady = isArtillery ? Boolean(comp.blowoutReady) : false;
+    const anyAttackReady = !isArtillery || diaperReady || blowoutReady;
+    const isCharging = isArtillery && !anyAttackReady && !comp.sittingOut;
     const isCardDisabled = comp.sittingOut || isCharging;
     const isPoisoned = comp.poisonTurnsLeft > 0 && !comp.sittingOut;
+    const isBlinded =
+      !comp.sittingOut &&
+      (comp.id === 'livliv'
+        ? this.latestSnapshot.livLivBlind
+        : this.latestSnapshot.giraffeBlind);
 
     refs.card.classList.toggle('is-queued', isQueued && !isCardDisabled);
     refs.card.classList.toggle('is-sitting-out', comp.sittingOut);
@@ -668,13 +694,14 @@ export class HudController {
     refs.card.classList.toggle('is-charging', isCharging);
     refs.card.classList.toggle(
       'is-diaper-ready',
-      isArtillery && diaperReady && !comp.sittingOut,
+      isArtillery && anyAttackReady && !comp.sittingOut,
     );
     refs.card.classList.toggle('is-poisoned', isPoisoned);
     refs.card.setAttribute('aria-pressed', String(isQueued && !isCardDisabled));
     refs.card.setAttribute('aria-disabled', String(isCardDisabled));
 
     refs.diaperWrap.hidden = !isArtillery;
+    refs.blowoutWrap.hidden = !isArtillery;
     if (isArtillery) {
       const charge = Math.max(0, Math.round(comp.diaperCharge ?? 0));
       const maxCharge = Math.max(1, Math.round(comp.diaperMaxCharge ?? 2));
@@ -684,10 +711,24 @@ export class HudController {
       refs.diaperBadge.textContent = diaperReady
         ? '💨 DIAPER FULL!'
         : `🍼 Diaper ${charge}/${maxCharge}`;
+
+      const bCharge = Math.max(0, Math.round(comp.blowoutCharge ?? 0));
+      const bMax = Math.max(1, Math.round(comp.blowoutMaxCharge ?? 5));
+      refs.blowoutFill.style.width = `${clampPercent(bCharge, bMax)}%`;
+      const blowoutActive = blowoutReady && !comp.sittingOut;
+      refs.blowoutBadge.classList.toggle('is-ready', blowoutActive);
+      refs.blowoutBadge.classList.toggle('is-charging', !blowoutActive);
+      refs.blowoutBadge.textContent = blowoutActive
+        ? '💥 BLOWOUT ACTIVE!'
+        : `💥 Blowout ${bCharge}/${bMax}`;
     }
 
-    refs.poisonBadge.hidden = !isPoisoned;
-    if (isPoisoned) {
+    refs.poisonBadge.hidden = !isPoisoned && !isBlinded;
+    if (isBlinded && isPoisoned) {
+      refs.poisonBadge.textContent = `🙈 Blind · 🤢 (${comp.poisonTurnsLeft})`;
+    } else if (isBlinded) {
+      refs.poisonBadge.textContent = '🙈 Blind (Random Aim!)';
+    } else if (isPoisoned) {
       refs.poisonBadge.textContent = `🤢 Poison (${comp.poisonTurnsLeft})`;
     }
 
@@ -904,7 +945,12 @@ export class HudController {
       } else if (key === '3') {
         event.preventDefault();
         const livliv = this.findCompanion(snap, 'livliv');
-        if (livliv && livliv.unlocked && livliv.diaperReady && !livliv.sittingOut) {
+        if (
+          livliv &&
+          livliv.unlocked &&
+          (livliv.diaperReady || livliv.blowoutReady) &&
+          !livliv.sittingOut
+        ) {
           this.bridge.toggleCompanionInQueue('livliv');
         }
       } else if (key === 'r' || key === 'R') {

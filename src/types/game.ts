@@ -1,8 +1,12 @@
 export type CompanionId = 'stinky' | 'pinky' | 'livliv';
 
-export type BossId = 'dr_claw' | 'odie';
+export type LivLivAttackMode = 'diaper_bomb' | 'blowout';
 
-export type RoomTheme = 'bedroom' | 'kitchen';
+export type BossId = 'dr_claw' | 'odie' | 'pink_oogi';
+
+export type RoomTheme = 'bedroom' | 'kitchen' | 'family_room';
+
+export type MinionVariant = 'kitten' | 'hairy_ball' | 'blue_lizard';
 
 export type LaunchDelayMode = 'none' | 'auto' | 'manual';
 
@@ -44,6 +48,7 @@ export interface PersistentUpgradesState {
   damageLevel: number;
   velocityLevel: number;
   maxHpLevel: number;
+  superLaunchUnlocked?: boolean;
 }
 
 export type ConsumableInventory = Record<ConsumableItemId, number>;
@@ -63,6 +68,7 @@ export interface InventorySnapshot {
   damageBonusPct: number;
   velocityBonusPct: number;
   maxHpBonus: number;
+  superLaunchUnlocked: boolean;
 }
 
 export type PowerUpCollectMode = 'auto' | 'contact';
@@ -98,6 +104,7 @@ export type EntityKind =
   | 'kitten'
   | 'hairball'
   | 'sonic_bark'
+  | 'eye_wave'
   | 'powerup';
 
 export type FanState = 'off' | 'slow' | 'fast';
@@ -111,7 +118,8 @@ export type RoomPresetId =
   | 'classic_bedroom'
   | 'super_stink_arena'
   | 'chaos_stress_test'
-  | 'kitchen';
+  | 'kitchen'
+  | 'family_room';
 
 export interface Vec2 {
   x: number;
@@ -192,6 +200,10 @@ export interface GameTuningConfig {
   livLivDiaperBlastForce: number;
   livLivDiaperShrapnelCount: number;
   livLivDiaperShrapnelDamage: number;
+  livLivBlowoutChargeTurns: number;
+  livLivBlowoutDamageMultiplier: number;
+  livLivBlowoutSpeedPx: number;
+  livLivBlowoutFriendlyFireDamage: number;
 
   odieMaxHp: number;
   odieSonicBarkSpeedPx: number;
@@ -199,6 +211,21 @@ export interface GameTuningConfig {
   odieSonicBarkKnockbackPx: number;
   odieShakeRadiusPx: number;
   odieShakeDamagePerHit: number;
+
+  /** Permanent Super Launch range multiplier unlocked on Level 3 (2x-wide Family Room) */
+  wideRoomSpeedBoostMultiplier: number;
+  pinkOogiMaxHp: number;
+  pinkOogiPincushionPoisonTurns: number;
+  pinkOogiEyeWaveSpeedPx: number;
+  pinkOogiBellyFlopMinBalls: number;
+  pinkOogiBellyFlopLaunchSpeedPx: number;
+  pinkOogiBellyFlopDamageMultiplier: number;
+  hairyBallMaxHp: number;
+  hairyBallRollDistanceFraction: number;
+  hairyBallDamage: number;
+  blueLizardMaxHp: number;
+  blueLizardCrawlDistanceFraction: number;
+  blueLizardDropDamage: number;
 
   superStinkDurationSec: number;
   superStinkSpeedPx: number;
@@ -303,6 +330,7 @@ export interface RoomPresetDef {
   id: RoomPresetId;
   name: string;
   description: string;
+  worldWidth?: number;
   theme?: RoomTheme;
   bossId?: BossId;
   hasCeilingFan?: boolean;
@@ -323,6 +351,7 @@ export interface TargetInfo {
   label: string;
   icon: string;
   kind: 'boss' | 'kitten' | 'prop' | 'companion' | 'fan' | 'switch' | 'litter_box';
+  minionVariant?: MinionVariant;
   x: number;
   y: number;
   hp?: number;
@@ -351,6 +380,10 @@ export interface CompanionSnapshot {
   diaperCharge?: number;
   diaperMaxCharge?: number;
   diaperReady?: boolean;
+  blowoutCharge?: number;
+  blowoutMaxCharge?: number;
+  blowoutReady?: boolean;
+  selectedAttackMode?: LivLivAttackMode;
   sittingOut: boolean;
   poisonTurnsLeft: number;
   activeOnField: boolean;
@@ -378,6 +411,9 @@ export interface GameSnapshot {
   bossId: BossId;
   bossName: string;
   roomTheme: RoomTheme;
+  worldWidth: number;
+  giraffeBlind: boolean;
+  livLivBlind: boolean;
   drClawHp: number;
   drClawMaxHp: number;
   drClawStunnedTurns: number;
@@ -433,6 +469,7 @@ export interface GameCommandBridge {
   setFanState(state: FanState): void;
   useConsumable(id: ConsumableItemId): void;
   fillLivLivDiaper(): void;
+  fillLivLivBlowout(): void;
   grantTestInventory(): void;
   resetProgress(): void;
   updateTuning(patch: Partial<GameTuningConfig>): void;

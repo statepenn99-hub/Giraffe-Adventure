@@ -7126,7 +7126,7 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     if (spawned > 0) {
-      if (!this.isOdieBoss()) {
+      if (!this.isOdieBoss() && !this.isPinkOogiBoss()) {
         this.sfx.playDrClawNeutralMeow();
       }
       this.pushLog(
@@ -11176,7 +11176,12 @@ export class BedroomScene extends Phaser.Scene {
           this.tuning.lampShockStunTurns,
         );
         this.drClawStunBadge?.setVisible(this.drClawStunnedTurns > 0);
-        if (this.tuning.lampShockDamage <= 0 && !this.isOdieBoss() && this.drClawHp > 0) {
+        if (
+          this.tuning.lampShockDamage <= 0 &&
+          !this.isOdieBoss() &&
+          !this.isPinkOogiBoss() &&
+          this.drClawHp > 0
+        ) {
           this.sfx.playDrClawNeutralMeow();
         }
         this.damageDrClaw(this.tuning.lampShockDamage, `⚡ ${shockSourceName} Shock`);

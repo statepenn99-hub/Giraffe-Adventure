@@ -150,12 +150,14 @@ export class MusicPlayer {
     }
     this.unlockBound = true;
     window.addEventListener('pointerdown', this.handleUnlock, { once: true, capture: true });
+    window.addEventListener('click', this.handleUnlock, { once: true, capture: true });
     window.addEventListener('keydown', this.handleUnlock, { once: true, capture: true });
   }
 
   private readonly handleUnlock = (): void => {
     this.unlockBound = false;
     window.removeEventListener('pointerdown', this.handleUnlock, true);
+    window.removeEventListener('click', this.handleUnlock, true);
     window.removeEventListener('keydown', this.handleUnlock, true);
     if (!this.muted && this.audio && this.currentTheme && this.audio.paused) {
       this.tryPlay();
@@ -165,6 +167,7 @@ export class MusicPlayer {
   public destroy(): void {
     if (typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', this.handleUnlock, true);
+      window.removeEventListener('click', this.handleUnlock, true);
       window.removeEventListener('keydown', this.handleUnlock, true);
     }
     if (this.audio) {

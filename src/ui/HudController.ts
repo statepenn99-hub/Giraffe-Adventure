@@ -94,11 +94,13 @@ export class HudController {
   private readonly endTitle: HTMLHeadingElement;
   private readonly endSubtitle: HTMLParagraphElement;
   private readonly endActionBtn: HTMLButtonElement;
+  private readonly onShowLevel4Credits?: () => void;
 
   constructor(
     container: HTMLElement,
     bridge: GameCommandBridge,
     stageOverlayRoot?: HTMLElement,
+    onShowLevel4Credits?: () => void,
   ) {
     this.container = container;
     this.stageOverlayRoot =
@@ -106,6 +108,7 @@ export class HudController {
       document.getElementById('stage-overlay-root') ??
       container;
     this.bridge = bridge;
+    this.onShowLevel4Credits = onShowLevel4Credits;
     this.latestSnapshot = bridge.getSnapshot();
 
     // Keep #hud-root completely empty so the bedroom fills 100% of the viewport
@@ -396,7 +399,11 @@ export class HudController {
       event.stopPropagation();
       this.endActionBtn.blur();
       if (this.latestSnapshot.phase === 'victory') {
-        this.bridge.nextLevel();
+        if (this.latestSnapshot.bossId === 'mrs_hass' && this.onShowLevel4Credits) {
+          this.onShowLevel4Credits();
+        } else {
+          this.bridge.nextLevel();
+        }
       } else {
         this.bridge.restartBattle();
       }
@@ -828,7 +835,7 @@ export class HudController {
     this.endActionBtn.classList.toggle('stage-end-btn--next', won);
     const isCeciliaRescue = won && snapshot.bossId === 'mrs_hass';
     this.endActionBtn.textContent = isCeciliaRescue
-      ? '🎉 Play Again from Level 1!'
+      ? '🎬 Watch Credits!'
       : won
         ? '➡️ Next Level!'
         : '🔄 Play Again!';
@@ -913,7 +920,11 @@ export class HudController {
       if (isSpaceOrEnter) {
         event.preventDefault();
         if (snap.phase === 'victory') {
-          this.bridge.nextLevel();
+          if (snap.bossId === 'mrs_hass' && this.onShowLevel4Credits) {
+            this.onShowLevel4Credits();
+          } else {
+            this.bridge.nextLevel();
+          }
         } else {
           this.bridge.restartBattle();
         }

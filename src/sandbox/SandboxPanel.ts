@@ -287,6 +287,10 @@ export class SandboxPanel {
   private readonly bridge: GameCommandBridge;
   private readonly onReplayCutscene?: () => void;
   private readonly onToggleMusicMute?: (muted: boolean) => void;
+  private readonly onShowSplash?: () => void;
+  private readonly onShowCredits?: () => void;
+  private readonly onReplayTutorial?: () => boolean;
+  private readonly onResetTutorials?: () => void;
   private musicMuted = false;
   private readonly toggleBtn: HTMLButtonElement;
   private readonly drawer: HTMLDivElement;
@@ -306,11 +310,19 @@ export class SandboxPanel {
     bridge: GameCommandBridge,
     onReplayCutscene?: () => void,
     onToggleMusicMute?: (muted: boolean) => void,
+    onShowSplash?: () => void,
+    onShowCredits?: () => void,
+    onReplayTutorial?: () => boolean,
+    onResetTutorials?: () => void,
   ) {
     this.container = container;
     this.bridge = bridge;
     this.onReplayCutscene = onReplayCutscene;
     this.onToggleMusicMute = onToggleMusicMute;
+    this.onShowSplash = onShowSplash;
+    this.onShowCredits = onShowCredits;
+    this.onReplayTutorial = onReplayTutorial;
+    this.onResetTutorials = onResetTutorials;
     const initialTuning = bridge.getTuning();
     const initialSnapshot = bridge.getSnapshot();
     this.state = buildBindingsState(initialTuning, initialSnapshot.fanState);
@@ -464,11 +476,43 @@ export class SandboxPanel {
       });
     }
 
+    if (this.onReplayTutorial) {
+      roomFolder.addButton({ title: '🎓 Replay Stage Tutorial' }).on('click', () => {
+        const opened = this.onReplayTutorial?.();
+        if (opened) {
+          if (this.isExpanded) {
+            this.handleToggle();
+          }
+        } else {
+          this.showToast('ℹ️ No stage tutorial on Level 4!');
+        }
+      });
+    }
+
+    if (this.onResetTutorials) {
+      roomFolder.addButton({ title: '🔄 Reset Tutorials' }).on('click', () => {
+        this.onResetTutorials?.();
+        this.showToast('🔄 Tutorials reset for Stages 1–3!');
+      });
+    }
+
     if (this.onToggleMusicMute) {
       roomFolder.addButton({ title: '🎵 Toggle Music On/Off' }).on('click', () => {
         this.musicMuted = !this.musicMuted;
         this.onToggleMusicMute?.(this.musicMuted);
         this.showToast(this.musicMuted ? '🔇 Music muted' : '🔊 Music playing!');
+      });
+    }
+
+    if (this.onShowSplash) {
+      roomFolder.addButton({ title: '🖼️ Show Title Screen' }).on('click', () => {
+        this.onShowSplash?.();
+      });
+    }
+
+    if (this.onShowCredits) {
+      roomFolder.addButton({ title: '🎬 View Credits Screen' }).on('click', () => {
+        this.onShowCredits?.();
       });
     }
 
@@ -479,6 +523,7 @@ export class SandboxPanel {
 
     roomFolder.addButton({ title: '🗑️ Reset Progress' }).on('click', () => {
       this.bridge.resetProgress();
+      this.onResetTutorials?.();
       this.showToast('🗑️ Reset to Level 1 defaults!');
     });
 

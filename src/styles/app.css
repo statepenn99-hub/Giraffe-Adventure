@@ -779,6 +779,405 @@ button {
   text-decoration: underline;
 }
 
+/* ==========================================================================
+   OPENING SPLASH SCREEN (Option 1A Comic Cover)
+   ========================================================================== */
+
+.splash-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: radial-gradient(circle at 50% 42%, #38bdf8 0%, #0f172a 100%);
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.splash-backdrop[hidden] {
+  display: none;
+}
+
+.splash-card {
+  width: min(100%, 1140px);
+  max-height: min(100%, 740px);
+  display: flex;
+  flex-direction: column;
+  background: #fffbeb;
+  border: 5px solid #0f172a;
+  border-radius: 24px;
+  box-shadow: 0 22px 50px rgba(15, 23, 42, 0.55), 8px 8px 0 #0f172a;
+  overflow: hidden;
+}
+
+.splash-art-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #fde047;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.splash-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.splash-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 18px;
+  background: linear-gradient(90deg, #fef08a 0%, #fde047 50%, #fbbf24 100%);
+  border-top: 5px solid #0f172a;
+  flex: 0 0 auto;
+}
+
+@keyframes splash-play-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.04);
+  }
+}
+
+.splash-play-btn {
+  min-width: 240px;
+  min-height: 58px;
+  padding: 10px 34px;
+  border-radius: 999px;
+  border: 4px solid #0f172a;
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+  color: #ffffff;
+  text-shadow: 0 2px 0 #052e16;
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  box-shadow: 0 6px 0 #0f172a, 0 10px 22px rgba(22, 163, 74, 0.35);
+  cursor: pointer;
+  animation: splash-play-bounce 1.8s ease-in-out infinite;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+
+.splash-play-btn:hover {
+  filter: brightness(1.06);
+}
+
+.splash-play-btn:active {
+  animation: none;
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 #0f172a;
+}
+
+/* ==========================================================================
+   LEVEL 4 MOVIE-STYLE END CREDITS ROLL
+   ========================================================================== */
+
+.credits-cinema {
+  position: fixed;
+  inset: 0;
+  z-index: 265;
+  background: radial-gradient(circle at 50% 35%, #111827 0%, #05070c 72%, #000000 100%);
+  color: #f8fafc;
+  overflow: hidden;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+.credits-cinema[hidden] {
+  display: none;
+}
+
+.credits-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.credits-crawl {
+  width: min(760px, calc(100% - 48px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 88px;
+  padding-top: 24px;
+  padding-bottom: 0;
+  text-align: center;
+  will-change: transform;
+}
+
+.credits-block {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.credits-block--title {
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.credits-movie-title {
+  margin: 0;
+  font-family: system-ui, -apple-system, 'Trebuchet MS', sans-serif;
+  font-size: clamp(32px, 5vw, 56px);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fde047;
+  text-shadow: 0 4px 24px rgba(250, 204, 21, 0.28);
+  line-height: 1.08;
+}
+
+.credits-movie-sub {
+  margin: 0;
+  font-size: 18px;
+  font-style: italic;
+  color: #cbd5e1;
+  letter-spacing: 0.04em;
+}
+
+.credits-billing-pair {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.credits-billing-role {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.credits-billing-name {
+  font-size: clamp(26px, 3.6vw, 38px);
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  color: #ffffff;
+}
+
+.credits-heading {
+  margin: 0 0 8px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: #fde047;
+}
+
+.credits-cast-grid {
+  width: min(520px, 100%);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 28px;
+  align-items: baseline;
+}
+
+.credits-cast-role {
+  text-align: right;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.credits-cast-name {
+  text-align: left;
+  font-size: 18px;
+  color: #f8fafc;
+}
+
+.credits-songs {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.credits-song-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.credits-song-title {
+  font-size: 20px;
+  color: #ffffff;
+}
+
+.credits-song-meta {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  color: #94a3b8;
+  letter-spacing: 0.02em;
+}
+
+.credits-license-note {
+  margin: 10px 0 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+.credits-license-note a {
+  color: #93c5fd;
+  text-decoration: underline;
+}
+
+.credits-block--disclaimer {
+  max-width: 580px;
+}
+
+.credits-disclaimer-copy {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: #cbd5e1;
+}
+
+.credits-block--finale {
+  min-height: 100vh;
+  justify-content: center;
+  gap: 24px;
+  margin-top: 40px;
+}
+
+.credits-finale-art {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 22px;
+}
+
+.credits-finale-sprite {
+  height: 118px;
+  width: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.7));
+}
+
+.credits-finale-sprite.is-cecilia {
+  height: 136px;
+}
+
+.credits-the-end {
+  font-size: clamp(32px, 4.5vw, 48px);
+  letter-spacing: 0.24em;
+  color: #fde047;
+  text-shadow: 0 4px 20px rgba(250, 204, 21, 0.25);
+}
+
+.credits-finale-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.credits-action-btn {
+  padding: 10px 24px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(248, 250, 252, 0.38);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.credits-action-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(248, 250, 252, 0.75);
+}
+
+.credits-action-btn--primary {
+  background: #fde047;
+  border-color: #fde047;
+  color: #0f172a;
+}
+
+.credits-action-btn--primary:hover {
+  background: #fef08a;
+  border-color: #fef08a;
+}
+
+.credits-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 96px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.credits-fade--top {
+  top: 0;
+  background: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0) 100%);
+}
+
+.credits-fade--bottom {
+  bottom: 0;
+  background: linear-gradient(0deg, #000000 0%, rgba(0, 0, 0, 0) 100%);
+}
+
+.credits-corner-controls {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.credits-corner-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 250, 252, 0.25);
+  background: rgba(15, 23, 42, 0.65);
+  color: #cbd5e1;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.credits-corner-btn:hover {
+  color: #ffffff;
+  border-color: rgba(248, 250, 252, 0.6);
+  background: rgba(30, 41, 59, 0.85);
+}
+
 .cutscene-footer {
   display: flex;
   align-items: center;
@@ -2135,7 +2534,7 @@ button {
   .stage-manual-pill,
   .stage-stink-pill,
   .pick-square-card.is-diaper-ready {
-    animation: none;
+    animation: none !important;
   }
 
   .hud-meter-fill,

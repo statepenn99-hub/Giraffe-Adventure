@@ -4,6 +4,7 @@ import {
   getMusicTrackForTheme,
 } from '../src/audio/musicPlayer.ts';
 import { getCutsceneForRoomTheme, LEVEL_CUTSCENES } from '../src/config/cutscenes.ts';
+import { GAME_CREDITS_INFO } from '../src/ui/CreditsOverlay.ts';
 import {
   createDefaultTuningConfig,
   FLOOR_Y,
@@ -461,6 +462,15 @@ describe('config defaults & Zod schema validation', () => {
         expect(track.license).toContain('Creative Commons: By Attribution 4.0');
         expect(track.url).toMatch(/^\/assets\/music\/.+\.mp3$/);
       }
+    });
+
+    it('includes accurate credits and disclaimer copy for the Level 4 finale', () => {
+      expect(GAME_CREDITS_INFO.creativeDirector).toBe('Cecilia McCarty');
+      expect(GAME_CREDITS_INFO.gameCreator).toBe('JP McCarty');
+      expect(GAME_CREDITS_INFO.disclaimer).toContain('Nano Banana');
+      expect(GAME_CREDITS_INFO.disclaimer).toContain('Gemini via Antigravity');
+      expect(GAME_CREDITS_INFO.disclaimer).toContain('McCarty household');
+      expect(GAME_CREDITS_INFO.disclaimer).toContain('Mrs. Hass');
     });
   });
 });

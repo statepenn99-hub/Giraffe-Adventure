@@ -18,6 +18,7 @@ import {
   type LitterBoxEffect,
   type LivLivAttackMode,
   type MinionVariant,
+  type MrsHassAttackType,
   type PersistentUpgradeId,
   type PersistentUpgradesState,
   type PlanningStep,
@@ -1160,26 +1161,29 @@ export function stepCurtainWindState(
 }
 
 /**
- * Cycles room themes across levels: 1=bedroom, 2=kitchen, 3=family_room, 4=bedroom, ...
+ * Cycles room themes across levels: 1=bedroom, 2=kitchen, 3=family_room, 4=dining_room, 5=bedroom, ...
  */
 export function getLevelRoomTheme(levelNumber: number): RoomTheme {
   const safeLevel = Math.max(
     1,
     Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1,
   );
-  const mod = (safeLevel - 1) % 3;
+  const mod = (safeLevel - 1) % 4;
   if (mod === 1) {
     return 'kitchen';
   }
   if (mod === 2) {
     return 'family_room';
   }
+  if (mod === 3) {
+    return 'dining_room';
+  }
   return 'bedroom';
 }
 
 /**
  * Returns the default room preset for a given level number
- * (1->classic_bedroom, 2->kitchen, 3->family_room, cycling cleanly on 4+).
+ * (1->classic_bedroom, 2->kitchen, 3->family_room, 4->dining_room, cycling cleanly on 5+).
  */
 export function getLevelDefaultPreset(levelNumber: number): RoomPresetId {
   const theme = getLevelRoomTheme(levelNumber);
@@ -1189,22 +1193,30 @@ export function getLevelDefaultPreset(levelNumber: number): RoomPresetId {
   if (theme === 'family_room') {
     return 'family_room';
   }
+  if (theme === 'dining_room') {
+    return 'dining_room';
+  }
   return 'classic_bedroom';
 }
 
 /**
- * Liv Liv joins Giraffe's squad starting on Level 2 or whenever Kitchen / Family Room is active!
+ * Liv Liv joins Giraffe's squad starting on Level 2 or whenever Kitchen / Family Room / Dining Room is active!
  */
 export function isLivLivUnlocked(
   levelNumber: number,
   roomPreset: RoomPresetId,
 ): boolean {
   const safeLevel = Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1;
-  return safeLevel >= 2 || roomPreset === 'kitchen' || roomPreset === 'family_room';
+  return (
+    safeLevel >= 2 ||
+    roomPreset === 'kitchen' ||
+    roomPreset === 'family_room' ||
+    roomPreset === 'dining_room'
+  );
 }
 
 /**
- * Permanent Super Launch Range Boost (~1.42x) unlocks upon reaching Level 3 or Family Room!
+ * Permanent Super Launch Range Boost (~1.42x) unlocks upon reaching Level 3 or Family Room / Dining Room!
  */
 export function shouldUnlockSuperLaunch(
   levelNumber: number,
@@ -1215,7 +1227,11 @@ export function shouldUnlockSuperLaunch(
     return false;
   }
   const safeLevel = Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1;
-  return safeLevel >= 3 || roomPreset === 'family_room';
+  return (
+    safeLevel >= 3 ||
+    roomPreset === 'family_room' ||
+    roomPreset === 'dining_room'
+  );
 }
 
 export type BlindableHeroId = 'giraffe' | 'livliv';
@@ -1751,5 +1767,121 @@ export function stepReactionSlowMo(
     holdRemainingSec: 0,
     easeOutRemainingSec: easeLeft,
     currentScale: nextScale,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Final Boss Mrs. Hass & Level 4 Third-Person Dining Room Rules
+// ---------------------------------------------------------------------------
+
+export const MRS_HASS_LANES = [-340, 0, 340] as const;
+
+export const MRS_HASS_ATTACKS: readonly MrsHassAttackType[] = [
+  'cat_food_burp',
+  'bra_slingshot',
+  'smoke_screen',
+  'litter_clumps',
+];
+
+/**
+ * Picks Mrs. Hass's next strafing X lane behind the dining table, always moving
+ * to a different lane than her current position so she visibly strafes side to side.
+ */
+export function pickMrsHassNextLane(
+  currentX: number,
+  rng: () => number = Math.random,
+): number {
+  const candidates = MRS_HASS_LANES.filter((lane) => Math.abs(lane - currentX) > 40);
+  if (candidates.length === 0) {
+    return 0;
+  }
+  return pickRandom(candidates, rng);
+}
+
+/**
+ * Returns true if Mrs. Hass ducks down behind the dining table for cover.
+ * She can only duck behind the table when positioned behind the center table span!
+ */
+export function shouldMrsHassDuck(
+  laneX: number,
+  duckChance: number,
+  rng: () => number = Math.random,
+): boolean {
+  if (Math.abs(laneX) > 220) {
+    return false;
+  }
+  const safeChance = Number.isFinite(duckChance) ? clamp(duckChance, 0, 1) : 0.45;
+  return rng() < safeChance;
+}
+
+/**
+ * Determines whether a low incoming projectile is blocked by the dining table
+ * while Mrs. Hass is ducking behind it (high lobs and Blowout blasts still connect!).
+ */
+export function isShotBlockedByTableDuck(
+  mrsHassDucking: boolean,
+  projectileY: number,
+  tableTopY: number,
+  isBlowout = false,
+): boolean {
+  if (!mrsHassDucking || isBlowout) {
+    return false;
+  }
+  return projectileY < tableTopY + 34;
+}
+
+/**
+ * Chooses Mrs. Hass's next attack among her 4 signature moves.
+ * Avoids picking Smoke Screen while a smoke screen is already active.
+ */
+export function pickMrsHassAttack(
+  smokeScreenTurnsLeft: number,
+  lastAttack: MrsHassAttackType | null = null,
+  rng: () => number = Math.random,
+): MrsHassAttackType {
+  let pool = MRS_HASS_ATTACKS.filter(
+    (atk) => !(atk === 'smoke_screen' && smokeScreenTurnsLeft > 0),
+  );
+  if (lastAttack && pool.length > 1) {
+    pool = pool.filter((atk) => atk !== lastAttack);
+  }
+  return pickRandom(pool, rng);
+}
+
+/**
+ * Generates a genuinely chaotic YOLO aim `(x, z)` for the 3rd-person Dining Room.
+ * - During Smoke Screen: completely blind across the entire room (NEVER peeks at `mrsHassX`!).
+ * - When clear: mixes wild room-wide throws, tabletop prop shots, and wide-spread shots
+ *   around the back lanes so YOLO is fun and unpredictable instead of auto-locking Mrs. Hass.
+ */
+export function buildDiningYoloAim(
+  smokeScreenTurnsLeft: number,
+  mrsHassX: number,
+  rng: () => number = Math.random,
+): { aimX: number; aimZ: number } {
+  const safeRng = (): number => {
+    const v = rng();
+    return Number.isFinite(v) ? clamp(v, 0, 1 - Number.EPSILON) : 0.5;
+  };
+
+  if (smokeScreenTurnsLeft > 0) {
+    return {
+      aimX: -440 + safeRng() * 880,
+      aimZ: 440 + safeRng() * 520,
+    };
+  }
+
+  // 45% chance: totally wild room/tabletop shot; 55% chance: wide imprecise lob toward far half
+  if (safeRng() < 0.45) {
+    return {
+      aimX: -380 + safeRng() * 760,
+      aimZ: 450 + safeRng() * 440,
+    };
+  }
+
+  const spreadX = (safeRng() * 2 - 1) * 320;
+  return {
+    aimX: clamp(mrsHassX + spreadX, -440, 440),
+    aimZ: 680 + safeRng() * 280,
   };
 }

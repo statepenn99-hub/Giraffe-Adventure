@@ -1,5 +1,6 @@
 import {
   FLOOR_Y,
+  getRoomPreset,
   RoomPresetSchema,
   WALL_THICKNESS,
   WIDE_WORLD_WIDTH,
@@ -1693,6 +1694,9 @@ export function generateRandomizedRoomPreset(
       break;
     case 'family_room':
       raw = buildFamilyRoom(rng);
+      break;
+    case 'dining_room':
+      raw = getRoomPreset('dining_room');
       break;
   }
 

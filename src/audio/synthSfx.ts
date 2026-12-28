@@ -7,12 +7,18 @@ type WebkitAudioWindow = Window & {
 export type CustomClipId =
   | 'dr_claw_neutral_meow'
   | 'dr_claw_angry_meow'
-  | 'odie_bark';
+  | 'odie_bark'
+  | 'cecilia_save_me'
+  | 'cecilia_leave_livliv'
+  | 'cecilia_yay_we_won';
 
 export const CUSTOM_CLIP_URLS: Record<CustomClipId, string> = {
   dr_claw_neutral_meow: '/assets/sounds/neutral_meow.m4a',
   dr_claw_angry_meow: '/assets/sounds/angry_meow.m4a',
   odie_bark: '/assets/sounds/odie-bark.m4a',
+  cecilia_save_me: '/assets/sounds/save-me-giraffe.m4a',
+  cecilia_leave_livliv: '/assets/sounds/leave-liv-liv-alone.m4a',
+  cecilia_yay_we_won: '/assets/sounds/yay-we-won.m4a',
 };
 
 const CUSTOM_CLIP_TARGET_PEAK = 0.45;
@@ -58,11 +64,14 @@ export class SynthSfx {
   private activeBossVoice: AudioBufferSourceNode | null = null;
   private lastBossVoiceTime = -Infinity;
   private bossVoiceSeq = 0;
+  private activeCeciliaVoice: AudioBufferSourceNode | null = null;
+  private ceciliaVoiceSeq = 0;
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (muted) {
       this.stopBossVoice();
+      this.stopCeciliaVoice();
     }
   }
 
@@ -88,6 +97,18 @@ export class SynthSfx {
       cooldownSec: DR_CLAW_VOICE_COOLDOWN_SEC,
       force: options?.force ?? false,
     });
+  }
+
+  public playCeciliaSaveMe(): void {
+    this.playCeciliaVoiceClip('cecilia_save_me');
+  }
+
+  public playCeciliaLeaveLivLivAlone(): void {
+    this.playCeciliaVoiceClip('cecilia_leave_livliv');
+  }
+
+  public playCeciliaYayWeWon(): void {
+    this.playCeciliaVoiceClip('cecilia_yay_we_won');
   }
 
   public playLaunch(companion: CompanionId): void {
@@ -380,6 +401,136 @@ export class SynthSfx {
     this.noiseBurst(ctx, now, 0.25, 950, 0.18);
   }
 
+  public playCatFoodBurp(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    const duration = 0.96;
+
+    // LOUD rumbling cartoon vocal-formant BELCH ("BUUURRRRAAAAP-urp!")
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.001, now);
+    masterGain.gain.linearRampToValueAtTime(0.58, now + 0.045);
+    masterGain.gain.setValueAtTime(0.62, now + 0.24);
+    masterGain.gain.linearRampToValueAtTime(0.48, now + 0.66);
+    masterGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    masterGain.connect(ctx.destination);
+
+    // Primary guttural vocal-cord pulse
+    const voice = ctx.createOscillator();
+    voice.type = 'sawtooth';
+    voice.frequency.setValueAtTime(76, now);
+    voice.frequency.linearRampToValueAtTime(108, now + 0.14);
+    voice.frequency.exponentialRampToValueAtTime(56, now + 0.62);
+    voice.frequency.exponentialRampToValueAtTime(42, now + duration);
+
+    // Deep chest sub-growl
+    const sub = ctx.createOscillator();
+    sub.type = 'square';
+    sub.frequency.setValueAtTime(42, now);
+    sub.frequency.linearRampToValueAtTime(54, now + 0.16);
+    sub.frequency.exponentialRampToValueAtTime(30, now + duration);
+
+    // Heavy wet throat-flutter LFO modulating both pitch & amplitude
+    const flutterLfo = ctx.createOscillator();
+    const pitchMod = ctx.createGain();
+    flutterLfo.type = 'sine';
+    flutterLfo.frequency.setValueAtTime(21, now);
+    flutterLfo.frequency.linearRampToValueAtTime(12, now + duration);
+    pitchMod.gain.setValueAtTime(26, now);
+    flutterLfo.connect(pitchMod);
+    pitchMod.connect(voice.frequency);
+
+    // Dual throat + open-mouth formant bandpass filters for unmistakable belch timbre
+    const formantLow = ctx.createBiquadFilter();
+    formantLow.type = 'bandpass';
+    formantLow.frequency.setValueAtTime(290, now);
+    formantLow.frequency.linearRampToValueAtTime(220, now + duration);
+    formantLow.Q.setValueAtTime(2.4, now);
+
+    const formantMouth = ctx.createBiquadFilter();
+    formantMouth.type = 'bandpass';
+    formantMouth.frequency.setValueAtTime(860, now);
+    formantMouth.frequency.exponentialRampToValueAtTime(480, now + duration);
+    formantMouth.Q.setValueAtTime(3.2, now);
+
+    const lowGain = ctx.createGain();
+    lowGain.gain.setValueAtTime(0.9, now);
+    const mouthGain = ctx.createGain();
+    mouthGain.gain.setValueAtTime(0.75, now);
+
+    voice.connect(formantLow);
+    sub.connect(formantLow);
+    voice.connect(formantMouth);
+    formantLow.connect(lowGain);
+    formantMouth.connect(mouthGain);
+    lowGain.connect(masterGain);
+    mouthGain.connect(masterGain);
+
+    voice.start(now);
+    sub.start(now);
+    flutterLfo.start(now);
+    voice.stop(now + duration + 0.02);
+    sub.stop(now + duration + 0.02);
+    flutterLfo.stop(now + duration + 0.02);
+
+    // Wet bubbly throat air rush + comic final "urp!" hiccup pop
+    this.noiseBurst(ctx, now + 0.02, 0.72, 640, 0.28);
+    this.tone(ctx, 'sawtooth', 95, 165, now + 0.78, 0.11, 0.22);
+  }
+
+  public playBraSlingshot(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Elastic stretch + snappy TWANG!
+    this.tone(ctx, 'triangle', 180, 520, now, 0.14, 0.14);
+    this.tone(ctx, 'sawtooth', 580, 190, now + 0.12, 0.18, 0.15);
+    this.noiseBurst(ctx, now + 0.12, 0.1, 1400, 0.1);
+  }
+
+  public playSmokePuff(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    // Soft whooshy cartoon puff cloud
+    this.noiseBurst(ctx, now, 0.34, 720, 0.16);
+    this.tone(ctx, 'sine', 240, 140, now, 0.24, 0.08);
+  }
+
+  public playLitterToss(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    for (let i = 0; i < 3; i += 1) {
+      const t = now + i * 0.07;
+      this.tone(ctx, 'triangle', 320 + i * 40, 190, t, 0.08, 0.1);
+      this.noiseBurst(ctx, t, 0.06, 1200, 0.08);
+    }
+  }
+
+  public playCeciliaRescueFanfare(): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 987.77, 1046.5, 1318.5];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.095;
+      const dur = idx === notes.length - 1 ? 0.55 : 0.14;
+      this.tone(ctx, 'triangle', freq, freq * 1.01, start, dur, 0.16);
+    });
+  }
+
   public playLevelUp(): void {
     const ctx = this.getContext();
     if (!ctx) {
@@ -472,6 +623,62 @@ export class SynthSfx {
       }
       this.activeBossVoice = null;
     }
+  }
+
+  private stopCeciliaVoice(): void {
+    if (this.activeCeciliaVoice) {
+      try {
+        this.activeCeciliaVoice.stop();
+      } catch {
+        // Ignore if source already ended.
+      }
+      this.activeCeciliaVoice = null;
+    }
+  }
+
+  private playCeciliaVoiceClip(clipId: CustomClipId): void {
+    const ctx = this.getContext();
+    if (!ctx) {
+      return;
+    }
+    const seq = ++this.ceciliaVoiceSeq;
+    const cached = this.decodedClips.get(clipId);
+    if (cached) {
+      this.startCeciliaVoiceBuffer(ctx, clipId, cached);
+      return;
+    }
+    void this.ensureDecodedClip(ctx, clipId).then((decoded) => {
+      if (this.muted || this.ceciliaVoiceSeq !== seq || !decoded) {
+        return;
+      }
+      this.startCeciliaVoiceBuffer(ctx, clipId, decoded);
+    });
+  }
+
+  private startCeciliaVoiceBuffer(
+    ctx: AudioContext,
+    clipId: CustomClipId,
+    buffer: AudioBuffer,
+  ): void {
+    this.stopCeciliaVoice();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const gain = ctx.createGain();
+    // Keep Cecilia's spoken voice crisp and slightly boosted over SFX
+    const baseGain = this.decodedClipGains.get(clipId) ?? 1;
+    const level = Math.min(CUSTOM_CLIP_MAX_GAIN, baseGain * 1.35);
+    gain.gain.setValueAtTime(level, ctx.currentTime);
+
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.onended = () => {
+      if (this.activeCeciliaVoice === source) {
+        this.activeCeciliaVoice = null;
+      }
+    };
+    this.activeCeciliaVoice = source;
+    source.start(ctx.currentTime);
   }
 
   private fetchRawClip(clipId: CustomClipId): Promise<ArrayBuffer | null> {

@@ -101,6 +101,13 @@ interface SandboxBindingsState {
   blueLizardCrawlDistanceFraction: number;
   blueLizardDropDamage: number;
 
+  mrsHassMaxHp: number;
+  mrsHassBurpDamage: number;
+  mrsHassBraDamage: number;
+  mrsHassSmokeTurns: number;
+  mrsHassLitterClumpDamage: number;
+  mrsHassDuckChance: number;
+
   superStinkDurationSec: number;
   superStinkSpeedPx: number;
   superStinkDamagePerHit: number;
@@ -189,6 +196,13 @@ function buildBindingsState(
     blueLizardCrawlDistanceFraction: tuning.blueLizardCrawlDistanceFraction,
     blueLizardDropDamage: tuning.blueLizardDropDamage,
 
+    mrsHassMaxHp: tuning.mrsHassMaxHp,
+    mrsHassBurpDamage: tuning.mrsHassBurpDamage,
+    mrsHassBraDamage: tuning.mrsHassBraDamage,
+    mrsHassSmokeTurns: tuning.mrsHassSmokeTurns,
+    mrsHassLitterClumpDamage: tuning.mrsHassLitterClumpDamage,
+    mrsHassDuckChance: tuning.mrsHassDuckChance,
+
     superStinkDurationSec: tuning.superStinkDurationSec,
     superStinkSpeedPx: tuning.superStinkSpeedPx,
     superStinkDamagePerHit: tuning.superStinkDamagePerHit,
@@ -252,11 +266,13 @@ function formatDebugState(
   const giraffeHp = Math.max(0, Math.round(snapshot.giraffeHp));
   const bossHp = Math.max(0, Math.round(snapshot.drClawHp));
   const bossIcon =
-    snapshot.bossId === 'pink_oogi'
-      ? '🎀'
-      : snapshot.bossId === 'odie'
-        ? '🐶'
-        : '😼';
+    snapshot.bossId === 'mrs_hass'
+      ? '👵'
+      : snapshot.bossId === 'pink_oogi'
+        ? '🎀'
+        : snapshot.bossId === 'odie'
+          ? '🐶'
+          : '😼';
   return {
     turn: `Turn ${snapshot.turnNumber} · ${snapshot.phase}`,
     fps: `${Math.round(snapshot.fps)} FPS`,
@@ -269,6 +285,9 @@ function formatDebugState(
 export class SandboxPanel {
   private readonly container: HTMLElement;
   private readonly bridge: GameCommandBridge;
+  private readonly onReplayCutscene?: () => void;
+  private readonly onToggleMusicMute?: (muted: boolean) => void;
+  private musicMuted = false;
   private readonly toggleBtn: HTMLButtonElement;
   private readonly drawer: HTMLDivElement;
   private readonly toastEl: HTMLDivElement;
@@ -282,9 +301,16 @@ export class SandboxPanel {
   private toastTimerId: number | null = null;
   private unsubscribe: (() => void) | null = null;
 
-  constructor(container: HTMLElement, bridge: GameCommandBridge) {
+  constructor(
+    container: HTMLElement,
+    bridge: GameCommandBridge,
+    onReplayCutscene?: () => void,
+    onToggleMusicMute?: (muted: boolean) => void,
+  ) {
     this.container = container;
     this.bridge = bridge;
+    this.onReplayCutscene = onReplayCutscene;
+    this.onToggleMusicMute = onToggleMusicMute;
     const initialTuning = bridge.getTuning();
     const initialSnapshot = bridge.getSnapshot();
     this.state = buildBindingsState(initialTuning, initialSnapshot.fanState);
@@ -414,6 +440,7 @@ export class SandboxPanel {
           'Classic Bedroom': 'classic_bedroom',
           'Kitchen (Odie + Liv Liv)': 'kitchen',
           'Family Room (Pink Oogi — 2× Wide)': 'family_room',
+          'Dining Room (Mrs. Hass — 3rd Person 2.5D)': 'dining_room',
           'Super Stink Arena': 'super_stink_arena',
           'Chaos Stress (50+)': 'chaos_stress_test',
         },
@@ -430,6 +457,20 @@ export class SandboxPanel {
     roomFolder.addButton({ title: '🏁 Restart Battle' }).on('click', () => {
       this.bridge.restartBattle();
     });
+
+    if (this.onReplayCutscene) {
+      roomFolder.addButton({ title: '📖 Replay Story Cutscene' }).on('click', () => {
+        this.onReplayCutscene?.();
+      });
+    }
+
+    if (this.onToggleMusicMute) {
+      roomFolder.addButton({ title: '🎵 Toggle Music On/Off' }).on('click', () => {
+        this.musicMuted = !this.musicMuted;
+        this.onToggleMusicMute?.(this.musicMuted);
+        this.showToast(this.musicMuted ? '🔇 Music muted' : '🔊 Music playing!');
+      });
+    }
 
     roomFolder.addButton({ title: '🎁 Grant Test Power-Ups' }).on('click', () => {
       this.bridge.grantTestInventory();
@@ -1356,6 +1397,84 @@ export class SandboxPanel {
       .on('change', (ev) => {
         if (this.isSyncing) return;
         this.bridge.updateTuning({ kittenKickSpinDegPerSec: ev.value });
+      });
+
+    // 7d. Mrs. Hass & Dining Room (3rd Person 2.5D) 🍽️
+    const mrsHassFolder = this.pane.addFolder({
+      title: 'Mrs. Hass & Dining Room 🍽️',
+      expanded: false,
+    });
+
+    mrsHassFolder
+      .addBinding(this.state, 'mrsHassMaxHp', {
+        label: 'Boss HP',
+        min: 100,
+        max: 600,
+        step: 10,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ mrsHassMaxHp: ev.value });
+      });
+
+    mrsHassFolder
+      .addBinding(this.state, 'mrsHassBurpDamage', {
+        label: 'Burp Dmg',
+        min: 5,
+        max: 40,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ mrsHassBurpDamage: ev.value });
+      });
+
+    mrsHassFolder
+      .addBinding(this.state, 'mrsHassBraDamage', {
+        label: 'Bra Dmg',
+        min: 5,
+        max: 50,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ mrsHassBraDamage: ev.value });
+      });
+
+    mrsHassFolder
+      .addBinding(this.state, 'mrsHassSmokeTurns', {
+        label: 'Smoke Turns',
+        min: 1,
+        max: 4,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ mrsHassSmokeTurns: ev.value });
+      });
+
+    mrsHassFolder
+      .addBinding(this.state, 'mrsHassLitterClumpDamage', {
+        label: 'Litter Dmg',
+        min: 4,
+        max: 30,
+        step: 1,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ mrsHassLitterClumpDamage: ev.value });
+      });
+
+    mrsHassFolder
+      .addBinding(this.state, 'mrsHassDuckChance', {
+        label: 'Duck Chance',
+        min: 0,
+        max: 1,
+        step: 0.05,
+      })
+      .on('change', (ev) => {
+        if (this.isSyncing) return;
+        this.bridge.updateTuning({ mrsHassDuckChance: ev.value });
       });
 
     // 8. Export / Copy JSON Tuning

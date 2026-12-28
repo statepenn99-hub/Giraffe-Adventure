@@ -2,9 +2,15 @@ export type CompanionId = 'stinky' | 'pinky' | 'livliv';
 
 export type LivLivAttackMode = 'diaper_bomb' | 'blowout';
 
-export type BossId = 'dr_claw' | 'odie' | 'pink_oogi';
+export type BossId = 'dr_claw' | 'odie' | 'pink_oogi' | 'mrs_hass';
 
-export type RoomTheme = 'bedroom' | 'kitchen' | 'family_room';
+export type RoomTheme = 'bedroom' | 'kitchen' | 'family_room' | 'dining_room';
+
+export type MrsHassAttackType =
+  | 'cat_food_burp'
+  | 'bra_slingshot'
+  | 'smoke_screen'
+  | 'litter_clumps';
 
 export type MinionVariant = 'kitten' | 'hairy_ball' | 'blue_lizard';
 
@@ -119,7 +125,8 @@ export type RoomPresetId =
   | 'super_stink_arena'
   | 'chaos_stress_test'
   | 'kitchen'
-  | 'family_room';
+  | 'family_room'
+  | 'dining_room';
 
 export interface Vec2 {
   x: number;
@@ -226,6 +233,16 @@ export interface GameTuningConfig {
   blueLizardMaxHp: number;
   blueLizardCrawlDistanceFraction: number;
   blueLizardDropDamage: number;
+
+  mrsHassMaxHp: number;
+  mrsHassBurpDamage: number;
+  mrsHassBurpPoisonTurns: number;
+  mrsHassBraDamage: number;
+  mrsHassBraSpeedPx: number;
+  mrsHassSmokeTurns: number;
+  mrsHassLitterClumpCount: number;
+  mrsHassLitterClumpDamage: number;
+  mrsHassDuckChance: number;
 
   superStinkDurationSec: number;
   superStinkSpeedPx: number;
@@ -414,6 +431,10 @@ export interface GameSnapshot {
   worldWidth: number;
   giraffeBlind: boolean;
   livLivBlind: boolean;
+  isThirdPerson?: boolean;
+  mrsHassDucking?: boolean;
+  smokeScreenTurns?: number;
+  ceciliaRescued?: boolean;
   drClawHp: number;
   drClawMaxHp: number;
   drClawStunnedTurns: number;

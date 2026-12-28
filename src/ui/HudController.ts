@@ -1,3 +1,4 @@
+import { ALL_MUSIC_ATTRIBUTIONS } from '../audio/musicPlayer.ts';
 import { getHealthBarColor, stepDelayMode } from '../game/rules.ts';
 import type {
   CompanionId,
@@ -401,11 +402,33 @@ export class HudController {
       }
     });
 
+    const musicCredits = createEl('div', 'stage-end-credits');
+    const trackNames = ALL_MUSIC_ATTRIBUTIONS.map((t) => `“${t.title}”`).join(', ');
+    const creditLine = createEl(
+      'div',
+      '',
+      `🎵 Music: ${trackNames} — Kevin MacLeod (incompetech.com)`,
+    );
+    const licenseLine = createEl('div', '');
+    licenseLine.append(
+      document.createTextNode('Licensed under '),
+      (() => {
+        const link = document.createElement('a');
+        link.href = 'https://creativecommons.org/licenses/by/4.0/';
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Creative Commons: By Attribution 4.0 License';
+        return link;
+      })(),
+    );
+    musicCredits.append(creditLine, licenseLine);
+
     this.endCard.append(
       endHero,
       this.endTitle,
       this.endSubtitle,
       this.endActionBtn,
+      musicCredits,
     );
     this.endBackdrop.append(this.endCard);
 
@@ -619,6 +642,10 @@ export class HudController {
     this.pickCenterCard.hidden = !showPickCenter;
     this.timingCenterCard.hidden = !showTimingCenter;
 
+    const isThirdPerson = Boolean(snapshot.isThirdPerson);
+    this.pickCenterCard.classList.toggle('is-third-person-left', isThirdPerson);
+    this.timingCenterCard.classList.toggle('is-third-person-left', isThirdPerson);
+
     if (showPickCenter) {
       let unlockedCount = 0;
       for (const comp of snapshot.companions) {
@@ -799,19 +826,28 @@ export class HudController {
     this.endCard.classList.toggle('is-victory', won);
     this.endCard.classList.toggle('is-defeat', !won);
     this.endActionBtn.classList.toggle('stage-end-btn--next', won);
-    this.endActionBtn.textContent = won ? '➡️ Next Level!' : '🔄 Play Again!';
-    this.endEmojiLeft.textContent = won ? '🎉' : '💛';
-    this.endEmojiRight.textContent = won ? '🏆' : '✨';
-    this.endTitle.textContent = won
-      ? `You Beat ${bossName}! (Level ${levelNumber})`
-      : 'Try Again!';
-    this.endSubtitle.textContent = won
-      ? `Awesome teamwork! You won in ${snapshot.turnNumber} ${snapshot.turnNumber === 1 ? 'turn' : 'turns'}!`
-      : allToysDown
-        ? unlockedCompanions.length > 2
-          ? 'All your toys ran out of energy!'
-          : 'Stinky and Pinky both ran out of energy!'
-        : `${bossName} got lucky that time. Try a new plan!`;
+    const isCeciliaRescue = won && snapshot.bossId === 'mrs_hass';
+    this.endActionBtn.textContent = isCeciliaRescue
+      ? '🎉 Play Again from Level 1!'
+      : won
+        ? '➡️ Next Level!'
+        : '🔄 Play Again!';
+    this.endEmojiLeft.textContent = isCeciliaRescue ? '🎊' : won ? '🎉' : '💛';
+    this.endEmojiRight.textContent = isCeciliaRescue ? '💖' : won ? '🏆' : '✨';
+    this.endTitle.textContent = isCeciliaRescue
+      ? 'YOU SAVED CECILIA! 🎉'
+      : won
+        ? `You Beat ${bossName}! (Level ${levelNumber})`
+        : 'Try Again!';
+    this.endSubtitle.textContent = isCeciliaRescue
+      ? `Mrs. Hass ran away and Cecilia is free! You won in ${snapshot.turnNumber} ${snapshot.turnNumber === 1 ? 'turn' : 'turns'}!`
+      : won
+        ? `Awesome teamwork! You won in ${snapshot.turnNumber} ${snapshot.turnNumber === 1 ? 'turn' : 'turns'}!`
+        : allToysDown
+          ? unlockedCompanions.length > 2
+            ? 'All your toys ran out of energy!'
+            : 'Stinky and Pinky both ran out of energy!'
+          : `${bossName} got lucky that time. Try a new plan!`;
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {

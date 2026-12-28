@@ -61,6 +61,9 @@ describe('SynthSfx custom Dr. Claw clips', () => {
   const neutralBuffer = makeFakeAudioBuffer(0.158);
   const angryBuffer = makeFakeAudioBuffer(0.088);
   const odieBarkBuffer = makeFakeAudioBuffer(0.97);
+  const ceciliaSaveMeBuffer = makeFakeAudioBuffer(0.32);
+  const ceciliaLeaveLivLivBuffer = makeFakeAudioBuffer(0.28);
+  const ceciliaYayWonBuffer = makeFakeAudioBuffer(0.35);
 
   beforeEach(() => {
     currentTime = 1;
@@ -71,6 +74,9 @@ describe('SynthSfx custom Dr. Claw clips', () => {
       const marker = new Uint8Array(raw)[0];
       if (marker === 1) return neutralBuffer;
       if (marker === 2) return angryBuffer;
+      if (marker === 4) return ceciliaSaveMeBuffer;
+      if (marker === 5) return ceciliaLeaveLivLivBuffer;
+      if (marker === 6) return ceciliaYayWonBuffer;
       return odieBarkBuffer;
     });
 
@@ -142,6 +148,9 @@ describe('SynthSfx custom Dr. Claw clips', () => {
       let byte = 3;
       if (url === CUSTOM_CLIP_URLS.dr_claw_neutral_meow) byte = 1;
       else if (url === CUSTOM_CLIP_URLS.dr_claw_angry_meow) byte = 2;
+      else if (url === CUSTOM_CLIP_URLS.cecilia_save_me) byte = 4;
+      else if (url === CUSTOM_CLIP_URLS.cecilia_leave_livliv) byte = 5;
+      else if (url === CUSTOM_CLIP_URLS.cecilia_yay_we_won) byte = 6;
       const bytes = new Uint8Array([byte]);
       return {
         ok: true,
@@ -162,10 +171,13 @@ describe('SynthSfx custom Dr. Claw clips', () => {
     sfx.preloadCustomClips();
     sfx.preloadCustomClips();
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
     expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/neutral_meow.m4a');
     expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/angry_meow.m4a');
     expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/odie-bark.m4a');
+    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/save-me-giraffe.m4a');
+    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/leave-liv-liv-alone.m4a');
+    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/yay-we-won.m4a');
 
     sfx.playDrClawNeutralMeow();
     await vi.waitFor(() => {
@@ -251,5 +263,28 @@ describe('SynthSfx custom Dr. Claw clips', () => {
       // Fallback synth creates a noiseBurst buffer source + oscillators
       expect(sources).toHaveLength(1);
     });
+  });
+
+  it('plays all three Cecilia voice clips on their own voice channel without interrupting boss voices', async () => {
+    const sfx = new SynthSfx();
+    sfx.playCeciliaSaveMe();
+    await vi.waitFor(() => {
+      expect(sources).toHaveLength(1);
+    });
+    expect(sources[0].buffer).toBe(ceciliaSaveMeBuffer);
+
+    sfx.playCeciliaLeaveLivLivAlone();
+    await vi.waitFor(() => {
+      expect(sources).toHaveLength(2);
+    });
+    expect(sources[0].stop).toHaveBeenCalledTimes(1);
+    expect(sources[1].buffer).toBe(ceciliaLeaveLivLivBuffer);
+
+    sfx.playCeciliaYayWeWon();
+    await vi.waitFor(() => {
+      expect(sources).toHaveLength(3);
+    });
+    expect(sources[1].stop).toHaveBeenCalledTimes(1);
+    expect(sources[2].buffer).toBe(ceciliaYayWonBuffer);
   });
 });

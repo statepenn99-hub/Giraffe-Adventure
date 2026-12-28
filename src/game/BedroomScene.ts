@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import { SynthSfx } from '../audio/synthSfx.ts';
+import { DiningRoomScene } from './DiningRoomScene.ts';
+import type { PlayableGameScene, SceneBridgeHost } from './sceneTypes.ts';
 import {
   createDefaultTuningConfig,
   FLOOR_Y,
@@ -977,9 +979,10 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
   };
 }
 
-export class GiraffeGameController implements GameCommandBridge {
+export class GiraffeGameController implements GameCommandBridge, SceneBridgeHost {
   private readonly listeners = new Set<(snapshot: GameSnapshot) => void>();
-  private scene: BedroomScene | null = null;
+  private scene: PlayableGameScene | null = null;
+  private gameRef: Phaser.Game | null = null;
   private tuning: GameTuningConfig;
   private snapshot: GameSnapshot;
 
@@ -991,13 +994,46 @@ export class GiraffeGameController implements GameCommandBridge {
     this.snapshot = buildInitialSnapshot(this.tuning);
   }
 
-  public attachScene(scene: BedroomScene): void {
+  public setGame(game: Phaser.Game): void {
+    this.gameRef = game;
+  }
+
+  public attachScene(scene: PlayableGameScene): void {
     this.scene = scene;
   }
 
-  public detachScene(scene: BedroomScene): void {
+  public detachScene(scene: PlayableGameScene): void {
     if (this.scene === scene) {
       this.scene = null;
+    }
+  }
+
+  public requestPresetSwitch(
+    presetId: RoomPresetId,
+    levelNumberOverride?: number,
+  ): void {
+    this.tuning = { ...this.tuning, roomPreset: presetId };
+    if (!this.gameRef) {
+      this.publishSnapshot(buildInitialSnapshot(this.tuning));
+      return;
+    }
+
+    const mgr = this.gameRef.scene;
+    if (presetId === 'dining_room') {
+      if (mgr.isActive('BedroomScene')) {
+        mgr.stop('BedroomScene');
+      }
+      mgr.start('DiningRoomScene', { levelNumber: levelNumberOverride });
+    } else {
+      if (mgr.isActive('DiningRoomScene')) {
+        mgr.stop('DiningRoomScene');
+      }
+      if (mgr.isActive('BedroomScene')) {
+        const bedroom = mgr.getScene('BedroomScene') as BedroomScene | null;
+        bedroom?.applyPreset(presetId);
+      } else {
+        mgr.start('BedroomScene');
+      }
     }
   }
 
@@ -1155,7 +1191,7 @@ export class GiraffeGameController implements GameCommandBridge {
   }
 }
 
-export class BedroomScene extends Phaser.Scene {
+export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   public readonly bridge: GiraffeGameController;
   public readonly sfx: SynthSfx;
 
@@ -1413,6 +1449,16 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   public create(): void {
+    const saved = loadSavedProgress();
+    this.levelNumber = saved.levelNumber;
+    this.upgrades = saved.upgrades;
+    this.consumables = saved.consumables;
+    this.tuning = this.bridge.getTuning();
+    if (this.tuning.roomPreset === 'dining_room') {
+      this.bridge.requestPresetSwitch('dining_room', this.levelNumber);
+      return;
+    }
+
     this.bridge.attachScene(this);
 
     this.bgGraphics = this.add.graphics().setDepth(DEPTH_BG + 1);
@@ -1996,12 +2042,17 @@ export class BedroomScene extends Phaser.Scene {
     }
 
     this.activeModifiers = createEmptyTurnModifiers();
+    const nextPreset = getLevelDefaultPreset(this.levelNumber);
     this.tuning = {
       ...this.tuning,
-      roomPreset: getLevelDefaultPreset(this.levelNumber),
+      roomPreset: nextPreset,
     };
     this.bridge.syncTuningFromScene(this.tuning);
     this.persistProgress();
+    if (nextPreset === 'dining_room') {
+      this.bridge.requestPresetSwitch('dining_room', this.levelNumber);
+      return;
+    }
     this.rebuildBattle(true);
     this.sfx.playPowerUp();
     this.spawnPowerUpFloatAndPuff(
@@ -2018,6 +2069,12 @@ export class BedroomScene extends Phaser.Scene {
   }
 
   public applyPreset(presetId: RoomPresetId): void {
+    if (presetId === 'dining_room') {
+      this.tuning = { ...this.tuning, roomPreset: presetId };
+      this.bridge.syncTuningFromScene(this.tuning);
+      this.bridge.requestPresetSwitch('dining_room');
+      return;
+    }
     this.tuning = { ...this.tuning, roomPreset: presetId };
     this.bridge.syncTuningFromScene(this.tuning);
     this.rebuildBattle(true);
@@ -13442,6 +13499,7 @@ export function createGameController(parentEl: HTMLElement): {
 } {
   const bridge = new GiraffeGameController();
   const scene = new BedroomScene(bridge);
+  const diningScene = new DiningRoomScene(bridge);
 
   const game = new Phaser.Game({
     type: Phaser.AUTO,
@@ -13456,8 +13514,9 @@ export function createGameController(parentEl: HTMLElement): {
       width: WORLD_WIDTH,
       height: WORLD_HEIGHT,
     },
-    scene: [scene],
+    scene: [scene, diningScene],
   });
 
+  bridge.setGame(game);
   return { game, bridge, scene };
 }

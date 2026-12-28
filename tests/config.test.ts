@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_MUSIC_ATTRIBUTIONS,
+  getMusicTrackForTheme,
+} from '../src/audio/musicPlayer.ts';
+import { getCutsceneForRoomTheme, LEVEL_CUTSCENES } from '../src/config/cutscenes.ts';
+import {
   createDefaultTuningConfig,
   FLOOR_Y,
   getRoomPreset,
@@ -428,6 +433,33 @@ describe('config defaults & Zod schema validation', () => {
             ).toBe(false);
           }
         }
+      }
+    });
+
+    it('defines valid comic-strip cutscenes for all 4 room themes', () => {
+      for (const theme of ['bedroom', 'kitchen', 'family_room', 'dining_room'] as const) {
+        const cs = getCutsceneForRoomTheme(theme);
+        expect(cs).toBe(LEVEL_CUTSCENES[theme]);
+        expect(cs.panels.length).toBe(cs.panelCount);
+        expect(cs.imageUrl).toMatch(/^\/assets\/cutscenes\/cutscene_level[1-4]\.jpg$/);
+        for (const p of cs.panels) {
+          expect(p.bubbles.length).toBeGreaterThan(0);
+        }
+      }
+    });
+
+    it('maps all 4 Incompetech music tracks with complete Kevin MacLeod CC-BY 4.0 attributions', () => {
+      expect(getMusicTrackForTheme('bedroom').title).toBe("Sergio's Magic Dustbin");
+      expect(getMusicTrackForTheme('kitchen').title).toBe('Goblin Tinker Soldier Spy');
+      expect(getMusicTrackForTheme('family_room').title).toBe('DarxieLand');
+      expect(getMusicTrackForTheme('dining_room').title).toBe('Farting Around');
+
+      expect(ALL_MUSIC_ATTRIBUTIONS).toHaveLength(4);
+      for (const track of ALL_MUSIC_ATTRIBUTIONS) {
+        expect(track.artist).toBe('Kevin MacLeod');
+        expect(track.source).toBe('incompetech.com');
+        expect(track.license).toContain('Creative Commons: By Attribution 4.0');
+        expect(track.url).toMatch(/^\/assets\/music\/.+\.mp3$/);
       }
     });
   });

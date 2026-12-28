@@ -14,6 +14,7 @@ import {
   applyFanAcceleration,
   applyPersistentUpgrade,
   buildBlindRandomAim,
+  buildDiningYoloAim,
   buildYoloPlan,
   canPropDamageMinion,
   canSelectLivLiv,
@@ -56,14 +57,18 @@ import {
   isDiaperReady,
   isInsideOdieShakeZone,
   isLivLivUnlocked,
+  isShotBlockedByTableDuck,
   MAX_KITTEN_HOP_FRACTION,
   MIN_KITTEN_HOP_FRACTION,
   pickBlindTarget,
   pickBlowoutDirection,
   pickCameraLaunchFocusX,
   pickLitterBoxEffect,
+  pickMrsHassAttack,
+  pickMrsHassNextLane,
   pickRandomPowerUpDrop,
   resolveLivLivAttackMode,
+  shouldMrsHassDuck,
   shouldOogiBellyFlop,
   shouldShatterProp,
   shouldTriggerSuperStink,
@@ -1281,15 +1286,18 @@ describe('game rules', () => {
       expect(getLevelRoomTheme(1)).toBe('bedroom');
       expect(getLevelRoomTheme(2)).toBe('kitchen');
       expect(getLevelRoomTheme(3)).toBe('family_room');
-      expect(getLevelRoomTheme(4)).toBe('bedroom');
-      expect(getLevelRoomTheme(5)).toBe('kitchen');
-      expect(getLevelRoomTheme(6)).toBe('family_room');
+      expect(getLevelRoomTheme(4)).toBe('dining_room');
+      expect(getLevelRoomTheme(5)).toBe('bedroom');
+      expect(getLevelRoomTheme(6)).toBe('kitchen');
+      expect(getLevelRoomTheme(7)).toBe('family_room');
+      expect(getLevelRoomTheme(8)).toBe('dining_room');
       expect(getLevelRoomTheme(0)).toBe('bedroom');
 
       expect(getLevelDefaultPreset(1)).toBe('classic_bedroom');
       expect(getLevelDefaultPreset(2)).toBe('kitchen');
       expect(getLevelDefaultPreset(3)).toBe('family_room');
-      expect(getLevelDefaultPreset(4)).toBe('classic_bedroom');
+      expect(getLevelDefaultPreset(4)).toBe('dining_room');
+      expect(getLevelDefaultPreset(5)).toBe('classic_bedroom');
     });
 
     it('unlocks Liv Liv on Level 2+ OR whenever the kitchen preset is selected', () => {
@@ -1547,6 +1555,69 @@ describe('game rules', () => {
       expect(resolveLivLivAttackMode(true, true)).toBe('blowout');
       expect(resolveLivLivAttackMode(true, false)).toBe('diaper_bomb');
       expect(resolveLivLivAttackMode(false, false)).toBe('diaper_bomb');
+    });
+  });
+
+  describe('Level 4 Dining Room & Mrs. Hass boss rules', () => {
+    it('always strafes Mrs. Hass to a different lane than her current lane', () => {
+      for (const startLane of [-340, 0, 340]) {
+        for (const r of [0, 0.49, 0.51, 0.99]) {
+          const next = pickMrsHassNextLane(startLane, () => r);
+          expect(next).not.toBe(startLane);
+        }
+      }
+    });
+
+    it('only allows Mrs. Hass to duck behind the dining table when behind center lane', () => {
+      expect(shouldMrsHassDuck(-340, 1.0, () => 0)).toBe(false);
+      expect(shouldMrsHassDuck(340, 1.0, () => 0)).toBe(false);
+      expect(shouldMrsHassDuck(0, 0.5, () => 0.1)).toBe(true);
+      expect(shouldMrsHassDuck(0, 0.5, () => 0.9)).toBe(false);
+    });
+
+    it('blocks low shots when Mrs. Hass ducks behind the table, while letting high lobs and Blowout hit', () => {
+      expect(isShotBlockedByTableDuck(true, 110, 142, false)).toBe(true);
+      expect(isShotBlockedByTableDuck(true, 210, 142, false)).toBe(false);
+      expect(isShotBlockedByTableDuck(true, 90, 142, true)).toBe(false);
+      expect(isShotBlockedByTableDuck(false, 90, 142, false)).toBe(false);
+    });
+
+    it('avoids repeating smoke_screen while smoke is already active and rotates attacks', () => {
+      for (const r of [0, 0.33, 0.66, 0.99]) {
+        const atk = pickMrsHassAttack(2, null, () => r);
+        expect(atk).not.toBe('smoke_screen');
+      }
+      const nextAfterBurp = pickMrsHassAttack(0, 'cat_food_burp', () => 0);
+      expect(nextAfterBurp).not.toBe('cat_food_burp');
+    });
+
+    it('randomizes Dining Room YOLO aim widely and never cheats by peeking at Mrs. Hass during Smoke Screen', () => {
+      // During Smoke Screen, output depends ONLY on RNG and is identical regardless of Mrs. Hass's true lane
+      const seqA = [0.15, 0.72];
+      let idxA = 0;
+      const blindLeft = buildDiningYoloAim(2, -340, () => seqA[idxA++] ?? 0.5);
+
+      const seqB = [0.15, 0.72];
+      let idxB = 0;
+      const blindRight = buildDiningYoloAim(2, 340, () => seqB[idxB++] ?? 0.5);
+
+      expect(blindLeft).toEqual(blindRight);
+      expect(blindLeft.aimX).toBeGreaterThanOrEqual(-440);
+      expect(blindLeft.aimX).toBeLessThanOrEqual(440);
+      expect(blindLeft.aimZ).toBeGreaterThanOrEqual(440);
+      expect(blindLeft.aimZ).toBeLessThanOrEqual(960);
+
+      // Even when clear, YOLO spreads widely across X and Z instead of always locking exact boss position
+      const rng = createSeededRng(42);
+      const xs: number[] = [];
+      const zs: number[] = [];
+      for (let i = 0; i < 30; i += 1) {
+        const res = buildDiningYoloAim(0, 0, rng);
+        xs.push(res.aimX);
+        zs.push(res.aimZ);
+      }
+      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(450);
+      expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(300);
     });
   });
 });

@@ -1,3 +1,4 @@
+import { assetUrl } from '../config/assetUrl.ts';
 import type { GameSnapshot, RoomTheme } from '../types/game.ts';
 import {
   advanceLevel1InteractiveState,
@@ -807,7 +808,7 @@ export class TutorialOverlay {
       if (beat === 0) {
         this.calloutVisual.append(
           this.buildSpriteBadgeVisual(
-            '/assets/sprites/livliv_idle_thumb.png',
+            assetUrl('assets/sprites/livliv_idle_thumb.png'),
             '🍼 0/2 → 2/2',
             'green',
           ),
@@ -827,8 +828,8 @@ export class TutorialOverlay {
       } else {
         this.calloutVisual.append(
           this.buildDoubleSpriteVisual(
-            '/assets/sprites/livliv_diaper_pull.png',
-            '/assets/sprites/diaper_projectile.png',
+            assetUrl('assets/sprites/livliv_diaper_pull.png'),
+            assetUrl('assets/sprites/diaper_projectile.png'),
             '💨 Pick 3 · Big Boom!',
             'green',
           ),
@@ -850,7 +851,7 @@ export class TutorialOverlay {
       if (beat === 0) {
         this.calloutVisual.append(
           this.buildSpriteBadgeVisual(
-            '/assets/sprites/livliv_blowout.png',
+            assetUrl('assets/sprites/livliv_blowout.png'),
             '💥 5 Turns · ━━▶ 5×',
             'orange',
           ),
@@ -870,8 +871,8 @@ export class TutorialOverlay {
       } else {
         this.calloutVisual.append(
           this.buildDoubleSpriteVisual(
-            '/assets/sprites/livliv_blowout.png',
-            '/assets/sprites/diaper_projectile.png',
+            assetUrl('assets/sprites/livliv_blowout.png'),
+            assetUrl('assets/sprites/diaper_projectile.png'),
             '⚡ Auto-Fires 1st!',
             'orange',
           ),

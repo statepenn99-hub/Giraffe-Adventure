@@ -1,3 +1,5 @@
+import { assetUrl } from '../config/assetUrl.ts';
+
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -32,7 +34,7 @@ export class SplashOverlay {
 
     const artWrap = createEl('div', 'splash-art-wrap');
     const coverImg = createEl('img', 'splash-cover-img');
-    coverImg.src = '/assets/splash-cover.jpg';
+    coverImg.src = assetUrl('assets/splash-cover.jpg');
     coverImg.alt = "Giraffe's Big Adventure — Giraffe, Stinky, Pinky, and Liv Liv";
     coverImg.draggable = false;
     artWrap.append(coverImg);

@@ -1,4 +1,5 @@
 import { ALL_MUSIC_ATTRIBUTIONS } from '../audio/musicPlayer.ts';
+import { assetUrl } from '../config/assetUrl.ts';
 
 export const GAME_CREDITS_INFO = {
   title: "Giraffe's Big Adventure",
@@ -138,10 +139,10 @@ export class CreditsOverlay {
     const finaleArt = createEl('div', 'credits-finale-art');
     finaleArt.setAttribute('aria-hidden', 'true');
     const giraffeImg = createEl('img', 'credits-finale-sprite');
-    giraffeImg.src = '/assets/sprites/giraffe.png';
+    giraffeImg.src = assetUrl('assets/sprites/giraffe.png');
     giraffeImg.alt = '';
     const ceciliaImg = createEl('img', 'credits-finale-sprite is-cecilia');
-    ceciliaImg.src = '/assets/sprites/cecilia_cheer.png';
+    ceciliaImg.src = assetUrl('assets/sprites/cecilia_cheer.png');
     ceciliaImg.alt = '';
     finaleArt.append(giraffeImg, ceciliaImg);
 

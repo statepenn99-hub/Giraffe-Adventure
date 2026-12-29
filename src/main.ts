@@ -2,8 +2,9 @@ import './styles/app.css';
 import './styles/tutorial.css';
 import { MusicPlayer } from './audio/musicPlayer.ts';
 import { validateAllPresets } from './config/defaults.ts';
+import { isSandboxEnabled } from './config/sandboxMode.ts';
 import { createGameController } from './game/BedroomScene.ts';
-import { SandboxPanel } from './sandbox/SandboxPanel.ts';
+import type { SandboxPanel } from './sandbox/SandboxPanel.ts';
 import { CreditsOverlay } from './ui/CreditsOverlay.ts';
 import { CutsceneOverlay } from './ui/CutsceneOverlay.ts';
 import { HudController } from './ui/HudController.ts';
@@ -117,32 +118,45 @@ function boot(): void {
   credits = new CreditsOverlay(document.body);
   tutorial = new TutorialOverlay(document.body);
   const inventory = new InventoryPanel(inventoryRoot, bridge);
-  const sandbox = new SandboxPanel(
-    sandboxRoot,
-    bridge,
-    () => {
-      openCutsceneForTheme(bridge.getSnapshot().roomTheme);
-    },
-    (muted: boolean) => {
-      music.setMuted(muted);
-    },
-    () => {
-      openSplashScreen(false);
-    },
-    () => {
-      openCreditsScreen();
-    },
-    () => {
-      return tutorial.replayForTheme(
-        bridge.getSnapshot().roomTheme,
-        bridge.getSnapshot(),
+
+  const sandboxEnabled = isSandboxEnabled(window.location.search);
+  sandboxRoot.hidden = !sandboxEnabled;
+  let sandbox: SandboxPanel | null = null;
+  let disposed = false;
+
+  if (sandboxEnabled) {
+    void import('./sandbox/SandboxPanel.ts').then(({ SandboxPanel }) => {
+      if (disposed) {
+        return;
+      }
+      sandbox = new SandboxPanel(
+        sandboxRoot,
+        bridge,
+        () => {
+          openCutsceneForTheme(bridge.getSnapshot().roomTheme);
+        },
+        (muted: boolean) => {
+          music.setMuted(muted);
+        },
+        () => {
+          openSplashScreen(false);
+        },
+        () => {
+          openCreditsScreen();
+        },
+        () => {
+          return tutorial.replayForTheme(
+            bridge.getSnapshot().roomTheme,
+            bridge.getSnapshot(),
+          );
+        },
+        () => {
+          tutorial.resetAll();
+          syncTutorial();
+        },
       );
-    },
-    () => {
-      tutorial.resetAll();
-      syncTutorial();
-    },
-  );
+    });
+  }
 
   // Show the comic-book Opening Splash Screen first on game boot!
   openSplashScreen(false);
@@ -169,6 +183,7 @@ function boot(): void {
 
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
+      disposed = true;
       unsubCutscene();
       music.destroy();
       tutorial.destroy();
@@ -177,7 +192,7 @@ function boot(): void {
       cutscene.destroy();
       hud.destroy();
       inventory.destroy();
-      sandbox.destroy();
+      sandbox?.destroy();
       game.destroy(true);
     });
   }

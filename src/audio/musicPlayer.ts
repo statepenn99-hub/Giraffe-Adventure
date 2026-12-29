@@ -1,3 +1,4 @@
+import { assetUrl } from '../config/assetUrl.ts';
 import type { RoomTheme } from '../types/game.ts';
 
 export interface LevelMusicTrack {
@@ -20,7 +21,7 @@ export const LEVEL_MUSIC_TRACKS: Record<RoomTheme, LevelMusicTrack> = {
     source: 'incompetech.com',
     license: 'Creative Commons: By Attribution 4.0 License',
     licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
-    url: '/assets/music/sergios-magic-dustbin.mp3',
+    url: assetUrl('assets/music/sergios-magic-dustbin.mp3'),
   },
   kitchen: {
     theme: 'kitchen',
@@ -30,7 +31,7 @@ export const LEVEL_MUSIC_TRACKS: Record<RoomTheme, LevelMusicTrack> = {
     source: 'incompetech.com',
     license: 'Creative Commons: By Attribution 4.0 License',
     licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
-    url: '/assets/music/goblin-tinker-soldier-spy.mp3',
+    url: assetUrl('assets/music/goblin-tinker-soldier-spy.mp3'),
   },
   family_room: {
     theme: 'family_room',
@@ -40,7 +41,7 @@ export const LEVEL_MUSIC_TRACKS: Record<RoomTheme, LevelMusicTrack> = {
     source: 'incompetech.com',
     license: 'Creative Commons: By Attribution 4.0 License',
     licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
-    url: '/assets/music/darxieland.mp3',
+    url: assetUrl('assets/music/darxieland.mp3'),
   },
   dining_room: {
     theme: 'dining_room',
@@ -50,7 +51,7 @@ export const LEVEL_MUSIC_TRACKS: Record<RoomTheme, LevelMusicTrack> = {
     source: 'incompetech.com',
     license: 'Creative Commons: By Attribution 4.0 License',
     licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
-    url: '/assets/music/farting-around.mp3',
+    url: assetUrl('assets/music/farting-around.mp3'),
   },
 };
 

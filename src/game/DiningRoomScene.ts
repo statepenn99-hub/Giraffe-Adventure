@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { SynthSfx } from '../audio/synthSfx.ts';
+import { assetUrl } from '../config/assetUrl.ts';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/defaults.ts';
 import {
   CONSUMABLE_BY_ID,
@@ -345,46 +346,50 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   public preload(): void {
     this.sfx.preloadCustomClips();
 
-    this.load.image('bg_dining_room', '/assets/bg-dining-room.jpg');
-    this.load.image('dining_table', '/assets/sprites/dining_table.png');
-    this.load.image('dining_chair_wood', '/assets/sprites/dining_chair_wood.png');
-    this.load.image('dining_chair_black', '/assets/sprites/dining_chair_black.png');
+    const loadImage = (key: string, path: string): void => {
+      this.load.image(key, assetUrl(path));
+    };
 
-    this.load.image('prop_dining_cup', '/assets/sprites/prop_dining_cup.png');
-    this.load.image('prop_dining_tray', '/assets/sprites/prop_dining_tray.png');
-    this.load.image('prop_dining_gingerbread', '/assets/sprites/prop_dining_gingerbread.png');
-    this.load.image('prop_dining_lamp', '/assets/sprites/prop_dining_lamp.png');
-    this.load.image('mrs_hass_bra_proj', '/assets/sprites/mrs_hass_bra_proj.png');
-    this.load.image('mrs_hass_litter_clump', '/assets/sprites/mrs_hass_litter_clump.png');
-    this.load.image('vfx_burp_cloud', '/assets/sprites/vfx_burp_cloud.png');
-    this.load.image('vfx_smoke_cloud', '/assets/sprites/vfx_smoke_cloud.png');
-    this.load.image('diaper_projectile', '/assets/sprites/diaper_projectile.png');
+    loadImage('bg_dining_room', 'assets/bg-dining-room.jpg');
+    loadImage('dining_table', 'assets/sprites/dining_table.png');
+    loadImage('dining_chair_wood', 'assets/sprites/dining_chair_wood.png');
+    loadImage('dining_chair_black', 'assets/sprites/dining_chair_black.png');
 
-    this.load.image('mrs_hass_idle', '/assets/sprites/mrs_hass_idle.png');
-    this.load.image('mrs_hass_eat', '/assets/sprites/mrs_hass_eat.png');
-    this.load.image('mrs_hass_duck', '/assets/sprites/mrs_hass_duck.png');
-    this.load.image('mrs_hass_burp', '/assets/sprites/mrs_hass_burp.png');
-    this.load.image('mrs_hass_bra', '/assets/sprites/mrs_hass_bra.png');
-    this.load.image('mrs_hass_smoke_toss', '/assets/sprites/mrs_hass_smoke_toss.png');
+    loadImage('prop_dining_cup', 'assets/sprites/prop_dining_cup.png');
+    loadImage('prop_dining_tray', 'assets/sprites/prop_dining_tray.png');
+    loadImage('prop_dining_gingerbread', 'assets/sprites/prop_dining_gingerbread.png');
+    loadImage('prop_dining_lamp', 'assets/sprites/prop_dining_lamp.png');
+    loadImage('mrs_hass_bra_proj', 'assets/sprites/mrs_hass_bra_proj.png');
+    loadImage('mrs_hass_litter_clump', 'assets/sprites/mrs_hass_litter_clump.png');
+    loadImage('vfx_burp_cloud', 'assets/sprites/vfx_burp_cloud.png');
+    loadImage('vfx_smoke_cloud', 'assets/sprites/vfx_smoke_cloud.png');
+    loadImage('diaper_projectile', 'assets/sprites/diaper_projectile.png');
 
-    this.load.image('cecilia_stool', '/assets/sprites/cecilia_stool.png');
-    this.load.image('cecilia_cheer', '/assets/sprites/cecilia_cheer.png');
+    loadImage('mrs_hass_idle', 'assets/sprites/mrs_hass_idle.png');
+    loadImage('mrs_hass_eat', 'assets/sprites/mrs_hass_eat.png');
+    loadImage('mrs_hass_duck', 'assets/sprites/mrs_hass_duck.png');
+    loadImage('mrs_hass_burp', 'assets/sprites/mrs_hass_burp.png');
+    loadImage('mrs_hass_bra', 'assets/sprites/mrs_hass_bra.png');
+    loadImage('mrs_hass_smoke_toss', 'assets/sprites/mrs_hass_smoke_toss.png');
 
-    this.load.image('giraffe_back', '/assets/sprites/giraffe_back.png');
-    this.load.image('giraffe_back_kick', '/assets/sprites/giraffe_back_kick.png');
-    this.load.image('giraffe_back_hammer', '/assets/sprites/giraffe_back_hammer.png');
-    this.load.image('giraffe_back_scratch', '/assets/sprites/giraffe_back_scratch.png');
+    loadImage('cecilia_stool', 'assets/sprites/cecilia_stool.png');
+    loadImage('cecilia_cheer', 'assets/sprites/cecilia_cheer.png');
 
-    this.load.image('stinky_back', '/assets/sprites/stinky_back.png');
-    this.load.image('stinky_back_fly', '/assets/sprites/stinky_back_fly.png');
+    loadImage('giraffe_back', 'assets/sprites/giraffe_back.png');
+    loadImage('giraffe_back_kick', 'assets/sprites/giraffe_back_kick.png');
+    loadImage('giraffe_back_hammer', 'assets/sprites/giraffe_back_hammer.png');
+    loadImage('giraffe_back_scratch', 'assets/sprites/giraffe_back_scratch.png');
 
-    this.load.image('pinky_back', '/assets/sprites/pinky_back.png');
-    this.load.image('pinky_back_ball', '/assets/sprites/pinky_back_ball.png');
+    loadImage('stinky_back', 'assets/sprites/stinky_back.png');
+    loadImage('stinky_back_fly', 'assets/sprites/stinky_back_fly.png');
 
-    this.load.image('livliv_back', '/assets/sprites/livliv_back.png');
-    this.load.image('livliv_back_pull', '/assets/sprites/livliv_back_pull.png');
-    this.load.image('livliv_back_throw', '/assets/sprites/livliv_back_throw.png');
-    this.load.image('livliv_back_blowout', '/assets/sprites/livliv_back_blowout.png');
+    loadImage('pinky_back', 'assets/sprites/pinky_back.png');
+    loadImage('pinky_back_ball', 'assets/sprites/pinky_back_ball.png');
+
+    loadImage('livliv_back', 'assets/sprites/livliv_back.png');
+    loadImage('livliv_back_pull', 'assets/sprites/livliv_back_pull.png');
+    loadImage('livliv_back_throw', 'assets/sprites/livliv_back_throw.png');
+    loadImage('livliv_back_blowout', 'assets/sprites/livliv_back_blowout.png');
   }
 
   public create(data?: { levelNumber?: number }): void {

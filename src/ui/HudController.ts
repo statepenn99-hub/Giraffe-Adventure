@@ -71,6 +71,12 @@ export class HudController {
   private readonly pickCards: Partial<Record<CompanionId, PickSquareRefs>>;
   private readonly pickRepeatChip: HTMLDivElement;
   private readonly pickYoloChip: HTMLDivElement;
+  private readonly pickAimBtn: HTMLButtonElement;
+
+  // Steps 2 & 3: Compact Bottom-Right Touch Action Bar during Aiming
+  private readonly aimActionsBar: HTMLDivElement;
+  private readonly aimBackBtn: HTMLButtonElement;
+  private readonly aimNextBtn: HTMLButtonElement;
 
   // Step 4: Centered 3-Card Launch Timing Overlay (ONLY the 3 options!)
   private readonly timingCenterCard: HTMLElement;
@@ -184,8 +190,47 @@ export class HudController {
       'Random YOLO launch',
     );
 
-    pickFooter.append(this.pickRepeatChip, this.pickYoloChip);
+    this.pickAimBtn = createEl('button', 'stage-pick-aim-btn', '🎯 Aim! ▶');
+    this.pickAimBtn.type = 'button';
+    this.pickAimBtn.disabled = true;
+    this.pickAimBtn.setAttribute('aria-label', 'Aim selected toys');
+    this.pickAimBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.pickAimBtn.blur();
+      if (this.latestSnapshot.launchQueue.length > 0) {
+        this.bridge.nextPlanningStep();
+      }
+    });
+
+    pickFooter.append(this.pickRepeatChip, this.pickYoloChip, this.pickAimBtn);
     this.pickCenterCard.append(pickHeader, pickCardsRow, pickFooter);
+
+    // =========================================================================
+    // 1b. STEPS 2 & 3 — UNOBTRUSIVE BOTTOM-RIGHT TOUCH AIM CONTROLS
+    // =========================================================================
+    this.aimActionsBar = createEl('div', 'stage-aim-actions');
+    this.aimActionsBar.setAttribute('aria-label', 'Aim confirmation controls');
+    this.aimActionsBar.hidden = true;
+
+    this.aimBackBtn = createEl('button', 'stage-aim-back-btn', '↩ Back');
+    this.aimBackBtn.type = 'button';
+    this.aimBackBtn.setAttribute('aria-label', 'Go back one step');
+    this.aimBackBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.aimBackBtn.blur();
+      this.bridge.prevPlanningStep();
+    });
+
+    this.aimNextBtn = createEl('button', 'stage-aim-next-btn', '🚀 Launch!');
+    this.aimNextBtn.type = 'button';
+    this.aimNextBtn.setAttribute('aria-label', 'Lock in aim');
+    this.aimNextBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.aimNextBtn.blur();
+      this.bridge.nextPlanningStep();
+    });
+
+    this.aimActionsBar.append(this.aimBackBtn, this.aimNextBtn);
 
     // =========================================================================
     // 2. STEP 4 — CENTERED 3-CARD LAUNCH TIMING (ONLY THE 3 OPTIONS!)
@@ -233,11 +278,9 @@ export class HudController {
     this.manualToyLabel = createEl('span', '', '🐷 Pinky Ready');
     this.manualPill.append(
       this.manualToyLabel,
-      createEl('span', '', '· Press'),
+      createEl('span', '', '· Tap or Press'),
       createKbd('Space'),
-      createEl('span', '', '/'),
-      createKbd('Return'),
-      createEl('span', '', '(or click) to Launch! 🚀'),
+      createEl('span', '', 'to Launch! 🚀'),
     );
     this.bindClickable(
       this.manualPill,
@@ -442,6 +485,7 @@ export class HudController {
 
     this.stageOverlayRoot.append(
       this.pickCenterCard,
+      this.aimActionsBar,
       this.timingCenterCard,
       this.manualPill,
       this.stinkPill,
@@ -643,11 +687,13 @@ export class HudController {
     const isSetup = snapshot.phase === 'player_setup';
     const step = snapshot.planningStep;
 
-    // Steps 2 & 3 (aim_toy_1 / aim_toy_2) have ZERO overlay UI!
     const showPickCenter = isSetup && step === 'pick_toys';
+    const showAimActions =
+      isSetup && (step === 'aim_toy_1' || step === 'aim_toy_2');
     const showTimingCenter = isSetup && step === 'launch_timing';
 
     this.pickCenterCard.hidden = !showPickCenter;
+    this.aimActionsBar.hidden = !showAimActions;
     this.timingCenterCard.hidden = !showTimingCenter;
 
     const isThirdPerson = Boolean(snapshot.isThirdPerson);
@@ -672,6 +718,25 @@ export class HudController {
         'aria-disabled',
         String(!snapshot.canRepeatLastTurn),
       );
+
+      const hasSelection = snapshot.launchQueue.length > 0;
+      this.pickAimBtn.disabled = !hasSelection;
+      this.pickAimBtn.classList.toggle('is-ready', hasSelection);
+      return;
+    }
+
+    if (showAimActions) {
+      const twoToys = snapshot.launchQueue.length >= 2;
+      if (twoToys && step === 'aim_toy_1') {
+        this.aimNextBtn.textContent = '🎯 Next Toy ▶';
+        this.aimNextBtn.setAttribute('aria-label', 'Lock in aim and aim second toy');
+      } else if (twoToys) {
+        this.aimNextBtn.textContent = '🎯 Pick Launch ▶';
+        this.aimNextBtn.setAttribute('aria-label', 'Lock in aim and choose launch speed');
+      } else {
+        this.aimNextBtn.textContent = '🚀 Launch!';
+        this.aimNextBtn.setAttribute('aria-label', 'Launch selected toy now');
+      }
       return;
     }
 

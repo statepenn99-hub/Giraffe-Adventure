@@ -424,12 +424,18 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     });
   }
 
+  private canDragAim(): boolean {
+    return (
+      (this.phase === 'player_setup' &&
+        (this.planningStep === 'aim_toy_1' ||
+          this.planningStep === 'aim_toy_2')) ||
+      (this.phase === 'player_launching' && this.waitingManualSecondLaunch)
+    );
+  }
+
   private setupPointerInput(): void {
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      if (
-        this.phase !== 'player_setup' ||
-        (this.planningStep !== 'aim_toy_1' && this.planningStep !== 'aim_toy_2')
-      ) {
+      if (!this.canDragAim()) {
         return;
       }
       this.isDraggingAim = true;
@@ -439,7 +445,7 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      if (!this.isDraggingAim || !pointer.isDown) {
+      if (!this.isDraggingAim || !pointer.isDown || !this.canDragAim()) {
         return;
       }
       const dx = pointer.x - this.dragLastX;
@@ -467,9 +473,14 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
       this.isDraggingAim = false;
       this.dragMoved = false;
 
-      if (wasTap) {
+      if (wasTap && this.canDragAim()) {
         this.handleAimTap(pointer.x, pointer.y);
       }
+    });
+
+    this.input.on('pointerupoutside', () => {
+      this.isDraggingAim = false;
+      this.dragMoved = false;
     });
   }
 

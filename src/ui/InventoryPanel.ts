@@ -146,12 +146,21 @@ export class InventoryPanel {
 
     const drawerHeader = createEl('div', 'inventory-drawer-header');
     const drawerTitle = createEl('h2', 'inventory-drawer-title', '🎒 Backpack');
+    const headerControls = createEl('div', 'inventory-header-controls');
     const keyHint = createEl('span', 'inventory-key-hint');
     const bKbd = createEl('kbd', 'hud-kbd', 'B');
     const closeText = createEl('span', '', 'or');
     const escKbd = createEl('kbd', 'hud-kbd', 'ESC');
     keyHint.append(bKbd, closeText, escKbd);
-    drawerHeader.append(drawerTitle, keyHint);
+    const closeBtn = createEl('button', 'inventory-close-btn', '✕');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close backpack');
+    closeBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setExpanded(false);
+    });
+    headerControls.append(keyHint, closeBtn);
+    drawerHeader.append(drawerTitle, headerControls);
 
     // Section 1: Single-Use Power-Ups
     const consumableSection = createEl('div', 'inventory-section');

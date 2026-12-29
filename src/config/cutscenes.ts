@@ -1,3 +1,4 @@
+import { assetUrl } from './assetUrl.ts';
 import type { RoomTheme } from '../types/game.ts';
 
 export type BubbleTailDirection = 'bottom-left' | 'bottom-center' | 'bottom-right';
@@ -34,7 +35,7 @@ export const LEVEL_CUTSCENES: Record<RoomTheme, CutsceneDef> = {
     chapterLabel: 'Level 1',
     title: "Giraffe's Big Adventure",
     setting: "Cecilia's Bedroom",
-    imageUrl: '/assets/cutscenes/cutscene_level1.jpg',
+    imageUrl: assetUrl('assets/cutscenes/cutscene_level1.jpg'),
     panelCount: 2,
     panels: [
       {
@@ -82,7 +83,7 @@ export const LEVEL_CUTSCENES: Record<RoomTheme, CutsceneDef> = {
     chapterLabel: 'Level 2',
     title: 'Down to the Kitchen!',
     setting: 'Climbing down the stairs to the kitchen',
-    imageUrl: '/assets/cutscenes/cutscene_level2.jpg',
+    imageUrl: assetUrl('assets/cutscenes/cutscene_level2.jpg'),
     panelCount: 3,
     panels: [
       {
@@ -152,7 +153,7 @@ export const LEVEL_CUTSCENES: Record<RoomTheme, CutsceneDef> = {
     chapterLabel: 'Level 3',
     title: 'The Squishy Nightmare!',
     setting: 'Family Room',
-    imageUrl: '/assets/cutscenes/cutscene_level3.jpg',
+    imageUrl: assetUrl('assets/cutscenes/cutscene_level3.jpg'),
     panelCount: 3,
     panels: [
       {
@@ -204,7 +205,7 @@ export const LEVEL_CUTSCENES: Record<RoomTheme, CutsceneDef> = {
     chapterLabel: 'Final Level',
     title: 'Showdown with Mrs. Hass!',
     setting: 'Dining Room',
-    imageUrl: '/assets/cutscenes/cutscene_level4.jpg',
+    imageUrl: assetUrl('assets/cutscenes/cutscene_level4.jpg'),
     panelCount: 3,
     panels: [
       {

@@ -3,7 +3,9 @@ import {
   ALL_MUSIC_ATTRIBUTIONS,
   getMusicTrackForTheme,
 } from '../src/audio/musicPlayer.ts';
+import { assetUrl } from '../src/config/assetUrl.ts';
 import { getCutsceneForRoomTheme, LEVEL_CUTSCENES } from '../src/config/cutscenes.ts';
+import { isSandboxEnabled } from '../src/config/sandboxMode.ts';
 import { GAME_CREDITS_INFO } from '../src/ui/CreditsOverlay.ts';
 import {
   createDefaultTuningConfig,
@@ -442,7 +444,7 @@ describe('config defaults & Zod schema validation', () => {
         const cs = getCutsceneForRoomTheme(theme);
         expect(cs).toBe(LEVEL_CUTSCENES[theme]);
         expect(cs.panels.length).toBe(cs.panelCount);
-        expect(cs.imageUrl).toMatch(/^\/assets\/cutscenes\/cutscene_level[1-4]\.jpg$/);
+        expect(cs.imageUrl).toMatch(/^(\.?\/)assets\/cutscenes\/cutscene_level[1-4]\.jpg$/);
         for (const p of cs.panels) {
           expect(p.bubbles.length).toBeGreaterThan(0);
         }
@@ -460,8 +462,30 @@ describe('config defaults & Zod schema validation', () => {
         expect(track.artist).toBe('Kevin MacLeod');
         expect(track.source).toBe('incompetech.com');
         expect(track.license).toContain('Creative Commons: By Attribution 4.0');
-        expect(track.url).toMatch(/^\/assets\/music\/.+\.mp3$/);
+        expect(track.url).toMatch(/^(\.?\/)assets\/music\/.+\.mp3$/);
       }
+    });
+
+    it('resolves assetUrl cleanly across relative, root, and subpath bases', () => {
+      expect(assetUrl('assets/sprites/giraffe.png', './')).toBe('./assets/sprites/giraffe.png');
+      expect(assetUrl('/assets/sprites/giraffe.png', './')).toBe('./assets/sprites/giraffe.png');
+      expect(assetUrl('assets/sprites/giraffe.png', '/')).toBe('/assets/sprites/giraffe.png');
+      expect(assetUrl('/assets/bg-bedroom.jpg', '/Giraffe-Adventure')).toBe(
+        '/Giraffe-Adventure/assets/bg-bedroom.jpg',
+      );
+      expect(assetUrl('assets/bg-bedroom.jpg', '/Giraffe-Adventure/')).toBe(
+        '/Giraffe-Adventure/assets/bg-bedroom.jpg',
+      );
+    });
+
+    it('gates sandbox mode behind explicit ?sandbox=1 or ?sandbox=true query flags', () => {
+      expect(isSandboxEnabled('')).toBe(false);
+      expect(isSandboxEnabled('?sandbox=0')).toBe(false);
+      expect(isSandboxEnabled('?sandbox=false')).toBe(false);
+      expect(isSandboxEnabled('?foo=bar')).toBe(false);
+      expect(isSandboxEnabled('?sandbox=1')).toBe(true);
+      expect(isSandboxEnabled('?sandbox=true')).toBe(true);
+      expect(isSandboxEnabled('?level=2&sandbox=TRUE')).toBe(true);
     });
 
     it('includes accurate credits and disclaimer copy for the Level 4 finale', () => {

@@ -1,4 +1,5 @@
 import { ALL_MUSIC_ATTRIBUTIONS } from '../audio/musicPlayer.ts';
+import { assetUrl } from '../config/assetUrl.ts';
 import { getHealthBarColor, stepDelayMode } from '../game/rules.ts';
 import type {
   CompanionId,
@@ -131,19 +132,19 @@ export class HudController {
     const stinkySquare = this.buildPickSquareCard(
       'stinky',
       '1',
-      '/assets/sprites/stinky.png',
+      assetUrl('assets/sprites/stinky.png'),
       'Stinky',
     );
     const pinkySquare = this.buildPickSquareCard(
       'pinky',
       '2',
-      '/assets/sprites/pinky.png',
+      assetUrl('assets/sprites/pinky.png'),
       'Pinky',
     );
     const livlivSquare = this.buildPickSquareCard(
       'livliv',
       '3',
-      '/assets/sprites/livliv.png',
+      assetUrl('assets/sprites/livliv.png'),
       'Liv Liv',
     );
     livlivSquare.card.hidden = true;
@@ -376,7 +377,7 @@ export class HudController {
     endHero.setAttribute('aria-hidden', 'true');
     this.endEmojiLeft = createEl('span', 'stage-end-emoji', '🎉');
     const endGiraffeSprite = createEl('img', 'stage-end-sprite');
-    endGiraffeSprite.src = '/assets/sprites/giraffe.png';
+    endGiraffeSprite.src = assetUrl('assets/sprites/giraffe.png');
     endGiraffeSprite.alt = '';
     endGiraffeSprite.setAttribute('aria-hidden', 'true');
     this.endEmojiRight = createEl('span', 'stage-end-emoji', '🏆');

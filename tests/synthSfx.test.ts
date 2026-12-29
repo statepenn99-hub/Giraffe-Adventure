@@ -4,6 +4,7 @@ import {
   CUSTOM_CLIP_URLS,
   SynthSfx,
 } from '../src/audio/synthSfx.ts';
+import { assetUrl } from '../src/config/assetUrl.ts';
 
 interface MockSourceNode {
   buffer: AudioBuffer | null;
@@ -172,12 +173,12 @@ describe('SynthSfx custom Dr. Claw clips', () => {
     sfx.preloadCustomClips();
 
     expect(fetchMock).toHaveBeenCalledTimes(6);
-    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/neutral_meow.m4a');
-    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/angry_meow.m4a');
-    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/odie-bark.m4a');
-    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/save-me-giraffe.m4a');
-    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/leave-liv-liv-alone.m4a');
-    expect(fetchMock).toHaveBeenCalledWith('/assets/sounds/yay-we-won.m4a');
+    expect(fetchMock).toHaveBeenCalledWith(assetUrl('assets/sounds/neutral_meow.m4a'));
+    expect(fetchMock).toHaveBeenCalledWith(assetUrl('assets/sounds/angry_meow.m4a'));
+    expect(fetchMock).toHaveBeenCalledWith(assetUrl('assets/sounds/odie-bark.m4a'));
+    expect(fetchMock).toHaveBeenCalledWith(assetUrl('assets/sounds/save-me-giraffe.m4a'));
+    expect(fetchMock).toHaveBeenCalledWith(assetUrl('assets/sounds/leave-liv-liv-alone.m4a'));
+    expect(fetchMock).toHaveBeenCalledWith(assetUrl('assets/sounds/yay-we-won.m4a'));
 
     sfx.playDrClawNeutralMeow();
     await vi.waitFor(() => {

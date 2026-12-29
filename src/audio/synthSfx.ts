@@ -1,3 +1,4 @@
+import { assetUrl } from '../config/assetUrl.ts';
 import type { CompanionId } from '../types/game.ts';
 
 type WebkitAudioWindow = Window & {
@@ -13,12 +14,12 @@ export type CustomClipId =
   | 'cecilia_yay_we_won';
 
 export const CUSTOM_CLIP_URLS: Record<CustomClipId, string> = {
-  dr_claw_neutral_meow: '/assets/sounds/neutral_meow.m4a',
-  dr_claw_angry_meow: '/assets/sounds/angry_meow.m4a',
-  odie_bark: '/assets/sounds/odie-bark.m4a',
-  cecilia_save_me: '/assets/sounds/save-me-giraffe.m4a',
-  cecilia_leave_livliv: '/assets/sounds/leave-liv-liv-alone.m4a',
-  cecilia_yay_we_won: '/assets/sounds/yay-we-won.m4a',
+  dr_claw_neutral_meow: assetUrl('assets/sounds/neutral_meow.m4a'),
+  dr_claw_angry_meow: assetUrl('assets/sounds/angry_meow.m4a'),
+  odie_bark: assetUrl('assets/sounds/odie-bark.m4a'),
+  cecilia_save_me: assetUrl('assets/sounds/save-me-giraffe.m4a'),
+  cecilia_leave_livliv: assetUrl('assets/sounds/leave-liv-liv-alone.m4a'),
+  cecilia_yay_we_won: assetUrl('assets/sounds/yay-we-won.m4a'),
 };
 
 const CUSTOM_CLIP_TARGET_PEAK = 0.45;

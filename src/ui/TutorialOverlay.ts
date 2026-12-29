@@ -421,6 +421,139 @@ function createTapFingerSvg(badgeText?: string): SVGSVGElement {
   return svg;
 }
 
+/** Touch-mode SVG: animated finger dragging UP & DOWN beside curving arc */
+function createDragUpDownArcSvg(): SVGSVGElement {
+  const svg = svgEl('svg', {
+    viewBox: '0 0 184 78',
+    width: 184,
+    height: 78,
+    class: 'tut-svg tut-svg--drag-arc',
+    'aria-hidden': 'true',
+  });
+
+  // Vertical swipe track on left
+  svg.append(
+    svgEl('path', {
+      d: 'M30 12 L30 66 M23 19 L30 12 L37 19 M23 59 L30 66 L37 59',
+      fill: 'none',
+      stroke: '#2563eb',
+      'stroke-width': 3.2,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+  );
+
+  // Gliding finger on vertical track
+  const fingerWrap = svgEl('g', { transform: 'translate(8, 12) scale(0.85)' });
+  fingerWrap.append(buildFingerGroup('tut-anim-drag-y'));
+  svg.append(fingerWrap);
+
+  // High arc vs Low arc preview
+  svg.append(
+    svgEl('path', {
+      d: 'M64 64 Q118 2 170 58',
+      fill: 'none',
+      stroke: '#2563eb',
+      'stroke-width': 4,
+      'stroke-dasharray': '6 6',
+      'stroke-linecap': 'round',
+      class: 'tut-anim-arc-high',
+    }),
+    svgEl('path', {
+      d: 'M64 64 Q118 36 170 58',
+      fill: 'none',
+      stroke: '#f59e0b',
+      'stroke-width': 3.5,
+      'stroke-dasharray': '5 5',
+      'stroke-linecap': 'round',
+      class: 'tut-anim-arc-low',
+    }),
+    svgEl('circle', {
+      cx: 64,
+      cy: 64,
+      r: 5.5,
+      fill: '#22c55e',
+      stroke: '#0f172a',
+      'stroke-width': 2.2,
+    }),
+    svgEl('circle', {
+      cx: 170,
+      cy: 58,
+      r: 6,
+      fill: '#fef08a',
+      stroke: '#dc2626',
+      'stroke-width': 2.5,
+    }),
+  );
+
+  return svg;
+}
+
+/** Touch-mode SVG: animated finger dragging LEFT & RIGHT beside stretching power bar */
+function createDragLeftRightPowerSvg(): SVGSVGElement {
+  const svg = svgEl('svg', {
+    viewBox: '0 0 184 78',
+    width: 184,
+    height: 78,
+    class: 'tut-svg tut-svg--drag-power',
+    'aria-hidden': 'true',
+  });
+
+  // Horizontal swipe track on left
+  svg.append(
+    svgEl('path', {
+      d: 'M12 52 L78 52 M19 45 L12 52 L19 59 M71 45 L78 52 L71 59',
+      fill: 'none',
+      stroke: '#f97316',
+      'stroke-width': 3.2,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+  );
+
+  // Gliding finger on horizontal track
+  const fingerWrap = svgEl('g', { transform: 'translate(26, 8) scale(0.85)' });
+  fingerWrap.append(buildFingerGroup('tut-anim-drag-x'));
+  svg.append(fingerWrap);
+
+  // Power bar track
+  svg.append(
+    svgEl('rect', {
+      x: 96,
+      y: 28,
+      width: 78,
+      height: 18,
+      rx: 9,
+      fill: '#e2e8f0',
+      stroke: '#0f172a',
+      'stroke-width': 2.8,
+    }),
+    svgEl('rect', {
+      x: 98,
+      y: 30,
+      width: 74,
+      height: 14,
+      rx: 7,
+      fill: '#f97316',
+      class: 'tut-anim-power-fill',
+    }),
+  );
+
+  return svg;
+}
+
+function detectInitialTouchDevice(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+  const touchPoints =
+    typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number'
+      ? navigator.maxTouchPoints > 0
+      : false;
+  return coarse || touchPoints;
+}
+
 type CalloutAnchorPlacement =
   | 'above-target'
   | 'below-target'
@@ -466,6 +599,7 @@ export class TutorialOverlay {
 
   private isCalloutShown = false;
   private renderedKey: string | null = null;
+  private touchMode: boolean;
   private latestSnapshot: GameSnapshot | null = null;
   private lastInventoryConsumables = 0;
 
@@ -481,6 +615,7 @@ export class TutorialOverlay {
     // Track completion per play session so retries never repeat a tutorial,
     // while a fresh page load always shows tutorials on first visit to each stage.
     this.completed = createEmptyCompletedTutorials();
+    this.touchMode = detectInitialTouchDevice();
     this.supportsPopover = false;
 
     // 1. Pulsing focus box around the exact highlighted element
@@ -536,6 +671,7 @@ export class TutorialOverlay {
 
     window.addEventListener('keydown', this.handleKeyDown, true);
     window.addEventListener('click', this.handleWindowClick, true);
+    window.addEventListener('pointerdown', this.handlePointerDetect, true);
     window.addEventListener('resize', this.handleViewportChange);
   }
 
@@ -693,7 +829,8 @@ export class TutorialOverlay {
 
   private renderLevel1Step(step: Level1TutorialStep, snapshot: GameSnapshot): void {
     const twoToys = snapshot.launchQueue.length >= 2;
-    const renderKey = `l1:${step}:${snapshot.planningStep}:${twoToys ? '2' : '1'}`;
+    const modeTag = this.touchMode ? 'touch' : 'kbd';
+    const renderKey = `l1:${modeTag}:${step}:${snapshot.planningStep}:${twoToys ? '2' : '1'}`;
     if (this.renderedKey === renderKey) {
       return;
     }
@@ -707,45 +844,88 @@ export class TutorialOverlay {
       this.spotlightSelector = '.stage-pick-cards';
       this.anchorSelector = '.stage-pick-center';
       this.calloutPlacement = 'above-target';
-      this.calloutVisual.append(createTapFingerSvg('1 / 2'));
+      this.calloutVisual.append(
+        createTapFingerSvg(this.touchMode ? 'TAP' : '1 / 2'),
+      );
       this.calloutTitle.textContent = 'Pick Your Toys!';
-      this.calloutSub.textContent = 'Tap Stinky or Pinky (or press 1 / 2)';
+      this.calloutSub.textContent = this.touchMode
+        ? 'Tap Stinky or Pinky to choose!'
+        : 'Tap Stinky or Pinky (or press 1 / 2)';
     } else if (step === 'press_space_to_aim') {
-      this.spotlightSelector = null;
-      this.anchorSelector = '.stage-pick-center';
-      this.calloutPlacement = 'below-target';
-      this.calloutVisual.append(createSpacebarPressSvg());
-      this.calloutTitle.textContent = 'Press SPACE to Aim!';
-      this.calloutSub.textContent = 'Or tap a 2nd toy first, then press SPACE';
+      if (this.touchMode) {
+        this.spotlightSelector = '.stage-pick-aim-btn';
+        this.anchorSelector = '.stage-pick-center';
+        this.calloutPlacement = 'below-target';
+        this.calloutVisual.append(createTapFingerSvg('Aim!'));
+        this.calloutTitle.textContent = 'Tap Aim! to Start!';
+        this.calloutSub.textContent = 'Or tap a 2nd toy first, then tap Aim!';
+      } else {
+        this.spotlightSelector = null;
+        this.anchorSelector = '.stage-pick-center';
+        this.calloutPlacement = 'below-target';
+        this.calloutVisual.append(createSpacebarPressSvg());
+        this.calloutTitle.textContent = 'Press SPACE to Aim!';
+        this.calloutSub.textContent = 'Or tap Aim! (add a 2nd toy first if you want)';
+      }
     } else if (step === 'aim_arc') {
       this.spotlightSelector = null;
       this.anchorSelector = null;
       this.calloutPlacement = 'top-center';
-      this.calloutVisual.append(createUpDownArcSvg());
-      this.calloutTitle.textContent = 'Press ↑ or ↓ for Arc!';
-      this.calloutSub.textContent = 'Watch the dotted line curve higher or lower (or drag up/down)';
+      if (this.touchMode) {
+        this.calloutVisual.append(createDragUpDownArcSvg());
+        this.calloutTitle.textContent = 'Drag Up or Down for Arc!';
+        this.calloutSub.textContent = 'Slide your finger up or down to curve the dotted line';
+      } else {
+        this.calloutVisual.append(createUpDownArcSvg());
+        this.calloutTitle.textContent = 'Press ↑ or ↓ for Arc!';
+        this.calloutSub.textContent = 'Watch the dotted line curve higher or lower (or drag up/down)';
+      }
     } else if (step === 'aim_power') {
       this.spotlightSelector = null;
       this.anchorSelector = null;
       this.calloutPlacement = 'top-center';
-      this.calloutVisual.append(createLeftRightPowerSvg());
-      this.calloutTitle.textContent = 'Press ← or → for Power!';
-      this.calloutSub.textContent = 'Watch the throw reach farther or closer (or drag left/right)';
-    } else if (step === 'aim_lock_in') {
-      this.spotlightSelector = null;
-      this.anchorSelector = null;
-      this.calloutPlacement = 'top-center';
-      this.calloutVisual.append(createSpacebarPressSvg());
-      const twoToys = snapshot.launchQueue.length >= 2;
-      if (twoToys && snapshot.planningStep === 'aim_toy_1') {
-        this.calloutTitle.textContent = 'Press SPACE for Toy 2!';
-        this.calloutSub.textContent = 'Tip: Press SHIFT anytime to switch targets';
-      } else if (twoToys) {
-        this.calloutTitle.textContent = 'Press SPACE to Lock In!';
-        this.calloutSub.textContent = 'Next, pick how fast to launch both toys!';
+      if (this.touchMode) {
+        this.calloutVisual.append(createDragLeftRightPowerSvg());
+        this.calloutTitle.textContent = 'Drag Left or Right for Power!';
+        this.calloutSub.textContent = 'Slide your finger left or right to reach farther or closer';
       } else {
-        this.calloutTitle.textContent = 'Press SPACE to Launch!';
-        this.calloutSub.textContent = 'Send your toy flying!';
+        this.calloutVisual.append(createLeftRightPowerSvg());
+        this.calloutTitle.textContent = 'Press ← or → for Power!';
+        this.calloutSub.textContent = 'Watch the throw reach farther or closer (or drag left/right)';
+      }
+    } else if (step === 'aim_lock_in') {
+      if (this.touchMode) {
+        this.spotlightSelector = '.stage-aim-next-btn';
+        this.anchorSelector = '.stage-aim-actions';
+        this.calloutPlacement = 'above-target';
+        this.calloutVisual.append(
+          createTapFingerSvg(twoToys ? 'NEXT' : 'GO!'),
+        );
+        if (twoToys && snapshot.planningStep === 'aim_toy_1') {
+          this.calloutTitle.textContent = 'Tap Next Toy!';
+          this.calloutSub.textContent = 'Tip: Tap any enemy or prop anytime to aim at it';
+        } else if (twoToys) {
+          this.calloutTitle.textContent = 'Tap Pick Launch!';
+          this.calloutSub.textContent = 'Next, pick how fast to launch both toys!';
+        } else {
+          this.calloutTitle.textContent = 'Tap Launch!';
+          this.calloutSub.textContent = 'Send your toy flying!';
+        }
+      } else {
+        this.spotlightSelector = null;
+        this.anchorSelector = null;
+        this.calloutPlacement = 'top-center';
+        this.calloutVisual.append(createSpacebarPressSvg());
+        if (twoToys && snapshot.planningStep === 'aim_toy_1') {
+          this.calloutTitle.textContent = 'Press SPACE for Toy 2!';
+          this.calloutSub.textContent = 'Tip: Press SHIFT or tap any target to switch';
+        } else if (twoToys) {
+          this.calloutTitle.textContent = 'Press SPACE to Lock In!';
+          this.calloutSub.textContent = 'Next, pick how fast to launch both toys!';
+        } else {
+          this.calloutTitle.textContent = 'Press SPACE to Launch!';
+          this.calloutSub.textContent = 'Send your toy flying!';
+        }
       }
     } else if (step === 'pick_launch_timing') {
       this.spotlightSelector = '.stage-timing-center';
@@ -753,14 +933,20 @@ export class TutorialOverlay {
       this.calloutPlacement = 'above-target';
       this.calloutVisual.append(createTapFingerSvg('LAUNCH'));
       this.calloutTitle.textContent = 'Pick Launch Speed!';
-      this.calloutSub.textContent = 'Tap None, Auto, or Manual (or press SPACE)';
+      this.calloutSub.textContent = this.touchMode
+        ? 'Tap None, Auto, or Manual to throw!'
+        : 'Tap None, Auto, or Manual (or press SPACE)';
     } else if (step === 'open_backpack') {
       this.spotlightSelector = '.inventory-toggle-btn';
       this.anchorSelector = '.inventory-toggle-btn';
       this.calloutPlacement = 'above-target';
-      this.calloutVisual.append(createTapFingerSvg('🎒 B'));
+      this.calloutVisual.append(
+        createTapFingerSvg(this.touchMode ? '🎒' : '🎒 B'),
+      );
       this.calloutTitle.textContent = 'Open Your Backpack!';
-      this.calloutSub.textContent = 'Tap 🎒 below (or press B) for power-ups!';
+      this.calloutSub.textContent = this.touchMode
+        ? 'Tap 🎒 below for power-ups!'
+        : 'Tap 🎒 below (or press B) for power-ups!';
     } else {
       // use_backpack
       this.spotlightSelector = '#inventory-drawer .inventory-items-list';
@@ -1164,6 +1350,21 @@ export class TutorialOverlay {
     }
   };
 
+  private readonly handlePointerDetect = (event: PointerEvent): void => {
+    const isTouch = event.pointerType === 'touch';
+    if (isTouch && !this.touchMode) {
+      this.touchMode = true;
+      if (
+        this.activeTutorial === 'level1_basics' &&
+        this.level1State &&
+        this.latestSnapshot &&
+        this.isCalloutShown
+      ) {
+        this.renderLevel1Step(this.level1State.step, this.latestSnapshot);
+      }
+    }
+  };
+
   private readonly handleWindowClick = (): void => {
     queueMicrotask(() => this.refreshBackpackStepIfNeeded());
   };
@@ -1202,6 +1403,7 @@ export class TutorialOverlay {
   public destroy(): void {
     window.removeEventListener('keydown', this.handleKeyDown, true);
     window.removeEventListener('click', this.handleWindowClick, true);
+    window.removeEventListener('pointerdown', this.handlePointerDetect, true);
     window.removeEventListener('resize', this.handleViewportChange);
     if (this.celebrateTimerId !== null) {
       window.clearTimeout(this.celebrateTimerId);

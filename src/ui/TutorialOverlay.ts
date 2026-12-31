@@ -624,7 +624,7 @@ export class TutorialOverlay {
     this.spotlightFrame.hidden = true;
 
     // 2. Always-available Exit Tutorial button (top-left, clear of Level & Sandbox)
-    this.exitPill = createEl('button', 'tut-global-exit', '✕ Exit Tutorial');
+    this.exitPill = createEl('button', 'tut-global-exit', 'Exit Tutorial');
     this.exitPill.type = 'button';
     this.exitPill.setAttribute('aria-label', 'Exit tutorial');
     this.exitPill.hidden = true;
@@ -956,7 +956,7 @@ export class TutorialOverlay {
       this.calloutTitle.textContent = 'Tap a Power-Up!';
       this.calloutSub.textContent = 'Use a buff before launching!';
 
-      const doneBtn = createEl('button', 'tut-action-btn is-primary', 'Done ✓');
+      const doneBtn = createEl('button', 'tut-action-btn is-primary', 'Done');
       doneBtn.type = 'button';
       doneBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1002,7 +1002,7 @@ export class TutorialOverlay {
         this.calloutTitle.textContent = 'Meet Liv Liv! (2-Turn Charge)';
         this.calloutSub.textContent =
           'Her diaper fills up over 2 turns. Watch her green meter!';
-        const nextBtn = createEl('button', 'tut-action-btn is-primary', 'Next →');
+        const nextBtn = createEl('button', 'tut-action-btn is-primary', 'Next');
         nextBtn.type = 'button';
         nextBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1023,7 +1023,7 @@ export class TutorialOverlay {
         this.calloutTitle.textContent = 'Stink Waves = Ready!';
         this.calloutSub.textContent =
           'Pick 3 for a super-fast exploding diaper! Cooldown resets to 0/2.';
-        const gotItBtn = createEl('button', 'tut-action-btn is-primary', 'Got It! ✓');
+        const gotItBtn = createEl('button', 'tut-action-btn is-primary', 'Got It!');
         gotItBtn.type = 'button';
         gotItBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1045,7 +1045,7 @@ export class TutorialOverlay {
         this.calloutTitle.textContent = "NEW! Liv Liv's BLOWOUT!";
         this.calloutSub.textContent =
           'Charges over 5 turns for a straight-line 2.5× mega-blast!';
-        const nextBtn = createEl('button', 'tut-action-btn is-primary', 'Next →');
+        const nextBtn = createEl('button', 'tut-action-btn is-primary', 'Next');
         nextBtn.type = 'button';
         nextBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1066,7 +1066,7 @@ export class TutorialOverlay {
         this.calloutTitle.textContent = 'Pick 3 When Flashing!';
         this.calloutSub.textContent =
           'Blowout fires first & resets both meters. 🙈 Watch out if blind!';
-        const gotItBtn = createEl('button', 'tut-action-btn is-primary', 'Got It! ✓');
+        const gotItBtn = createEl('button', 'tut-action-btn is-primary', 'Got It!');
         gotItBtn.type = 'button';
         gotItBtn.addEventListener('click', (e) => {
           e.stopPropagation();

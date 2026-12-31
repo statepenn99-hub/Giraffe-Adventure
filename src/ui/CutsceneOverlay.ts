@@ -24,7 +24,6 @@ export class CutsceneOverlay {
   private readonly root: HTMLDivElement;
   private readonly chapterPill: HTMLSpanElement;
   private readonly titleEl: HTMLHeadingElement;
-  private readonly settingEl: HTMLSpanElement;
   private readonly skipBtn: HTMLButtonElement;
   private readonly stripWrap: HTMLDivElement;
   private readonly stripImg: HTMLImageElement;
@@ -54,10 +53,9 @@ export class CutsceneOverlay {
     const titleGroup = createEl('div', 'cutscene-title-group');
     this.chapterPill = createEl('span', 'cutscene-chapter-pill', 'Level 1');
     this.titleEl = createEl('h2', 'cutscene-title', "Giraffe's Big Adventure");
-    this.settingEl = createEl('span', 'cutscene-setting', "Cecilia's Bedroom");
-    titleGroup.append(this.chapterPill, this.titleEl, this.settingEl);
+    titleGroup.append(this.chapterPill, this.titleEl);
 
-    this.skipBtn = createEl('button', 'cutscene-skip-btn', 'Skip ⏭');
+    this.skipBtn = createEl('button', 'cutscene-skip-btn', 'Skip');
     this.skipBtn.type = 'button';
     this.skipBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -80,7 +78,7 @@ export class CutsceneOverlay {
 
     // Bottom navigation footer
     const footer = createEl('div', 'cutscene-footer');
-    this.backBtn = createEl('button', 'cutscene-nav-btn cutscene-nav-btn--back', '◀ Back');
+    this.backBtn = createEl('button', 'cutscene-nav-btn cutscene-nav-btn--back', 'Back');
     this.backBtn.type = 'button';
     this.backBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -89,7 +87,7 @@ export class CutsceneOverlay {
 
     this.progressDots = createEl('div', 'cutscene-dots');
 
-    this.nextBtn = createEl('button', 'cutscene-nav-btn cutscene-nav-btn--next', 'Next ▶');
+    this.nextBtn = createEl('button', 'cutscene-nav-btn cutscene-nav-btn--next', 'Next Panel');
     this.nextBtn.type = 'button';
     this.nextBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -117,7 +115,6 @@ export class CutsceneOverlay {
 
     this.chapterPill.textContent = cutscene.chapterLabel;
     this.titleEl.textContent = cutscene.title;
-    this.settingEl.textContent = `📍 ${cutscene.setting}`;
     this.stripImg.src = cutscene.imageUrl;
 
     this.panelsGrid.className = `cutscene-panels-grid is-cols-${cutscene.panelCount}`;
@@ -208,8 +205,8 @@ export class CutsceneOverlay {
 
     this.backBtn.disabled = this.activePanelIdx === 0;
     this.nextBtn.textContent = isLast
-      ? `🚀 Start ${cutscene.chapterLabel}!`
-      : 'Next Panel ▶';
+      ? `Start ${cutscene.chapterLabel}!`
+      : 'Next Panel';
     this.nextBtn.classList.toggle('is-start', isLast);
 
     this.progressDots.innerHTML = '';

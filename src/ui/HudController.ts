@@ -170,7 +170,8 @@ export class HudController {
     this.pickRepeatChip = createEl('div', 'hud-chip hud-interactive hud-chip--blue');
     this.pickRepeatChip.append(
       createKbd('R'),
-      createEl('span', '', '· 🔁 Again!'),
+      createEl('span', 'hud-chip-sep', '·'),
+      createEl('span', '', 'Again!'),
     );
     this.bindClickable(
       this.pickRepeatChip,
@@ -183,14 +184,18 @@ export class HudController {
     );
 
     this.pickYoloChip = createEl('div', 'hud-chip hud-interactive hud-chip--purple');
-    this.pickYoloChip.append(createKbd('Y'), createEl('span', '', '· 🎲 YOLO!'));
+    this.pickYoloChip.append(
+      createKbd('Y'),
+      createEl('span', 'hud-chip-sep', '·'),
+      createEl('span', '', 'YOLO!'),
+    );
     this.bindClickable(
       this.pickYoloChip,
       () => this.bridge.yoloLaunch(),
       'Random YOLO launch',
     );
 
-    this.pickAimBtn = createEl('button', 'stage-pick-aim-btn', '🎯 Aim! ▶');
+    this.pickAimBtn = createEl('button', 'stage-pick-aim-btn', 'Aim!');
     this.pickAimBtn.type = 'button';
     this.pickAimBtn.disabled = true;
     this.pickAimBtn.setAttribute('aria-label', 'Aim selected toys');
@@ -212,7 +217,7 @@ export class HudController {
     this.aimActionsBar.setAttribute('aria-label', 'Aim confirmation controls');
     this.aimActionsBar.hidden = true;
 
-    this.aimBackBtn = createEl('button', 'stage-aim-back-btn', '↩ Back');
+    this.aimBackBtn = createEl('button', 'stage-aim-back-btn', 'Back');
     this.aimBackBtn.type = 'button';
     this.aimBackBtn.setAttribute('aria-label', 'Go back one step');
     this.aimBackBtn.addEventListener('click', (event) => {
@@ -221,7 +226,7 @@ export class HudController {
       this.bridge.prevPlanningStep();
     });
 
-    this.aimNextBtn = createEl('button', 'stage-aim-next-btn', '🚀 Launch!');
+    this.aimNextBtn = createEl('button', 'stage-aim-next-btn', 'Launch!');
     this.aimNextBtn.type = 'button';
     this.aimNextBtn.setAttribute('aria-label', 'Lock in aim');
     this.aimNextBtn.addEventListener('click', (event) => {
@@ -275,12 +280,12 @@ export class HudController {
     // =========================================================================
     this.manualPill = createEl('div', 'stage-manual-pill hud-interactive');
     this.manualPill.hidden = true;
-    this.manualToyLabel = createEl('span', '', '🐷 Pinky Ready');
+    this.manualToyLabel = createEl('span', '', 'Pinky Ready');
     this.manualPill.append(
       this.manualToyLabel,
       createEl('span', '', '· Tap or Press'),
       createKbd('Space'),
-      createEl('span', '', 'to Launch! 🚀'),
+      createEl('span', '', 'to Launch!'),
     );
     this.bindClickable(
       this.manualPill,
@@ -438,7 +443,7 @@ export class HudController {
     this.endActionBtn = document.createElement('button');
     this.endActionBtn.type = 'button';
     this.endActionBtn.className = 'stage-end-btn';
-    this.endActionBtn.textContent = '🔄 Play Again!';
+    this.endActionBtn.textContent = 'Play Again!';
     this.endActionBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       this.endActionBtn.blur();
@@ -612,16 +617,14 @@ export class HudController {
 
   private buildTimingOptionCard(
     mode: LaunchDelayMode,
-    iconStr: string,
+    _iconStr: string,
     titleStr: string,
     subStr: string,
   ): { card: HTMLDivElement; sub: HTMLSpanElement } {
     const card = createEl('div', 'timing-option-card hud-interactive');
-    const icon = createEl('span', 'timing-option-icon', iconStr);
-    icon.setAttribute('aria-hidden', 'true');
     const title = createEl('span', 'timing-option-title', titleStr);
     const sub = createEl('span', 'timing-option-sub', subStr);
-    card.append(icon, title, sub);
+    card.append(title, sub);
 
     // One-tap Mouse/Touch launch: select delay mode AND immediately launch!
     this.bindClickable(
@@ -728,13 +731,13 @@ export class HudController {
     if (showAimActions) {
       const twoToys = snapshot.launchQueue.length >= 2;
       if (twoToys && step === 'aim_toy_1') {
-        this.aimNextBtn.textContent = '🎯 Next Toy ▶';
+        this.aimNextBtn.textContent = 'Next Toy';
         this.aimNextBtn.setAttribute('aria-label', 'Lock in aim and aim second toy');
       } else if (twoToys) {
-        this.aimNextBtn.textContent = '🎯 Pick Launch ▶';
+        this.aimNextBtn.textContent = 'Pick Launch';
         this.aimNextBtn.setAttribute('aria-label', 'Lock in aim and choose launch speed');
       } else {
-        this.aimNextBtn.textContent = '🚀 Launch!';
+        this.aimNextBtn.textContent = 'Launch!';
         this.aimNextBtn.setAttribute('aria-label', 'Launch selected toy now');
       }
       return;
@@ -867,7 +870,7 @@ export class HudController {
     this.manualPill.classList.toggle('is-aim-pinky', secondToy?.id === 'pinky');
     this.manualPill.classList.toggle('is-aim-livliv', secondToy?.id === 'livliv');
     this.manualToyLabel.textContent = secondToy
-      ? `${secondToy.icon} ${secondToy.name} Ready`
+      ? `${secondToy.name} Ready`
       : '2nd Toy Ready';
   }
 
@@ -904,10 +907,10 @@ export class HudController {
     this.endActionBtn.classList.toggle('stage-end-btn--next', won);
     const isCeciliaRescue = won && snapshot.bossId === 'mrs_hass';
     this.endActionBtn.textContent = isCeciliaRescue
-      ? '🎬 Watch Credits!'
+      ? 'Watch Credits!'
       : won
-        ? '➡️ Next Level!'
-        : '🔄 Play Again!';
+        ? 'Next Level!'
+        : 'Play Again!';
     this.endEmojiLeft.textContent = isCeciliaRescue ? '🎊' : won ? '🎉' : '💛';
     this.endEmojiRight.textContent = isCeciliaRescue ? '💖' : won ? '🏆' : '✨';
     this.endTitle.textContent = isCeciliaRescue

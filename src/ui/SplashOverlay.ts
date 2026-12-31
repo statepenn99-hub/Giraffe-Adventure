@@ -43,7 +43,7 @@ export class SplashOverlay {
     });
 
     const footer = createEl('div', 'splash-footer');
-    this.playBtn = createEl('button', 'splash-play-btn', '▶ PLAY!');
+    this.playBtn = createEl('button', 'splash-play-btn', 'PLAY!');
     this.playBtn.type = 'button';
     this.playBtn.addEventListener('click', (event) => {
       event.stopPropagation();

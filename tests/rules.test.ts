@@ -56,6 +56,7 @@ import {
   isCompanionBlinded,
   isDiaperReady,
   isInsideOdieShakeZone,
+  isLivLivBlowoutUnlocked,
   isLivLivUnlocked,
   isShotBlockedByTableDuck,
   MAX_KITTEN_HOP_FRACTION,
@@ -1520,7 +1521,16 @@ describe('game rules', () => {
       ).toBeNull();
     });
 
-    it('charges Liv Liv Blowout over 5 rounds, fires straight right when sighted, randomly left/right when blind, and computes 10x damage', () => {
+    it('unlocks Liv Liv Blowout starting on Level 3 (Family Room & Dining Room) and keeps it locked on Level 2 Kitchen', () => {
+      expect(isLivLivBlowoutUnlocked(1, 'classic_bedroom')).toBe(false);
+      expect(isLivLivBlowoutUnlocked(2, 'kitchen')).toBe(false);
+      expect(isLivLivBlowoutUnlocked(4, 'kitchen')).toBe(false);
+      expect(isLivLivBlowoutUnlocked(3, 'family_room')).toBe(true);
+      expect(isLivLivBlowoutUnlocked(2, 'family_room')).toBe(true);
+      expect(isLivLivBlowoutUnlocked(4, 'dining_room')).toBe(true);
+    });
+
+    it('charges Liv Liv Blowout over 5 rounds, fires straight right when sighted, randomly left/right when blind, and computes 2.5x default damage', () => {
       let charge = 0;
       for (let i = 0; i < 4; i += 1) {
         charge = advanceBlowoutCharge(charge, 5);
@@ -1539,9 +1549,10 @@ describe('game rules', () => {
       expect(pickBlowoutDirection(true, () => 0.1)).toBe('left');
       expect(pickBlowoutDirection(true, () => 0.8)).toBe('right');
 
-      // 5x damage calculation (default reduced by half from 10x)
-      expect(computeBlowoutDamage(24, 5, 1, false)).toBe(120);
-      expect(computeBlowoutDamage(24, 5, 1, true)).toBe(240);
+      // 2.5x damage calculation (cut in half from 5x so it doesn't one-shot)
+      expect(computeBlowoutDamage(24, 2.5, 1, false)).toBe(60);
+      expect(computeBlowoutDamage(24, 2.5, 1, true)).toBe(120);
+      expect(computeBlowoutDamage(24)).toBe(60);
 
       // Liv Liv is selectable whenever EITHER Diaper Bomb OR Blowout is ready (and not sitting out)
       expect(canSelectLivLiv(false, false, false)).toBe(false);

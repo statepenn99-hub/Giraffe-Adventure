@@ -113,6 +113,7 @@ import {
   isCompanionBlinded,
   isDiaperReady,
   isInsideOdieShakeZone,
+  isLivLivBlowoutUnlocked,
   isLivLivUnlocked,
   pickBlindTarget,
   pickBlowoutDirection,
@@ -818,6 +819,10 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
         : tuning.drClawMaxHp;
   const bossMaxHp = computeLevelBossHp(baseBossHp, saved.levelNumber);
   const livLivUnlocked = isLivLivUnlocked(saved.levelNumber, tuning.roomPreset);
+  const livLivBlowoutUnlocked = isLivLivBlowoutUnlocked(
+    saved.levelNumber,
+    tuning.roomPreset,
+  );
   const worldWidth = preset.worldWidth ?? WORLD_WIDTH;
 
   const targets: TargetInfo[] = [
@@ -917,6 +922,7 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
       diaperCharge: 0,
       diaperMaxCharge: tuning.livLivDiaperChargeTurns,
       diaperReady: false,
+      blowoutUnlocked: livLivBlowoutUnlocked,
       blowoutCharge: 0,
       blowoutMaxCharge: tuning.livLivBlowoutChargeTurns,
       blowoutReady: false,
@@ -2783,6 +2789,11 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   }
 
   public fillLivLivBlowout(): void {
+    if (!this.isLivLivBlowoutCurrentlyUnlocked()) {
+      this.pushLog('💥 Liv Liv Blowout unlocks on Level 3 (Family Room)!');
+      this.emitSnapshot();
+      return;
+    }
     this.livLivBlowoutCharge = Math.max(
       1,
       Math.floor(this.tuning.livLivBlowoutChargeTurns),
@@ -9602,22 +9613,26 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
           );
           this.pushLog("💨 Liv Liv's Dirty Diaper is fully charged and READY!");
         }
-        const wasBlowoutReady = this.isLivLivBlowoutReady();
-        this.livLivBlowoutCharge = advanceBlowoutCharge(
-          this.livLivBlowoutCharge,
-          this.tuning.livLivBlowoutChargeTurns,
-        );
-        if (!wasBlowoutReady && this.isLivLivBlowoutReady()) {
-          this.spawnFloatingText(
-            livliv.restPos.x,
-            livliv.restPos.y - 106,
-            '💥 BLOWOUT READY!!',
-            '#ea580c',
-            24,
+        if (this.isLivLivBlowoutCurrentlyUnlocked()) {
+          const wasBlowoutReady = this.isLivLivBlowoutReady();
+          this.livLivBlowoutCharge = advanceBlowoutCharge(
+            this.livLivBlowoutCharge,
+            this.tuning.livLivBlowoutChargeTurns,
           );
-          this.pushLog(
-            `💥 Liv Liv's ${this.tuning.livLivBlowoutDamageMultiplier}× BLOWOUT special is READY!`,
-          );
+          if (!wasBlowoutReady && this.isLivLivBlowoutReady()) {
+            this.spawnFloatingText(
+              livliv.restPos.x,
+              livliv.restPos.y - 106,
+              '💥 BLOWOUT READY!!',
+              '#ea580c',
+              24,
+            );
+            this.pushLog(
+              `💥 Liv Liv's ${this.tuning.livLivBlowoutDamageMultiplier}× BLOWOUT special is READY!`,
+            );
+          }
+        } else {
+          this.livLivBlowoutCharge = 0;
         }
       }
     }
@@ -12901,11 +12916,18 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     return isLivLivUnlocked(this.levelNumber, this.tuning.roomPreset);
   }
 
+  private isLivLivBlowoutCurrentlyUnlocked(): boolean {
+    return isLivLivBlowoutUnlocked(this.levelNumber, this.tuning.roomPreset);
+  }
+
   private isLivLivDiaperReady(): boolean {
     return isDiaperReady(this.livLivDiaperCharge, this.tuning.livLivDiaperChargeTurns);
   }
 
   private isLivLivBlowoutReady(): boolean {
+    if (!this.isLivLivBlowoutCurrentlyUnlocked()) {
+      return false;
+    }
     return isBlowoutReady(
       this.livLivBlowoutCharge,
       this.tuning.livLivBlowoutChargeTurns,
@@ -13375,6 +13397,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     const effectiveGiraffeMax = this.getEffectiveGiraffeMaxHp();
     const effectiveClawMax = this.getEffectiveDrClawMaxHp();
     const livLivUnlocked = this.isLivLivCurrentlyUnlocked();
+    const livLivBlowoutUnlocked = this.isLivLivBlowoutCurrentlyUnlocked();
     const livLivMaxCharge = Math.max(1, Math.floor(this.tuning.livLivDiaperChargeTurns));
     const livLivReady = this.isLivLivDiaperReady();
     const livLivBlowoutMax = Math.max(1, Math.floor(this.tuning.livLivBlowoutChargeTurns));
@@ -13399,6 +13422,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
         diaperCharge: isLivLiv ? this.livLivDiaperCharge : undefined,
         diaperMaxCharge: isLivLiv ? livLivMaxCharge : undefined,
         diaperReady: isLivLiv ? livLivReady : undefined,
+        blowoutUnlocked: isLivLiv ? livLivBlowoutUnlocked : undefined,
         blowoutCharge: isLivLiv ? this.livLivBlowoutCharge : undefined,
         blowoutMaxCharge: isLivLiv ? livLivBlowoutMax : undefined,
         blowoutReady: isLivLiv ? livLivBlowoutReady : undefined,

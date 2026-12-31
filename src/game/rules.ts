@@ -1216,6 +1216,25 @@ export function isLivLivUnlocked(
 }
 
 /**
+ * Liv Liv's Blowout special attack unlocks starting on Level 3 (Family Room & Dining Room).
+ * On Level 2 (Kitchen), Liv Liv uses her Dirty Diaper Bomb only.
+ */
+export function isLivLivBlowoutUnlocked(
+  levelNumber: number,
+  roomPreset: RoomPresetId,
+): boolean {
+  if (roomPreset === 'classic_bedroom' || roomPreset === 'kitchen') {
+    return false;
+  }
+  const safeLevel = Number.isFinite(levelNumber) ? Math.floor(levelNumber) : 1;
+  return (
+    safeLevel >= 3 ||
+    roomPreset === 'family_room' ||
+    roomPreset === 'dining_room'
+  );
+}
+
+/**
  * Permanent Super Launch Range Boost (~1.42x) unlocks upon reaching Level 3 or Family Room / Dining Room!
  */
 export function shouldUnlockSuperLaunch(
@@ -1558,16 +1577,16 @@ export function pickBlowoutDirection(
 }
 
 /**
- * Computes Liv Liv's Blowout damage (default 5x) with persistent upgrades & double-damage buff.
+ * Computes Liv Liv's Blowout damage (default 2.5x) with persistent upgrades & double-damage buff.
  */
 export function computeBlowoutDamage(
   baseDamage: number,
-  blowoutMultiplier = 5,
+  blowoutMultiplier = 2.5,
   damageStatMult = 1,
   doubleDamageActive = false,
 ): number {
   const safeBase = Math.max(1, Number.isFinite(baseDamage) ? baseDamage : 1);
-  const safeMult = Math.max(1, Number.isFinite(blowoutMultiplier) ? blowoutMultiplier : 5);
+  const safeMult = Math.max(1, Number.isFinite(blowoutMultiplier) ? blowoutMultiplier : 2.5);
   const safeStat = Math.max(0.1, Number.isFinite(damageStatMult) ? damageStatMult : 1);
   return Math.max(
     1,

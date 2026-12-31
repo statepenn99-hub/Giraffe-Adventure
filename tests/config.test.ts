@@ -76,6 +76,14 @@ describe('config defaults & Zod schema validation', () => {
     }
   });
 
+  it('uses balanced default damage values for litter box poo blast and Liv Liv Blowout', () => {
+    const tuning = createDefaultTuningConfig();
+    expect(tuning.litterBitCount).toBe(12);
+    expect(tuning.litterBitDamage).toBe(2);
+    expect(tuning.litterBitCount * tuning.litterBitDamage).toBe(24);
+    expect(tuning.livLivBlowoutDamageMultiplier).toBe(2.5);
+  });
+
   it('rejects malformed room props via Zod schema', () => {
     expect(() =>
       RoomPropSchema.parse({

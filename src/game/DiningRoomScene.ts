@@ -3396,6 +3396,7 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
         diaperCharge: isLivLiv ? this.livLivDiaperCharge : undefined,
         diaperMaxCharge: isLivLiv ? this.tuning.livLivDiaperChargeTurns : undefined,
         diaperReady: isLivLiv ? livLivReady : undefined,
+        blowoutUnlocked: isLivLiv ? true : undefined,
         blowoutCharge: isLivLiv ? this.livLivBlowoutCharge : undefined,
         blowoutMaxCharge: isLivLiv ? this.tuning.livLivBlowoutChargeTurns : undefined,
         blowoutReady: isLivLiv ? livLivBlowoutReady : undefined,

@@ -777,7 +777,8 @@ export class HudController {
 
     const isArtillery = Boolean(comp.isArtillery);
     const diaperReady = isArtillery ? Boolean(comp.diaperReady) : true;
-    const blowoutReady = isArtillery ? Boolean(comp.blowoutReady) : false;
+    const blowoutUnlocked = isArtillery && Boolean(comp.blowoutUnlocked);
+    const blowoutReady = blowoutUnlocked && Boolean(comp.blowoutReady);
     const anyAttackReady = !isArtillery || diaperReady || blowoutReady;
     const isCharging = isArtillery && !anyAttackReady && !comp.sittingOut;
     const isCardDisabled = comp.sittingOut || isCharging;
@@ -801,7 +802,7 @@ export class HudController {
     refs.card.setAttribute('aria-disabled', String(isCardDisabled));
 
     refs.diaperWrap.hidden = !isArtillery;
-    refs.blowoutWrap.hidden = !isArtillery;
+    refs.blowoutWrap.hidden = !blowoutUnlocked;
     if (isArtillery) {
       const charge = Math.max(0, Math.round(comp.diaperCharge ?? 0));
       const maxCharge = Math.max(1, Math.round(comp.diaperMaxCharge ?? 2));
@@ -812,15 +813,17 @@ export class HudController {
         ? '💨 DIAPER FULL!'
         : `🍼 Diaper ${charge}/${maxCharge}`;
 
-      const bCharge = Math.max(0, Math.round(comp.blowoutCharge ?? 0));
-      const bMax = Math.max(1, Math.round(comp.blowoutMaxCharge ?? 5));
-      refs.blowoutFill.style.width = `${clampPercent(bCharge, bMax)}%`;
-      const blowoutActive = blowoutReady && !comp.sittingOut;
-      refs.blowoutBadge.classList.toggle('is-ready', blowoutActive);
-      refs.blowoutBadge.classList.toggle('is-charging', !blowoutActive);
-      refs.blowoutBadge.textContent = blowoutActive
-        ? '💥 BLOWOUT ACTIVE!'
-        : `💥 Blowout ${bCharge}/${bMax}`;
+      if (blowoutUnlocked) {
+        const bCharge = Math.max(0, Math.round(comp.blowoutCharge ?? 0));
+        const bMax = Math.max(1, Math.round(comp.blowoutMaxCharge ?? 5));
+        refs.blowoutFill.style.width = `${clampPercent(bCharge, bMax)}%`;
+        const blowoutActive = blowoutReady && !comp.sittingOut;
+        refs.blowoutBadge.classList.toggle('is-ready', blowoutActive);
+        refs.blowoutBadge.classList.toggle('is-charging', !blowoutActive);
+        refs.blowoutBadge.textContent = blowoutActive
+          ? '💥 BLOWOUT ACTIVE!'
+          : `💥 Blowout ${bCharge}/${bMax}`;
+      }
     }
 
     refs.poisonBadge.hidden = !isPoisoned && !isBlinded;
@@ -1061,7 +1064,7 @@ export class HudController {
         if (
           livliv &&
           livliv.unlocked &&
-          (livliv.diaperReady || livliv.blowoutReady) &&
+          (livliv.diaperReady || (livliv.blowoutUnlocked && livliv.blowoutReady)) &&
           !livliv.sittingOut
         ) {
           this.bridge.toggleCompanionInQueue('livliv');

@@ -856,9 +856,9 @@ export class SandboxPanel {
     livLivFolder
       .addBinding(this.state, 'livLivBlowoutDamageMultiplier', {
         label: 'Blowout Dmg ×',
-        min: 2,
-        max: 20,
-        step: 1,
+        min: 1,
+        max: 10,
+        step: 0.5,
       })
       .on('change', (ev) => {
         if (this.isSyncing) return;
@@ -1357,7 +1357,7 @@ export class SandboxPanel {
     litterFolder
       .addBinding(this.state, 'litterBitDamage', {
         label: 'Litter Dmg',
-        min: 2,
+        min: 1,
         max: 20,
         step: 1,
       })

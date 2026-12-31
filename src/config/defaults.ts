@@ -356,7 +356,7 @@ export function createDefaultTuningConfig(): GameTuningConfig {
     livLivDiaperShrapnelCount: 10,
     livLivDiaperShrapnelDamage: 8,
     livLivBlowoutChargeTurns: 5,
-    livLivBlowoutDamageMultiplier: 5,
+    livLivBlowoutDamageMultiplier: 2.5,
     livLivBlowoutSpeedPx: 1500,
     livLivBlowoutFriendlyFireDamage: 30,
 
@@ -428,8 +428,8 @@ export function createDefaultTuningConfig(): GameTuningConfig {
     litterPoisonTurns: 2,
     litterPoisonVelocityMultiplier: 0.65,
     litterPoisonDamageMultiplier: 0.65,
-    litterBitCount: 16,
-    litterBitDamage: 6,
+    litterBitCount: 12,
+    litterBitDamage: 2,
     litterBitEnemyHeal: 6,
 
     settleSpeedThresholdMps: 0.28,

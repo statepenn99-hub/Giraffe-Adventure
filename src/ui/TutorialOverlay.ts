@@ -1038,13 +1038,13 @@ export class TutorialOverlay {
         this.calloutVisual.append(
           this.buildSpriteBadgeVisual(
             assetUrl('assets/sprites/livliv_blowout.png'),
-            '💥 5 Turns · ━━▶ 5×',
+            '💥 5 Turns · ━━▶ 2.5×',
             'orange',
           ),
         );
         this.calloutTitle.textContent = "NEW! Liv Liv's BLOWOUT!";
         this.calloutSub.textContent =
-          'Charges over 5 turns for a straight-line 5× mega-blast!';
+          'Charges over 5 turns for a straight-line 2.5× mega-blast!';
         const nextBtn = createEl('button', 'tut-action-btn is-primary', 'Next →');
         nextBtn.type = 'button';
         nextBtn.addEventListener('click', (e) => {

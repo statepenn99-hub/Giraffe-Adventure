@@ -397,6 +397,7 @@ export interface CompanionSnapshot {
   diaperCharge?: number;
   diaperMaxCharge?: number;
   diaperReady?: boolean;
+  blowoutUnlocked?: boolean;
   blowoutCharge?: number;
   blowoutMaxCharge?: number;
   blowoutReady?: boolean;

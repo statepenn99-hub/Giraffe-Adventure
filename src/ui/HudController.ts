@@ -16,13 +16,20 @@ interface PickSquareRefs {
   name: HTMLDivElement;
   hpFill: HTMLDivElement;
   hpText: HTMLDivElement;
-  diaperWrap: HTMLDivElement;
-  diaperBadge: HTMLSpanElement;
-  diaperFill: HTMLDivElement;
-  blowoutWrap: HTMLDivElement;
-  blowoutBadge: HTMLSpanElement;
-  blowoutFill: HTMLDivElement;
+  chargePipsWrap: HTMLDivElement;
+  chargePips: HTMLImageElement[];
 }
+
+const DIAPER_PIP_PATHS = {
+  empty: 'assets/sprites/diaper_pip_empty.png',
+  green: 'assets/sprites/diaper_pip_green.png',
+  stink: 'assets/sprites/diaper_pip_stink.png',
+  orange: 'assets/sprites/diaper_pip_orange.png',
+  blowoutEmpty: 'assets/sprites/diaper_pip_blowout_empty.png',
+  blowoutFull: 'assets/sprites/diaper_pip_blowout_full.png',
+} as const;
+
+type DiaperPipState = keyof typeof DIAPER_PIP_PATHS;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -685,25 +692,29 @@ export class HudController {
     const hpText = createEl('div', 'pick-square-hp-text', '45/45');
     hpWrap.append(hpTrack, hpText);
 
-    const diaperWrap = createEl('div', 'pick-diaper-wrap');
-    diaperWrap.hidden = true;
-    const diaperBadge = createEl('span', 'pick-diaper-badge is-charging', '🍼 Diaper 0/2');
-    const diaperTrack = createEl('div', 'pick-diaper-track');
-    const diaperFill = createEl('div', 'pick-diaper-fill');
-    diaperTrack.append(diaperFill);
-    diaperWrap.append(diaperBadge, diaperTrack);
-
-    const blowoutWrap = createEl('div', 'pick-blowout-wrap');
-    blowoutWrap.hidden = true;
-    const blowoutBadge = createEl(
-      'span',
-      'pick-blowout-badge is-charging',
-      '💥 Blowout 0/5',
-    );
-    const blowoutTrack = createEl('div', 'pick-blowout-track');
-    const blowoutFill = createEl('div', 'pick-blowout-fill');
-    blowoutTrack.append(blowoutFill);
-    blowoutWrap.append(blowoutBadge, blowoutTrack);
+    const chargePipsWrap = createEl('div', 'pick-charge-pips');
+    chargePipsWrap.setAttribute('role', 'img');
+    chargePipsWrap.hidden = true;
+    const chargePips: HTMLImageElement[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const isBlowoutPip = i === 4;
+      const pip = createEl(
+        'img',
+        isBlowoutPip
+          ? 'pick-charge-pip pick-charge-pip--blowout'
+          : 'pick-charge-pip',
+      );
+      const initialState: DiaperPipState = isBlowoutPip
+        ? 'blowoutEmpty'
+        : 'empty';
+      pip.src = assetUrl(DIAPER_PIP_PATHS[initialState]);
+      pip.dataset.state = initialState;
+      pip.alt = '';
+      pip.draggable = false;
+      pip.setAttribute('aria-hidden', 'true');
+      chargePips.push(pip);
+      chargePipsWrap.append(pip);
+    }
 
     card.append(
       keyBadge,
@@ -712,8 +723,7 @@ export class HudController {
       name,
       poisonBadge,
       hpWrap,
-      diaperWrap,
-      blowoutWrap,
+      chargePipsWrap,
     );
     this.bindClickable(
       card,
@@ -728,12 +738,8 @@ export class HudController {
       name,
       hpFill,
       hpText,
-      diaperWrap,
-      diaperBadge,
-      diaperFill,
-      blowoutWrap,
-      blowoutBadge,
-      blowoutFill,
+      chargePipsWrap,
+      chargePips,
     };
   }
 
@@ -969,28 +975,67 @@ export class HudController {
     refs.card.setAttribute('aria-pressed', String(isQueued && !isCardDisabled));
     refs.card.setAttribute('aria-disabled', String(isCardDisabled));
 
-    refs.diaperWrap.hidden = !isArtillery;
-    refs.blowoutWrap.hidden = !blowoutUnlocked;
+    refs.chargePipsWrap.hidden = !isArtillery;
     if (isArtillery) {
       const charge = Math.max(0, Math.round(comp.diaperCharge ?? 0));
       const maxCharge = Math.max(1, Math.round(comp.diaperMaxCharge ?? 2));
-      refs.diaperFill.style.width = `${clampPercent(charge, maxCharge)}%`;
-      refs.diaperBadge.classList.toggle('is-ready', diaperReady);
-      refs.diaperBadge.classList.toggle('is-charging', !diaperReady);
-      refs.diaperBadge.textContent = diaperReady
-        ? 'READY!'
-        : `Diaper ${charge}/${maxCharge}`;
+      const bCharge = blowoutUnlocked
+        ? Math.max(0, Math.round(comp.blowoutCharge ?? 0))
+        : 0;
+      const bMax = Math.max(1, Math.round(comp.blowoutMaxCharge ?? 5));
+
+      const pipStates: DiaperPipState[] = [
+        charge >= 1 || bCharge >= 1 || diaperReady || blowoutReady
+          ? 'green'
+          : 'empty',
+        diaperReady || bCharge >= 2 || blowoutReady ? 'stink' : 'empty',
+        bCharge >= 3 || blowoutReady ? 'orange' : 'empty',
+        bCharge >= 4 || blowoutReady ? 'orange' : 'empty',
+        blowoutReady ? 'blowoutFull' : 'blowoutEmpty',
+      ];
+
+      const visibleCount = blowoutUnlocked ? 5 : 2;
+      refs.chargePipsWrap.classList.toggle('is-two-pips', !blowoutUnlocked);
+      for (let i = 0; i < refs.chargePips.length; i += 1) {
+        const pip = refs.chargePips[i];
+        pip.hidden = i >= visibleCount;
+        const nextState = pipStates[i];
+        if (pip.dataset.state !== nextState) {
+          pip.src = assetUrl(DIAPER_PIP_PATHS[nextState]);
+          pip.dataset.state = nextState;
+        }
+        pip.classList.toggle('is-stink', nextState === 'stink');
+        pip.classList.toggle(
+          'is-diaper-ready',
+          i === 1 && diaperReady && !blowoutReady && !comp.sittingOut,
+        );
+        pip.classList.toggle(
+          'is-blowout-ready',
+          i === 4 && blowoutReady && !comp.sittingOut,
+        );
+      }
 
       if (blowoutUnlocked) {
-        const bCharge = Math.max(0, Math.round(comp.blowoutCharge ?? 0));
-        const bMax = Math.max(1, Math.round(comp.blowoutMaxCharge ?? 5));
-        refs.blowoutFill.style.width = `${clampPercent(bCharge, bMax)}%`;
-        const blowoutActive = blowoutReady && !comp.sittingOut;
-        refs.blowoutBadge.classList.toggle('is-ready', blowoutActive);
-        refs.blowoutBadge.classList.toggle('is-charging', !blowoutActive);
-        refs.blowoutBadge.textContent = blowoutActive
-          ? 'BLOWOUT!'
-          : `Blowout ${bCharge}/${bMax}`;
+        if (blowoutReady) {
+          refs.chargePipsWrap.setAttribute('aria-label', 'Blowout ready');
+        } else if (diaperReady) {
+          refs.chargePipsWrap.setAttribute(
+            'aria-label',
+            `Diaper Bomb ready, Blowout charge ${bCharge} of ${bMax}`,
+          );
+        } else {
+          refs.chargePipsWrap.setAttribute(
+            'aria-label',
+            `Diaper charge ${charge} of ${maxCharge}, Blowout charge ${bCharge} of ${bMax}`,
+          );
+        }
+      } else {
+        refs.chargePipsWrap.setAttribute(
+          'aria-label',
+          diaperReady
+            ? 'Diaper Bomb ready'
+            : `Diaper charge ${charge} of ${maxCharge}`,
+        );
       }
     }
 

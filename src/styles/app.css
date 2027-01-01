@@ -25,10 +25,7 @@
   --comic-orange: #f97316;
   --comic-sky: #38bdf8;
   --comic-skew: -9deg;
-  --comic-marker-grain:
-    radial-gradient(120% 75% at 22% 18%, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 58%),
-    radial-gradient(95% 80% at 84% 88%, rgba(15, 23, 42, 0.15) 0%, rgba(15, 23, 42, 0) 62%),
-    radial-gradient(70% 110% at 58% 35%, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 55%);
+  --comic-marker-grain: url('../assets/marker-texture.jpg');
 
   --text-main: #0f172a;
   --text-muted: #334155;
@@ -224,7 +221,10 @@ button {
 }
 
 .hud-kbd--accent {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #fef08a 0%, #facc15 100%);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 180px 180px;
+  background-blend-mode: multiply;
   border-color: var(--comic-ink);
   box-shadow: 2px 2px 0 var(--comic-ink);
   color: var(--comic-ink);
@@ -302,17 +302,29 @@ button {
 }
 
 .hud-chip--green {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #86efac 0%, #4ade80 100%);
+  background-color: #5ee67b;
+  background-image: var(--comic-marker-grain);
+  background-size: 240px 240px;
+  background-position: 10% 20%;
+  background-blend-mode: multiply;
   color: #052e16;
 }
 
 .hud-chip--blue {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #7dd3fc 0%, #38bdf8 100%);
+  background-color: #54c6fb;
+  background-image: var(--comic-marker-grain);
+  background-size: 240px 240px;
+  background-position: 45% 60%;
+  background-blend-mode: multiply;
   color: #0f172a;
 }
 
 .hud-chip--purple {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #f9a8d4 0%, #f472b6 100%);
+  background-color: #f688c2;
+  background-image: var(--comic-marker-grain);
+  background-size: 240px 240px;
+  background-position: 80% 30%;
+  background-blend-mode: multiply;
   color: #0f172a;
 }
 
@@ -560,7 +572,10 @@ button {
   justify-content: space-between;
   gap: 10px;
   padding: 8px 16px;
-  background: var(--comic-marker-grain), linear-gradient(90deg, #fde047 0%, #facc15 58%, #fb923c 100%);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 320px 320px;
+  background-blend-mode: multiply;
   border-bottom: 4px solid var(--comic-ink);
   flex: 0 0 auto;
 }
@@ -693,7 +708,10 @@ button {
   padding: 8px 18px;
   border-radius: 4px;
   transform: skewX(var(--comic-skew));
-  background: var(--comic-marker-grain), var(--comic-yellow);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 220px 220px;
+  background-blend-mode: multiply;
   border: 3px solid var(--comic-ink);
   box-shadow: 4px 4px 0 var(--comic-ink);
   color: var(--comic-ink);
@@ -884,7 +902,10 @@ button {
   flex-wrap: wrap;
   gap: 20px;
   padding: 14px 22px;
-  background: var(--comic-marker-grain), linear-gradient(90deg, #fef08a 0%, #fde047 50%, #fbbf24 100%);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 340px 340px;
+  background-blend-mode: multiply;
   border-top: 5px solid var(--comic-ink);
   flex: 0 0 auto;
 }
@@ -933,7 +954,11 @@ button {
 }
 
 .splash-continue-btn {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
+  background-color: #46d964;
+  background-image: var(--comic-marker-grain);
+  background-size: 280px 280px;
+  background-position: 15% 25%;
+  background-blend-mode: multiply;
   color: #ffffff;
   -webkit-text-stroke: 1.5px var(--comic-ink);
   text-shadow: 2px 2px 0 var(--comic-ink);
@@ -957,7 +982,11 @@ button {
 }
 
 .splash-new-btn {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  background-color: #3bb9f7;
+  background-image: var(--comic-marker-grain);
+  background-size: 280px 280px;
+  background-position: 75% 70%;
+  background-blend-mode: multiply;
   color: #ffffff;
   -webkit-text-stroke: 1.5px var(--comic-ink);
   text-shadow: 2px 2px 0 var(--comic-ink);
@@ -1207,7 +1236,10 @@ button {
 }
 
 .credits-action-btn--primary {
-  background: var(--comic-marker-grain), var(--comic-yellow);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 240px 240px;
+  background-blend-mode: multiply;
   border-color: var(--comic-ink);
   box-shadow: 4px 4px 0 #000000;
   color: var(--comic-ink);
@@ -1343,12 +1375,20 @@ button {
 }
 
 .cutscene-nav-btn--next {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #fde047 0%, #facc15 100%);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 240px 240px;
+  background-position: 30% 40%;
+  background-blend-mode: multiply;
   color: var(--comic-ink);
 }
 
 .cutscene-nav-btn--next.is-start {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
+  background-color: #46d964;
+  background-image: var(--comic-marker-grain);
+  background-size: 240px 240px;
+  background-position: 60% 20%;
+  background-blend-mode: multiply;
   color: #ffffff;
   -webkit-text-stroke: 1px var(--comic-ink);
   text-shadow: 2px 2px 0 var(--comic-ink);
@@ -1539,7 +1579,10 @@ button {
 }
 
 .pick-diaper-badge.is-ready {
-  background: var(--comic-marker-grain), linear-gradient(90deg, #fb923c 0%, #f97316 100%);
+  background-color: #fb923c;
+  background-image: var(--comic-marker-grain);
+  background-size: 180px 180px;
+  background-blend-mode: multiply;
   border: 2px solid var(--comic-ink);
   color: #ffffff;
   text-shadow: 1px 1px 0 var(--comic-ink);
@@ -1678,7 +1721,10 @@ button {
   width: 34px;
   height: 34px;
   border-radius: 3px;
-  background: var(--comic-marker-grain), linear-gradient(180deg, #fef08a 0%, #facc15 100%);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 160px 160px;
+  background-blend-mode: multiply;
   border: 3px solid var(--comic-ink);
   box-shadow: 3px 3px 0 var(--comic-ink);
   color: var(--comic-ink);
@@ -1701,7 +1747,10 @@ button {
   transform: skewX(var(--comic-skew));
   border: 2.5px solid var(--comic-ink);
   box-shadow: 2px 2px 0 var(--comic-ink);
-  background: var(--comic-marker-grain), linear-gradient(180deg, #fb923c 0%, #f97316 100%);
+  background-color: #fb923c;
+  background-image: var(--comic-marker-grain);
+  background-size: 160px 160px;
+  background-blend-mode: multiply;
   color: #ffffff;
   text-shadow: 1px 1px 0 var(--comic-ink);
   font-family: var(--font-comic);
@@ -1803,7 +1852,11 @@ button {
   border-radius: 4px;
   transform: skewX(var(--comic-skew));
   border: 3.5px solid var(--comic-ink);
-  background: var(--comic-marker-grain), linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
+  background-color: #46d964;
+  background-image: var(--comic-marker-grain);
+  background-size: 240px 240px;
+  background-position: 25% 35%;
+  background-blend-mode: multiply;
   box-shadow: 5px 5px 0 var(--comic-ink);
   color: #ffffff;
   -webkit-text-stroke: 1px var(--comic-ink);
@@ -1898,7 +1951,11 @@ button {
   border-radius: 4px;
   transform: skewX(var(--comic-skew));
   border: 3.5px solid var(--comic-ink);
-  background: var(--comic-marker-grain), linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
+  background-color: #46d964;
+  background-image: var(--comic-marker-grain);
+  background-size: 250px 250px;
+  background-position: 50% 45%;
+  background-blend-mode: multiply;
   box-shadow: 5px 5px 0 var(--comic-ink);
   color: #ffffff;
   -webkit-text-stroke: 1px var(--comic-ink);
@@ -2032,7 +2089,10 @@ button {
   max-width: calc(100% - 24px);
   padding: 9px 20px;
   border-radius: 4px;
-  background: var(--comic-marker-grain), linear-gradient(180deg, #fef08a 0%, #facc15 100%);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 260px 260px;
+  background-blend-mode: multiply;
   border: 3.5px solid var(--comic-ink);
   box-shadow: 5px 5px 0 var(--comic-ink);
   display: inline-flex;
@@ -2050,17 +2110,17 @@ button {
 }
 
 .stage-manual-pill.is-aim-stinky {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #86efac 0%, #4ade80 100%);
+  background-color: #5ee67b;
   color: #052e16;
 }
 
 .stage-manual-pill.is-aim-pinky {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #f9a8d4 0%, #f472b6 100%);
+  background-color: #f688c2;
   color: #0f172a;
 }
 
 .stage-manual-pill.is-aim-livliv {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #7dd3fc 0%, #38bdf8 100%);
+  background-color: #54c6fb;
   color: #0f172a;
 }
 
@@ -2159,7 +2219,11 @@ button {
   border-radius: 4px;
   transform: skewX(var(--comic-skew));
   border: 3.5px solid var(--comic-ink);
-  background: var(--comic-marker-grain), linear-gradient(180deg, #fde047 0%, #f59e0b 100%);
+  background-color: #facc15;
+  background-image: var(--comic-marker-grain);
+  background-size: 220px 220px;
+  background-position: 65% 20%;
+  background-blend-mode: multiply;
   color: var(--comic-ink);
   font-family: var(--font-comic);
   font-size: 18px;
@@ -2284,24 +2348,40 @@ body.has-sandbox .stage-menu-btn {
 }
 
 .stage-menu-action--primary {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
+  background-color: #46d964;
+  background-image: var(--comic-marker-grain);
+  background-size: 260px 260px;
+  background-position: 10% 20%;
+  background-blend-mode: multiply;
   color: #ffffff;
   -webkit-text-stroke: 1.2px var(--comic-ink);
   text-shadow: 2px 2px 0 var(--comic-ink);
 }
 
 .stage-menu-action--amber {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #fde047 0%, #f59e0b 100%);
+  background-color: #facc15;
+  background-image: var(--comic-marker-grain);
+  background-size: 260px 260px;
+  background-position: 45% 55%;
+  background-blend-mode: multiply;
   color: var(--comic-ink);
 }
 
 .stage-menu-action--soft {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #7dd3fc 0%, #38bdf8 100%);
+  background-color: #54c6fb;
+  background-image: var(--comic-marker-grain);
+  background-size: 260px 260px;
+  background-position: 80% 30%;
+  background-blend-mode: multiply;
   color: var(--comic-ink);
 }
 
 .stage-menu-action--danger {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #f87171 0%, #ef4444 100%);
+  background-color: #f46666;
+  background-image: var(--comic-marker-grain);
+  background-size: 260px 260px;
+  background-position: 25% 75%;
+  background-blend-mode: multiply;
   color: #ffffff;
   -webkit-text-stroke: 1.2px var(--comic-ink);
   text-shadow: 2px 2px 0 var(--comic-ink);
@@ -2519,7 +2599,10 @@ body.has-sandbox .stage-menu-btn {
   padding: 12px 28px;
   border-radius: 4px;
   transform: skewX(var(--comic-skew));
-  background: var(--comic-marker-grain), linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
+  background-color: #46d964;
+  background-image: var(--comic-marker-grain);
+  background-size: 260px 260px;
+  background-blend-mode: multiply;
   border: 4px solid var(--comic-ink);
   box-shadow: 6px 6px 0 var(--comic-ink);
   color: #ffffff;
@@ -2547,7 +2630,7 @@ body.has-sandbox .stage-menu-btn {
 }
 
 .stage-end-btn--next {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
+  background-color: #3bb9f7;
 }
 
 /* ==========================================================================
@@ -2609,7 +2692,10 @@ body.has-sandbox .stage-menu-btn {
   border-radius: 6px;
   transform: rotate(-2deg);
   border: 4px solid var(--comic-ink);
-  background: var(--comic-marker-grain), linear-gradient(180deg, #fef08a 0%, #facc15 100%);
+  background-color: #fde047;
+  background-image: var(--comic-marker-grain);
+  background-size: 200px 200px;
+  background-blend-mode: multiply;
   color: var(--comic-ink);
   box-shadow: 5px 5px 0 var(--comic-ink);
   transition: background-color 120ms ease, transform 90ms ease, box-shadow 90ms ease;
@@ -2626,7 +2712,7 @@ body.has-sandbox .stage-menu-btn {
 }
 
 .inventory-toggle-btn[aria-expanded='true'] {
-  background: var(--comic-marker-grain), linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
+  background-color: #3bb9f7;
   transform: rotate(0deg);
 }
 
@@ -2687,17 +2773,26 @@ body.has-sandbox .stage-menu-btn {
 }
 
 .inventory-active-pill--buff {
-  background: var(--comic-marker-grain), #7dd3fc;
+  background-color: #7dd3fc;
+  background-image: var(--comic-marker-grain);
+  background-size: 200px 200px;
+  background-blend-mode: multiply;
   color: var(--comic-ink);
 }
 
 .inventory-active-pill--fire {
-  background: var(--comic-marker-grain), #fca5a5;
+  background-color: #fca5a5;
+  background-image: var(--comic-marker-grain);
+  background-size: 200px 200px;
+  background-blend-mode: multiply;
   color: #7f1d1d;
 }
 
 .inventory-active-pill--debuff {
-  background: var(--comic-marker-grain), #86efac;
+  background-color: #86efac;
+  background-image: var(--comic-marker-grain);
+  background-size: 200px 200px;
+  background-blend-mode: multiply;
   color: #052e16;
 }
 

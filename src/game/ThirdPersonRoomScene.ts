@@ -1308,7 +1308,6 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
     if (this.mrsHassStatusText) {
       const badges: string[] = [];
       if (this.mrsHassStunnedTurns > 0) badges.push('⚡ STUNNED');
-      if (this.mrsHassDucking) badges.push('⬇️ DUCKING');
       this.mrsHassStatusText.setText(badges.join(' · '));
     }
   }

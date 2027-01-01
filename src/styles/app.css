@@ -2339,6 +2339,15 @@ body.has-sandbox .stage-menu-btn {
   gap: 12px;
 }
 
+.stage-keys-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 3px solid var(--comic-ink);
+}
+
 .stage-keys-title {
   margin: 0;
   font-family: var(--font-comic);
@@ -2347,10 +2356,44 @@ body.has-sandbox .stage-menu-btn {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--comic-ink);
+}
+
+.stage-keys-header-controls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
+  flex-shrink: 0;
+}
+
+.stage-keys-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0;
+  border-radius: 4px;
+  transform: skewX(var(--comic-skew));
+  border: 3px solid var(--comic-ink);
+  background: #ffffff;
+  color: var(--comic-ink);
+  font-family: var(--font-comic);
+  font-size: 19px;
+  font-weight: 900;
+  box-shadow: 3px 3px 0 var(--comic-ink);
+  cursor: pointer;
+  transition: transform 90ms ease, background-color 110ms ease, box-shadow 90ms ease;
+}
+
+.stage-keys-close-btn:hover {
+  background: #fca5a5;
+  transform: skewX(var(--comic-skew)) translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--comic-ink);
+}
+
+.stage-keys-close-btn:active {
+  transform: skewX(var(--comic-skew)) translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--comic-ink);
 }
 
 .stage-keys-list {
@@ -2391,25 +2434,6 @@ body.has-sandbox .stage-menu-btn {
   font-weight: 800;
   color: var(--comic-ink);
   text-align: right;
-}
-
-.stage-keys-footer {
-  margin: 4px 0 0;
-  padding: 10px 14px;
-  border-radius: 4px;
-  transform: skewX(-5deg);
-  background: var(--comic-marker-grain), #fde047;
-  border: 3px solid var(--comic-ink);
-  box-shadow: 4px 4px 0 var(--comic-ink);
-  color: var(--comic-ink);
-  font-family: var(--font-comic);
-  font-size: 16px;
-  font-weight: 900;
-  text-align: center;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
 }
 
 .stage-end-card {

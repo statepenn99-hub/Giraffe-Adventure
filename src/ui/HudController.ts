@@ -438,12 +438,23 @@ export class HudController {
     keysCard.setAttribute('aria-modal', 'true');
     keysCard.setAttribute('aria-labelledby', 'stage-keys-title');
 
-    const keysTitle = createEl('h2', 'stage-keys-title');
+    const keysHeader = createEl('div', 'stage-keys-header');
+    const keysTitle = createEl('h2', 'stage-keys-title', 'Controls & Key Guide');
     keysTitle.id = 'stage-keys-title';
-    keysTitle.append(
-      createEl('span', '', '⌨️ Controls & Key Guide'),
-      createKbd('ESC', 'hud-kbd--lg hud-kbd--accent'),
+
+    const keysHeaderControls = createEl('div', 'stage-keys-header-controls');
+    const keysCloseBtn = createEl('button', 'stage-keys-close-btn', '✕');
+    keysCloseBtn.type = 'button';
+    keysCloseBtn.setAttribute('aria-label', 'Close controls and key guide');
+    keysCloseBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setKeysMenuOpen(false);
+    });
+    keysHeaderControls.append(
+      createKbd('ESC', 'hud-kbd--accent'),
+      keysCloseBtn,
     );
+    keysHeader.append(keysTitle, keysHeaderControls);
 
     const keysList = createEl('ul', 'stage-keys-list');
     const bindings: Array<{
@@ -516,19 +527,7 @@ export class HudController {
       keysList.append(li);
     }
 
-    const keysFooter = createEl('div', 'stage-keys-footer hud-interactive');
-    keysFooter.append(
-      createEl('span', '', 'Press'),
-      createKbd('ESC', 'hud-kbd--accent'),
-      createEl('span', '', 'or tap here to close and keep playing!'),
-    );
-    this.bindClickable(
-      keysFooter,
-      () => this.setKeysMenuOpen(false),
-      'Close key guide',
-    );
-
-    keysCard.append(keysTitle, keysList, keysFooter);
+    keysCard.append(keysHeader, keysList);
     this.keysBackdrop.append(keysCard);
 
     // =========================================================================

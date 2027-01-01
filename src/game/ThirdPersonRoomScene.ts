@@ -67,6 +67,7 @@ import {
   pickMrsHassNextLane,
   resolveLivLivAttackMode,
   shouldMrsHassDuck,
+  shouldMrsHassMoveAfterAttack,
   shouldSkipPlayerTurnNoActions,
   stepAimValue,
   toggleCompanionQueue,
@@ -296,6 +297,7 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
   private mrsHassTargetX = 0;
   private mrsHassDucking = false;
   private mrsHassLastAttack: MrsHassAttackType | null = null;
+  private mrsHassPendingAttack: MrsHassAttackType | null = null;
   private mrsHassEatTimer = 2.2;
   private mrsHassEatingPose = false;
   private mrsHassPoseOverride: string | null = null;
@@ -592,6 +594,7 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
     this.mrsHassTargetX = 0;
     this.mrsHassDucking = false;
     this.mrsHassLastAttack = null;
+    this.mrsHassPendingAttack = null;
     this.mrsHassPoseOverride = null;
     this.mrsHassPoseTimer = 0;
     this.ceciliaRescued = false;
@@ -2147,19 +2150,34 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
 
     if (this.mrsHassStunnedTurns > 0) {
       this.mrsHassStunnedTurns -= 1;
+      this.mrsHassPendingAttack = null;
       this.statusIcon = '⚡';
       this.statusBanner = '⚡ Mrs. Hass is stunned!';
       this.pushLog('⚡ Mrs. Hass is stunned and skips her attack!');
       this.enemyTurnAttackFired = true;
     } else {
-      // Strafe side-to-side to a fresh lane!
-      const nextLane = pickMrsHassNextLane(this.mrsHassX);
-      this.mrsHassTargetX = nextLane;
-      this.mrsHassDucking = shouldMrsHassDuck(nextLane, this.tuning.mrsHassDuckChance);
-      this.statusIcon = '👵';
-      this.statusBanner = this.mrsHassDucking
-        ? '👵 Mrs. Hass moves & ducks behind the table!'
-        : '👵 Mrs. Hass is getting ready to attack!';
+      const plannedAttack = pickMrsHassAttack(
+        this.smokeScreenTurns,
+        this.mrsHassLastAttack,
+      );
+      this.mrsHassPendingAttack = plannedAttack;
+
+      if (shouldMrsHassMoveAfterAttack(plannedAttack)) {
+        // Puff Smoke Screen FIRST, then slip to a new lane under cover of the smoke!
+        this.mrsHassTargetX = this.mrsHassX;
+        this.mrsHassDucking = false;
+        this.statusIcon = '👵';
+        this.statusBanner = '👵 Mrs. Hass is getting ready to attack!';
+      } else {
+        // Strafe side-to-side to a fresh lane!
+        const nextLane = pickMrsHassNextLane(this.mrsHassX);
+        this.mrsHassTargetX = nextLane;
+        this.mrsHassDucking = shouldMrsHassDuck(nextLane, this.tuning.mrsHassDuckChance);
+        this.statusIcon = '👵';
+        this.statusBanner = this.mrsHassDucking
+          ? '👵 Mrs. Hass moves & ducks behind the table!'
+          : '👵 Mrs. Hass is getting ready to attack!';
+      }
     }
 
     this.publishSnapshot();
@@ -2215,7 +2233,10 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
   }
 
   private executeMrsHassAttack(): void {
-    const attack = pickMrsHassAttack(this.smokeScreenTurns, this.mrsHassLastAttack);
+    const attack =
+      this.mrsHassPendingAttack ??
+      pickMrsHassAttack(this.smokeScreenTurns, this.mrsHassLastAttack);
+    this.mrsHassPendingAttack = null;
     this.mrsHassLastAttack = attack;
     const weakScale = this.activeModifiers.enemiesWeakenedActive ? 0.5 : 1;
 
@@ -2288,10 +2309,11 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
         spinSpeed: 680,
       });
     } else if (attack === 'smoke_screen') {
-      // Slow, super readable cigarette puff animation BEFORE the giant smoke screen hides Mrs. Hass!
+      // Slow, super readable cigarette puff animation BEFORE the giant smoke screen hides Mrs. Hass,
+      // then she slips to a fresh lane under cover of the smoke so the player can't track her!
       this.smokePuffAnimating = true;
       this.mrsHassPoseOverride = 'mrs_hass_smoke_toss';
-      this.mrsHassPoseTimer = 1.65;
+      this.mrsHassPoseTimer = 1.45;
       this.statusIcon = '🚬';
       this.statusBanner = '🚬 Mrs. Hass takes a big smoky puff...';
       this.spawnFloatingText(
@@ -2304,7 +2326,7 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
       // Two cute rising cigarette puff rings while she inhales/exhales!
       for (let i = 0; i < 2; i += 1) {
         this.time.delayedCall(250 + i * 420, () => {
-          if (this.phase === 'victory') return;
+          if (this.phase !== 'enemy_turn') return;
           const puffOrigin = project3D(this.mrsHassX + 36, 175, MRS_HASS_Z - 20);
           const puff = this.add.image(puffOrigin.screenX, puffOrigin.screenY, 'vfx_smoke_cloud');
           this.scaleSpriteToHeight(puff, 42);
@@ -2326,7 +2348,7 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
 
       // Billow out the giant smoke screen and hide Mrs. Hass inside!
       this.time.delayedCall(1050, () => {
-        if (this.phase === 'victory') {
+        if (this.phase !== 'enemy_turn') {
           this.smokePuffAnimating = false;
           return;
         }
@@ -2334,7 +2356,7 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
         this.smokeScreenTurns = this.tuning.mrsHassSmokeTurns;
         this.spawnSmokeScreenVisuals();
         this.statusIcon = '💨';
-        this.statusBanner = '💨 SMOKE SCREEN! Where is Mrs. Hass?!';
+        this.statusBanner = '💨 SMOKE SCREEN! Where did Mrs. Hass go?!';
         this.spawnFloatingText(
           { x: this.mrsHassX, y: 205, z: MRS_HASS_Z },
           '💨 SMOKE SCREEN!',
@@ -2342,12 +2364,27 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
           26,
         );
         this.pushLog(
-          `💨 Mrs. Hass puffed a thick smoke screen hiding herself for ${this.smokeScreenTurns} turns!`,
+          `💨 Mrs. Hass puffed a thick smoke screen and slipped to a new hiding spot!`,
         );
       });
 
+      // Once the smoke clouds fully conceal her, secretly move her to a fresh lane!
       this.time.delayedCall(1750, () => {
+        if (this.phase !== 'enemy_turn') {
+          this.smokePuffAnimating = false;
+          return;
+        }
+        this.mrsHassPoseTimer = 0;
+        this.mrsHassPoseOverride = null;
         this.smokePuffAnimating = false;
+        this.mrsHassSprite?.setVisible(false);
+        this.mrsHassShadow?.setVisible(false);
+        this.mrsHassHpContainer?.setVisible(false);
+
+        const nextLane = pickMrsHassNextLane(this.mrsHassX);
+        this.mrsHassX = nextLane;
+        this.mrsHassTargetX = nextLane;
+        this.mrsHassDucking = false;
       });
     } else {
       // Cat Litter Clump Toss!

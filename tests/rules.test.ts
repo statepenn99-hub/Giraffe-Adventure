@@ -70,6 +70,7 @@ import {
   pickRandomPowerUpDrop,
   resolveLivLivAttackMode,
   shouldMrsHassDuck,
+  shouldMrsHassMoveAfterAttack,
   shouldOogiBellyFlop,
   shouldShatterProp,
   shouldSkipPlayerTurnNoActions,
@@ -1601,6 +1602,13 @@ describe('game rules', () => {
       }
       const nextAfterBurp = pickMrsHassAttack(0, 'cat_food_burp', () => 0);
       expect(nextAfterBurp).not.toBe('cat_food_burp');
+    });
+
+    it('moves Mrs. Hass AFTER her attack only for smoke_screen so she relocates unseen', () => {
+      expect(shouldMrsHassMoveAfterAttack('smoke_screen')).toBe(true);
+      expect(shouldMrsHassMoveAfterAttack('cat_food_burp')).toBe(false);
+      expect(shouldMrsHassMoveAfterAttack('bra_slingshot')).toBe(false);
+      expect(shouldMrsHassMoveAfterAttack('litter_clumps')).toBe(false);
     });
 
     it('randomizes Dining Room YOLO aim widely and never cheats by peeking at Mrs. Hass during Smoke Screen', () => {

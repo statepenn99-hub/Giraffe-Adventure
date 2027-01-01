@@ -1271,6 +1271,13 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
   private curtainWindGraphics: Phaser.GameObjects.Graphics | null = null;
   private reactionSlowMo: ReactionSlowMoState = createInitialSlowMoState();
   private readonly activePowerUpPuffs = new Set<Phaser.GameObjects.Container>();
+  private readonly activeFloatingTexts: Array<{
+    label: Phaser.GameObjects.Text;
+    startY: number;
+    targetY: number;
+    elapsedMs: number;
+  }> = [];
+  private readonly transientEffects = new Set<Phaser.GameObjects.GameObject>();
   private curtainColliderActive = false;
   private curtainColliderSize: { w: number; h: number } | null = null;
   private curtainColliderBounds: { x: number; y: number; width: number; height: number } | null =
@@ -1457,6 +1464,7 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
 
     this.syncVisualsFromPhysics(dt);
     this.updatePoseTimers(rawDt);
+    this.updateFloatingTexts(rawDt);
     this.updateShrapnel(dt);
     this.updateLitterBits(dt);
     this.updateStinkTrails(dt);
@@ -3090,6 +3098,20 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
       }
     }
     this.activePowerUpPuffs.clear();
+
+    for (const entry of this.activeFloatingTexts) {
+      if (entry.label.scene) {
+        entry.label.destroy();
+      }
+    }
+    this.activeFloatingTexts.length = 0;
+
+    for (const fx of this.transientEffects) {
+      if (fx.scene) {
+        fx.destroy();
+      }
+    }
+    this.transientEffects.clear();
 
     if (this.activeHairball) {
       this.activeHairball.container.destroy(true);
@@ -12026,6 +12048,20 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
       }
     }
     this.activePowerUpPuffs.clear();
+
+    for (const entry of this.activeFloatingTexts) {
+      if (entry.label.scene) {
+        entry.label.destroy();
+      }
+    }
+    this.activeFloatingTexts.length = 0;
+
+    for (const fx of this.transientEffects) {
+      if (fx.scene) {
+        fx.destroy();
+      }
+    }
+    this.transientEffects.clear();
     this.actionFxGraphics?.clear();
     this.giraffePoseTimer = 0;
     this.drClawPoseTimer = 0;
@@ -12710,6 +12746,13 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
     g.setPosition(x, y);
     g.setScale(0.35);
 
+    this.transientEffects.add(g);
+    const cleanup = (): void => {
+      this.transientEffects.delete(g);
+      if (g.scene) {
+        g.destroy();
+      }
+    };
     this.tweens.add({
       targets: g,
       scaleX: 2.1,
@@ -12717,7 +12760,8 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
       alpha: 0,
       duration: 360,
       ease: 'Cubic.easeOut',
-      onComplete: () => g.destroy(),
+      onComplete: cleanup,
+      onStop: cleanup,
     });
   }
 
@@ -12746,6 +12790,13 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
       g.lineBetween(mx, my, ex, ey);
     }
 
+    this.transientEffects.add(g);
+    const cleanup = (): void => {
+      this.transientEffects.delete(g);
+      if (g.scene) {
+        g.destroy();
+      }
+    };
     this.tweens.add({
       targets: g,
       alpha: 0,
@@ -12753,7 +12804,8 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
       scaleY: 1.08,
       duration: 540,
       ease: 'Quad.easeOut',
-      onComplete: () => g.destroy(),
+      onComplete: cleanup,
+      onStop: cleanup,
     });
   }
 
@@ -12764,13 +12816,15 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
     color: string,
     fontSize = 20,
   ): void {
+    const safeX = Number.isFinite(x) ? x : this.currentWorldWidth * 0.5;
+    const safeY = Number.isFinite(y) ? y : FLOOR_Y * 0.5;
     const now = this.sceneElapsedSec;
     this.recentFloatingTexts = this.recentFloatingTexts.filter(
       (entry) => now - entry.timeSec <= FLOATING_TEXT_RECENT_WINDOW_SEC,
     );
 
-    const clampedX = clamp(x, 80, this.currentWorldWidth - 80);
-    let startY = clamp(y, 44, FLOOR_Y - 24);
+    const clampedX = clamp(safeX, 80, this.currentWorldWidth - 80);
+    let startY = clamp(safeY, 44, FLOOR_Y - 24);
 
     for (let nudge = 0; nudge < 4; nudge += 1) {
       const collides = this.recentFloatingTexts.some(
@@ -12800,21 +12854,46 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
 
     const targetY = Math.max(30, startY - FLOATING_TEXT_RISE_PX);
 
-    this.tweens.add({
-      targets: label,
-      y: targetY,
-      duration: FLOATING_TEXT_DURATION_MS,
-      ease: 'Cubic.easeOut',
+    this.activeFloatingTexts.push({
+      label,
+      startY,
+      targetY,
+      elapsedMs: 0,
     });
+  }
 
-    this.tweens.add({
-      targets: label,
-      alpha: 0,
-      delay: FLOATING_TEXT_HOLD_MS,
-      duration: FLOATING_TEXT_FADE_MS,
-      ease: 'Quad.easeIn',
-      onComplete: () => label.destroy(),
-    });
+  private updateFloatingTexts(rawDt: number): void {
+    if (this.activeFloatingTexts.length === 0) {
+      return;
+    }
+    const deltaMs = Math.max(0, rawDt * 1000);
+    for (let i = this.activeFloatingTexts.length - 1; i >= 0; i -= 1) {
+      const entry = this.activeFloatingTexts[i];
+      if (!entry.label.scene || !entry.label.active) {
+        this.activeFloatingTexts.splice(i, 1);
+        continue;
+      }
+
+      entry.elapsedMs += deltaMs;
+      if (entry.elapsedMs >= FLOATING_TEXT_DURATION_MS) {
+        entry.label.destroy();
+        this.activeFloatingTexts.splice(i, 1);
+        continue;
+      }
+
+      const riseT = clamp(entry.elapsedMs / FLOATING_TEXT_DURATION_MS, 0, 1);
+      const easedRise = 1 - Math.pow(1 - riseT, 3);
+      entry.label.setY(entry.startY + (entry.targetY - entry.startY) * easedRise);
+
+      if (entry.elapsedMs > FLOATING_TEXT_HOLD_MS) {
+        const fadeT = clamp(
+          (entry.elapsedMs - FLOATING_TEXT_HOLD_MS) / FLOATING_TEXT_FADE_MS,
+          0,
+          1,
+        );
+        entry.label.setAlpha(1 - fadeT * fadeT);
+      }
+    }
   }
 
   private flashContainer(container: Phaser.GameObjects.Container): void {

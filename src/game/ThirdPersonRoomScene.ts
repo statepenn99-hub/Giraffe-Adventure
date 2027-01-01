@@ -335,6 +335,12 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
   private readonly props = new Map<string, Prop3DRuntime>();
   private readonly bossProjectiles: BossProjectile3D[] = [];
   private readonly diaperRockets: DiaperRocket3D[] = [];
+  private readonly activeFloatingTexts: Array<{
+    label: Phaser.GameObjects.Text;
+    startY: number;
+    targetY: number;
+    elapsedMs: number;
+  }> = [];
 
   // Aiming visuals & pointer drag state
   private aimGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -534,6 +540,13 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
     this.bossProjectiles.length = 0;
     this.diaperRockets.length = 0;
     this.smokeClouds.length = 0;
+    for (const entry of this.activeFloatingTexts) {
+      if (entry.label.scene) {
+        entry.label.destroy();
+      }
+    }
+    this.activeFloatingTexts.length = 0;
+    this.tweens?.killAll();
     this.children.removeAll(true);
     this.tableSprite = null;
     this.giraffeSprite = null;
@@ -1136,6 +1149,7 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
     this.elapsedSec += dt;
 
     this.updateIdleAnimations(dt);
+    this.updateFloatingTexts(dt);
     this.updateGiraffeWalkHome(dt);
     this.updateMrsHassMotion(dt);
     this.updateSmokeClouds(dt);
@@ -2901,8 +2915,10 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
     fontSize = 22,
   ): void {
     const p = project3D(pos3d.x, pos3d.y + 40, pos3d.z);
+    const startY = Number.isFinite(p.screenY) ? p.screenY : WORLD_HEIGHT * 0.5;
+    const screenX = Number.isFinite(p.screenX) ? p.screenX : WORLD_WIDTH * 0.5;
     const txt = this.add
-      .text(p.screenX, p.screenY, text, {
+      .text(screenX, startY, text, {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: `${fontSize}px`,
         fontStyle: 'bold',
@@ -2913,14 +2929,37 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
       .setOrigin(0.5, 0.5)
       .setDepth(2900);
 
-    this.tweens.add({
-      targets: txt,
-      y: p.screenY - 76,
-      alpha: 0,
-      duration: 1750,
-      ease: 'Cubic.easeOut',
-      onComplete: () => txt.destroy(),
+    this.activeFloatingTexts.push({
+      label: txt,
+      startY,
+      targetY: startY - 76,
+      elapsedMs: 0,
     });
+  }
+
+  private updateFloatingTexts(dt: number): void {
+    if (this.activeFloatingTexts.length === 0) {
+      return;
+    }
+    const durationMs = 1750;
+    const deltaMs = Math.max(0, dt * 1000);
+    for (let i = this.activeFloatingTexts.length - 1; i >= 0; i -= 1) {
+      const entry = this.activeFloatingTexts[i];
+      if (!entry.label.scene || !entry.label.active) {
+        this.activeFloatingTexts.splice(i, 1);
+        continue;
+      }
+      entry.elapsedMs += deltaMs;
+      if (entry.elapsedMs >= durationMs) {
+        entry.label.destroy();
+        this.activeFloatingTexts.splice(i, 1);
+        continue;
+      }
+      const t = clamp(entry.elapsedMs / durationMs, 0, 1);
+      const eased = 1 - Math.pow(1 - t, 3);
+      entry.label.setY(entry.startY + (entry.targetY - entry.startY) * eased);
+      entry.label.setAlpha(1 - eased);
+    }
   }
 
   private spawnBurstRing3D(pos3d: Vec3, colorHex: number): void {

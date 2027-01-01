@@ -1,4 +1,3 @@
-import { assetUrl } from '../config/assetUrl.ts';
 import type { GameSnapshot, RoomTheme } from '../types/game.ts';
 import {
   advanceLevel1InteractiveState,
@@ -837,6 +836,7 @@ export class TutorialOverlay {
     this.renderedKey = renderKey;
 
     this.calloutVisual.innerHTML = '';
+    this.calloutVisual.hidden = false;
     this.calloutActions.innerHTML = '';
     this.calloutCard.classList.remove('is-teal', 'is-orange');
 
@@ -981,6 +981,7 @@ export class TutorialOverlay {
     this.renderedKey = renderKey;
 
     this.calloutVisual.innerHTML = '';
+    this.calloutVisual.hidden = true;
     this.calloutActions.innerHTML = '';
     this.calloutCard.classList.remove('is-teal', 'is-orange');
     this.calloutCard.classList.add(id === 'stage2_livliv' ? 'is-teal' : 'is-orange');
@@ -992,13 +993,6 @@ export class TutorialOverlay {
 
     if (id === 'stage2_livliv') {
       if (beat === 0) {
-        this.calloutVisual.append(
-          this.buildSpriteBadgeVisual(
-            assetUrl('assets/sprites/livliv_idle_thumb.png'),
-            '🍼 0/2 → 2/2',
-            'green',
-          ),
-        );
         this.calloutTitle.textContent = 'Meet Liv Liv! (2-Turn Charge)';
         this.calloutSub.textContent =
           'Her diaper fills up over 2 turns. Watch her green meter!';
@@ -1012,14 +1006,6 @@ export class TutorialOverlay {
         });
         this.calloutActions.append(nextBtn);
       } else {
-        this.calloutVisual.append(
-          this.buildDoubleSpriteVisual(
-            assetUrl('assets/sprites/livliv_diaper_pull.png'),
-            assetUrl('assets/sprites/diaper_projectile.png'),
-            '💨 Pick 3 · Big Boom!',
-            'green',
-          ),
-        );
         this.calloutTitle.textContent = 'Stink Waves = Ready!';
         this.calloutSub.textContent =
           'Pick 3 for a super-fast exploding diaper! Cooldown resets to 0/2.';
@@ -1035,13 +1021,6 @@ export class TutorialOverlay {
     } else {
       // Stage 3: Liv Liv's BLOWOUT!
       if (beat === 0) {
-        this.calloutVisual.append(
-          this.buildSpriteBadgeVisual(
-            assetUrl('assets/sprites/livliv_blowout.png'),
-            '💥 5 Turns · ━━▶ 2.5×',
-            'orange',
-          ),
-        );
         this.calloutTitle.textContent = "NEW! Liv Liv's BLOWOUT!";
         this.calloutSub.textContent =
           'Charges over 5 turns for a straight-line 2.5× mega-blast!';
@@ -1055,17 +1034,9 @@ export class TutorialOverlay {
         });
         this.calloutActions.append(nextBtn);
       } else {
-        this.calloutVisual.append(
-          this.buildDoubleSpriteVisual(
-            assetUrl('assets/sprites/livliv_blowout.png'),
-            assetUrl('assets/sprites/diaper_projectile.png'),
-            '⚡ Auto-Fires 1st!',
-            'orange',
-          ),
-        );
         this.calloutTitle.textContent = 'Pick 3 When Flashing!';
         this.calloutSub.textContent =
-          'Blowout fires first & resets both meters. 🙈 Watch out if blind!';
+          'Blowout fires first & resets both meters. Watch out if blind!';
         const gotItBtn = createEl('button', 'tut-action-btn is-primary', 'Got It!');
         gotItBtn.type = 'button';
         gotItBtn.addEventListener('click', (e) => {
@@ -1078,41 +1049,6 @@ export class TutorialOverlay {
     }
 
     this.syncAnchorGeometry();
-  }
-
-  private buildSpriteBadgeVisual(
-    spriteSrc: string,
-    badgeLabel: string,
-    tone: 'green' | 'orange',
-  ): HTMLElement {
-    const wrap = createEl('div', 'tut-sprite-vis');
-    const img = createEl('img', 'tut-sprite-img');
-    img.src = spriteSrc;
-    img.alt = '';
-    const pill = createEl('span', `tut-sprite-pill is-${tone}`, badgeLabel);
-    wrap.append(img, pill);
-    return wrap;
-  }
-
-  private buildDoubleSpriteVisual(
-    spriteA: string,
-    spriteB: string,
-    badgeLabel: string,
-    tone: 'green' | 'orange',
-  ): HTMLElement {
-    const wrap = createEl('div', 'tut-sprite-vis');
-    const row = createEl('div', 'tut-sprite-pair');
-    const imgA = createEl('img', 'tut-sprite-img');
-    imgA.src = spriteA;
-    imgA.alt = '';
-    const arrow = createEl('span', 'tut-sprite-arrow', '➜');
-    const imgB = createEl('img', 'tut-sprite-img is-proj');
-    imgB.src = spriteB;
-    imgB.alt = '';
-    row.append(imgA, arrow, imgB);
-    const pill = createEl('span', `tut-sprite-pill is-${tone}`, badgeLabel);
-    wrap.append(row, pill);
-    return wrap;
   }
 
   private showCallout(): void {

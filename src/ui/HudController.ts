@@ -98,8 +98,9 @@ export class HudController {
   private readonly manualPill: HTMLDivElement;
   private readonly manualToyLabel: HTMLSpanElement;
 
-  // Temporary Super Stink Countdown Pill (ONLY visible during super_stink)
+  // Temporary Super Stink Starburst + Countdown (ONLY visible during super_stink)
   private readonly stinkPill: HTMLDivElement;
+  private readonly stinkTimer: HTMLSpanElement;
 
   // ESC Key Guide Popup (#stage-overlay-root)
   private readonly keysBackdrop: HTMLDivElement;
@@ -146,7 +147,7 @@ export class HudController {
     this.pickCenterCard.setAttribute('aria-label', 'Select your toys');
 
     const pickHeader = createEl('div', 'stage-pick-header');
-    const pickTitle = createEl('h2', 'stage-pick-title', '🦒 Select Your Toys!');
+    const pickTitle = createEl('h2', 'stage-pick-title', 'SELECT YOUR TOYS!');
     pickHeader.append(pickTitle);
 
     const pickCardsRow = createEl('div', 'stage-pick-cards');
@@ -309,12 +310,19 @@ export class HudController {
     );
 
     // =========================================================================
-    // 4. TEMPORARY SUPER STINK COUNTDOWN PILL (ONLY during super_stink)
+    // 4. TEMPORARY SUPER STINK COMIC STARBURST (ONLY during super_stink)
     // =========================================================================
-    this.stinkPill = createEl('div', 'stage-stink-pill', '💨 SUPER STINK!');
+    this.stinkPill = createEl('div', 'stage-stink-pill');
     this.stinkPill.setAttribute('role', 'status');
     this.stinkPill.setAttribute('aria-live', 'polite');
     this.stinkPill.hidden = true;
+    const stinkArt = createEl('img', 'stage-stink-art');
+    stinkArt.src = assetUrl('assets/sprites/super_stink.png');
+    stinkArt.alt = 'SUPER STINK!';
+    stinkArt.draggable = false;
+    this.stinkTimer = createEl('span', 'stage-stink-timer', '');
+    this.stinkTimer.hidden = true;
+    this.stinkPill.append(stinkArt, this.stinkTimer);
 
     // =========================================================================
     // 4b. SKIPPING PLAYER TURN COMIC BURST (When only uncharged Liv Liv remains)
@@ -332,7 +340,7 @@ export class HudController {
     // =========================================================================
     // 4c. IN-GAME MENU BUTTON & MODAL (Restart Level / Quit to Main Splash)
     // =========================================================================
-    this.menuBtn = createEl('button', 'stage-menu-btn', '☰ Menu');
+    this.menuBtn = createEl('button', 'stage-menu-btn', 'MENU');
     this.menuBtn.type = 'button';
     this.menuBtn.setAttribute('aria-haspopup', 'dialog');
     this.menuBtn.setAttribute('aria-expanded', 'false');
@@ -356,7 +364,7 @@ export class HudController {
     menuCard.setAttribute('aria-modal', 'true');
     menuCard.setAttribute('aria-labelledby', 'stage-menu-title');
 
-    const menuTitle = createEl('h2', 'stage-menu-title', '🦒 Game Menu');
+    const menuTitle = createEl('h2', 'stage-menu-title', 'GAME MENU');
     menuTitle.id = 'stage-menu-title';
     this.menuSubtitle = createEl('p', 'stage-menu-subtitle', 'Level 1 · Bedroom');
 
@@ -365,7 +373,7 @@ export class HudController {
     const resumeBtn = createEl(
       'button',
       'stage-menu-action stage-menu-action--primary',
-      '▶ Resume',
+      'RESUME',
     );
     resumeBtn.type = 'button';
     resumeBtn.addEventListener('click', (event) => {
@@ -376,7 +384,7 @@ export class HudController {
     const restartBtn = createEl(
       'button',
       'stage-menu-action stage-menu-action--amber',
-      '🔄 Restart Level',
+      'RESTART LEVEL',
     );
     restartBtn.type = 'button';
     restartBtn.addEventListener('click', (event) => {
@@ -388,7 +396,7 @@ export class HudController {
     const keysBtn = createEl(
       'button',
       'stage-menu-action stage-menu-action--soft',
-      '⌨️ Controls & Keys',
+      'CONTROLS & KEYS',
     );
     keysBtn.type = 'button';
     keysBtn.addEventListener('click', (event) => {
@@ -400,7 +408,7 @@ export class HudController {
     const quitBtn = createEl(
       'button',
       'stage-menu-action stage-menu-action--danger',
-      '🏠 Quit to Main Splash',
+      'QUIT TO MAIN SPLASH',
     );
     quitBtn.type = 'button';
     quitBtn.addEventListener('click', (event) => {
@@ -971,8 +979,8 @@ export class HudController {
       refs.diaperBadge.classList.toggle('is-ready', diaperReady);
       refs.diaperBadge.classList.toggle('is-charging', !diaperReady);
       refs.diaperBadge.textContent = diaperReady
-        ? '💨 DIAPER FULL!'
-        : `🍼 Diaper ${charge}/${maxCharge}`;
+        ? 'READY!'
+        : `Diaper ${charge}/${maxCharge}`;
 
       if (blowoutUnlocked) {
         const bCharge = Math.max(0, Math.round(comp.blowoutCharge ?? 0));
@@ -982,32 +990,32 @@ export class HudController {
         refs.blowoutBadge.classList.toggle('is-ready', blowoutActive);
         refs.blowoutBadge.classList.toggle('is-charging', !blowoutActive);
         refs.blowoutBadge.textContent = blowoutActive
-          ? '💥 BLOWOUT ACTIVE!'
-          : `💥 Blowout ${bCharge}/${bMax}`;
+          ? 'BLOWOUT!'
+          : `Blowout ${bCharge}/${bMax}`;
       }
     }
 
     refs.poisonBadge.hidden = !isPoisoned && !isBlinded;
     if (isBlinded && isPoisoned) {
-      refs.poisonBadge.textContent = `🙈 Blind · 🤢 (${comp.poisonTurnsLeft})`;
+      refs.poisonBadge.textContent = `BLIND · POISON (${comp.poisonTurnsLeft})`;
     } else if (isBlinded) {
-      refs.poisonBadge.textContent = '🙈 Blind (Random Aim!)';
+      refs.poisonBadge.textContent = 'BLIND (RANDOM AIM!)';
     } else if (isPoisoned) {
-      refs.poisonBadge.textContent = `🤢 Poison (${comp.poisonTurnsLeft})`;
+      refs.poisonBadge.textContent = `POISON (${comp.poisonTurnsLeft})`;
     }
 
     if (comp.sittingOut) {
       refs.orderBadge.hidden = false;
       refs.orderBadge.className = 'pick-resting-badge';
-      refs.orderBadge.textContent = '💤 Resting';
+      refs.orderBadge.textContent = 'RESTING';
     } else if (comp.queuedIndex === 0) {
       refs.orderBadge.hidden = false;
       refs.orderBadge.className = 'pick-order-badge';
-      refs.orderBadge.textContent = '1st';
+      refs.orderBadge.textContent = '1ST!';
     } else if (comp.queuedIndex === 1) {
       refs.orderBadge.hidden = false;
       refs.orderBadge.className = 'pick-order-badge';
-      refs.orderBadge.textContent = '2nd';
+      refs.orderBadge.textContent = '2ND!';
     } else {
       refs.orderBadge.hidden = true;
     }
@@ -1040,10 +1048,10 @@ export class HudController {
     }
 
     const timeLeft = Math.max(0, snapshot.superStinkTimeLeft);
-    this.stinkPill.textContent =
-      timeLeft > 0
-        ? `💨 SUPER STINK! ${timeLeft.toFixed(1)}s`
-        : '💨 SUPER STINK!';
+    this.stinkTimer.hidden = timeLeft <= 0;
+    if (timeLeft > 0) {
+      this.stinkTimer.textContent = `${timeLeft.toFixed(1)}s`;
+    }
   }
 
   private renderEndOverlay(snapshot: GameSnapshot): void {

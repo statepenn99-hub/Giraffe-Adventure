@@ -1259,7 +1259,6 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
   private fanContainer: Phaser.GameObjects.Container | null = null;
   private fanAuraGraphics: Phaser.GameObjects.Graphics | null = null;
   private fanBladesGraphics: Phaser.GameObjects.Graphics | null = null;
-  private fanLabelText: Phaser.GameObjects.Text | null = null;
   private switchContainer: Phaser.GameObjects.Container | null = null;
   private switchGraphics: Phaser.GameObjects.Graphics | null = null;
   private litterBoxContainer: Phaser.GameObjects.Container | null = null;
@@ -3035,8 +3034,6 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
     this.fanContainer = null;
     this.fanAuraGraphics = null;
     this.fanBladesGraphics = null;
-    this.fanLabelText = null;
-
     this.switchContainer?.destroy(true);
     this.switchContainer = null;
     this.switchGraphics = null;
@@ -4025,18 +4022,6 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
       fanBladesGraphics,
     ];
 
-    const fanLabelText = this.add
-      .text(0, fan.height * 0.5 + 22, 'OFF', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: '#f8fafc',
-        backgroundColor: '#475569',
-        padding: { x: 6, y: 2 },
-      })
-      .setOrigin(0.5);
-    fanChildren.push(fanLabelText);
-
     fanContainer.add(fanChildren);
     fanContainer.setSize(fan.width + 26, fan.height + 36);
     fanContainer.setInteractive({ useHandCursor: true });
@@ -4049,7 +4034,6 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
     this.fanContainer = fanContainer;
     this.fanAuraGraphics = fanAuraGraphics;
     this.fanBladesGraphics = fanBladesGraphics;
-    this.fanLabelText = fanLabelText;
 
     // 2. Wall Switch static Box2D collider & Phaser container
     const sw = this.preset.wallSwitch;
@@ -4114,8 +4098,7 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
   private redrawFanVisuals(): void {
     const bladesG = this.fanBladesGraphics;
     const auraG = this.fanAuraGraphics;
-    const label = this.fanLabelText;
-    if (!auraG || !label) {
+    if (!auraG) {
       return;
     }
 
@@ -4281,29 +4264,6 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
       for (const b of frontBlades) {
         drawBlade(b.cosA, b.sinA);
       }
-    }
-
-    const slowMult = getFanSpeedMultiplier(
-      'slow',
-      this.tuning.fanSlowMultiplier,
-      this.tuning.fanFastMultiplier,
-    );
-    const fastMult = getFanSpeedMultiplier(
-      'fast',
-      this.tuning.fanSlowMultiplier,
-      this.tuning.fanFastMultiplier,
-    );
-    const fmt = (m: number) => (Number.isInteger(m) ? `${m}×` : `${m.toFixed(1)}×`);
-
-    if (isFast) {
-      label.setText(fmt(fastMult));
-      label.setStyle({ backgroundColor: '#d97706', color: '#ffffff' });
-    } else if (isSlow) {
-      label.setText(fmt(slowMult));
-      label.setStyle({ backgroundColor: '#0284c7', color: '#ffffff' });
-    } else {
-      label.setText('OFF');
-      label.setStyle({ backgroundColor: '#475569', color: '#f8fafc' });
     }
   }
 

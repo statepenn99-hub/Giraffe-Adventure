@@ -16,13 +16,20 @@ interface PickSquareRefs {
   name: HTMLDivElement;
   hpFill: HTMLDivElement;
   hpText: HTMLDivElement;
-  diaperWrap: HTMLDivElement;
-  diaperBadge: HTMLSpanElement;
-  diaperFill: HTMLDivElement;
-  blowoutWrap: HTMLDivElement;
-  blowoutBadge: HTMLSpanElement;
-  blowoutFill: HTMLDivElement;
+  chargePipsWrap: HTMLDivElement;
+  chargePips: HTMLImageElement[];
 }
+
+const DIAPER_PIP_PATHS = {
+  empty: 'assets/sprites/diaper_pip_empty.png',
+  green: 'assets/sprites/diaper_pip_green.png',
+  stink: 'assets/sprites/diaper_pip_stink.png',
+  orange: 'assets/sprites/diaper_pip_orange.png',
+  blowoutEmpty: 'assets/sprites/diaper_pip_blowout_empty.png',
+  blowoutFull: 'assets/sprites/diaper_pip_blowout_full.png',
+} as const;
+
+type DiaperPipState = keyof typeof DIAPER_PIP_PATHS;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -98,8 +105,9 @@ export class HudController {
   private readonly manualPill: HTMLDivElement;
   private readonly manualToyLabel: HTMLSpanElement;
 
-  // Temporary Super Stink Countdown Pill (ONLY visible during super_stink)
+  // Temporary Super Stink Starburst + Countdown (ONLY visible during super_stink)
   private readonly stinkPill: HTMLDivElement;
+  private readonly stinkTimer: HTMLSpanElement;
 
   // ESC Key Guide Popup (#stage-overlay-root)
   private readonly keysBackdrop: HTMLDivElement;
@@ -146,7 +154,7 @@ export class HudController {
     this.pickCenterCard.setAttribute('aria-label', 'Select your toys');
 
     const pickHeader = createEl('div', 'stage-pick-header');
-    const pickTitle = createEl('h2', 'stage-pick-title', '🦒 Select Your Toys!');
+    const pickTitle = createEl('h2', 'stage-pick-title', 'SELECT YOUR TOYS!');
     pickHeader.append(pickTitle);
 
     const pickCardsRow = createEl('div', 'stage-pick-cards');
@@ -309,12 +317,19 @@ export class HudController {
     );
 
     // =========================================================================
-    // 4. TEMPORARY SUPER STINK COUNTDOWN PILL (ONLY during super_stink)
+    // 4. TEMPORARY SUPER STINK COMIC STARBURST (ONLY during super_stink)
     // =========================================================================
-    this.stinkPill = createEl('div', 'stage-stink-pill', '💨 SUPER STINK!');
+    this.stinkPill = createEl('div', 'stage-stink-pill');
     this.stinkPill.setAttribute('role', 'status');
     this.stinkPill.setAttribute('aria-live', 'polite');
     this.stinkPill.hidden = true;
+    const stinkArt = createEl('img', 'stage-stink-art');
+    stinkArt.src = assetUrl('assets/sprites/super_stink.png');
+    stinkArt.alt = 'SUPER STINK!';
+    stinkArt.draggable = false;
+    this.stinkTimer = createEl('span', 'stage-stink-timer', '');
+    this.stinkTimer.hidden = true;
+    this.stinkPill.append(stinkArt, this.stinkTimer);
 
     // =========================================================================
     // 4b. SKIPPING PLAYER TURN COMIC BURST (When only uncharged Liv Liv remains)
@@ -332,7 +347,7 @@ export class HudController {
     // =========================================================================
     // 4c. IN-GAME MENU BUTTON & MODAL (Restart Level / Quit to Main Splash)
     // =========================================================================
-    this.menuBtn = createEl('button', 'stage-menu-btn', '☰ Menu');
+    this.menuBtn = createEl('button', 'stage-menu-btn', 'MENU');
     this.menuBtn.type = 'button';
     this.menuBtn.setAttribute('aria-haspopup', 'dialog');
     this.menuBtn.setAttribute('aria-expanded', 'false');
@@ -356,7 +371,7 @@ export class HudController {
     menuCard.setAttribute('aria-modal', 'true');
     menuCard.setAttribute('aria-labelledby', 'stage-menu-title');
 
-    const menuTitle = createEl('h2', 'stage-menu-title', '🦒 Game Menu');
+    const menuTitle = createEl('h2', 'stage-menu-title', 'GAME MENU');
     menuTitle.id = 'stage-menu-title';
     this.menuSubtitle = createEl('p', 'stage-menu-subtitle', 'Level 1 · Bedroom');
 
@@ -365,7 +380,7 @@ export class HudController {
     const resumeBtn = createEl(
       'button',
       'stage-menu-action stage-menu-action--primary',
-      '▶ Resume',
+      'RESUME',
     );
     resumeBtn.type = 'button';
     resumeBtn.addEventListener('click', (event) => {
@@ -376,7 +391,7 @@ export class HudController {
     const restartBtn = createEl(
       'button',
       'stage-menu-action stage-menu-action--amber',
-      '🔄 Restart Level',
+      'RESTART LEVEL',
     );
     restartBtn.type = 'button';
     restartBtn.addEventListener('click', (event) => {
@@ -388,7 +403,7 @@ export class HudController {
     const keysBtn = createEl(
       'button',
       'stage-menu-action stage-menu-action--soft',
-      '⌨️ Controls & Keys',
+      'CONTROLS & KEYS',
     );
     keysBtn.type = 'button';
     keysBtn.addEventListener('click', (event) => {
@@ -400,7 +415,7 @@ export class HudController {
     const quitBtn = createEl(
       'button',
       'stage-menu-action stage-menu-action--danger',
-      '🏠 Quit to Main Splash',
+      'QUIT TO MAIN SPLASH',
     );
     quitBtn.type = 'button';
     quitBtn.addEventListener('click', (event) => {
@@ -430,12 +445,23 @@ export class HudController {
     keysCard.setAttribute('aria-modal', 'true');
     keysCard.setAttribute('aria-labelledby', 'stage-keys-title');
 
-    const keysTitle = createEl('h2', 'stage-keys-title');
+    const keysHeader = createEl('div', 'stage-keys-header');
+    const keysTitle = createEl('h2', 'stage-keys-title', 'Controls & Key Guide');
     keysTitle.id = 'stage-keys-title';
-    keysTitle.append(
-      createEl('span', '', '⌨️ Controls & Key Guide'),
-      createKbd('ESC', 'hud-kbd--lg hud-kbd--accent'),
+
+    const keysHeaderControls = createEl('div', 'stage-keys-header-controls');
+    const keysCloseBtn = createEl('button', 'stage-keys-close-btn', '✕');
+    keysCloseBtn.type = 'button';
+    keysCloseBtn.setAttribute('aria-label', 'Close controls and key guide');
+    keysCloseBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setKeysMenuOpen(false);
+    });
+    keysHeaderControls.append(
+      createKbd('ESC', 'hud-kbd--accent'),
+      keysCloseBtn,
     );
+    keysHeader.append(keysTitle, keysHeaderControls);
 
     const keysList = createEl('ul', 'stage-keys-list');
     const bindings: Array<{
@@ -508,19 +534,7 @@ export class HudController {
       keysList.append(li);
     }
 
-    const keysFooter = createEl('div', 'stage-keys-footer hud-interactive');
-    keysFooter.append(
-      createEl('span', '', 'Press'),
-      createKbd('ESC', 'hud-kbd--accent'),
-      createEl('span', '', 'or tap here to close and keep playing!'),
-    );
-    this.bindClickable(
-      keysFooter,
-      () => this.setKeysMenuOpen(false),
-      'Close key guide',
-    );
-
-    keysCard.append(keysTitle, keysList, keysFooter);
+    keysCard.append(keysHeader, keysList);
     this.keysBackdrop.append(keysCard);
 
     // =========================================================================
@@ -678,25 +692,29 @@ export class HudController {
     const hpText = createEl('div', 'pick-square-hp-text', '45/45');
     hpWrap.append(hpTrack, hpText);
 
-    const diaperWrap = createEl('div', 'pick-diaper-wrap');
-    diaperWrap.hidden = true;
-    const diaperBadge = createEl('span', 'pick-diaper-badge is-charging', '🍼 Diaper 0/2');
-    const diaperTrack = createEl('div', 'pick-diaper-track');
-    const diaperFill = createEl('div', 'pick-diaper-fill');
-    diaperTrack.append(diaperFill);
-    diaperWrap.append(diaperBadge, diaperTrack);
-
-    const blowoutWrap = createEl('div', 'pick-blowout-wrap');
-    blowoutWrap.hidden = true;
-    const blowoutBadge = createEl(
-      'span',
-      'pick-blowout-badge is-charging',
-      '💥 Blowout 0/5',
-    );
-    const blowoutTrack = createEl('div', 'pick-blowout-track');
-    const blowoutFill = createEl('div', 'pick-blowout-fill');
-    blowoutTrack.append(blowoutFill);
-    blowoutWrap.append(blowoutBadge, blowoutTrack);
+    const chargePipsWrap = createEl('div', 'pick-charge-pips');
+    chargePipsWrap.setAttribute('role', 'img');
+    chargePipsWrap.hidden = true;
+    const chargePips: HTMLImageElement[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const isBlowoutPip = i === 4;
+      const pip = createEl(
+        'img',
+        isBlowoutPip
+          ? 'pick-charge-pip pick-charge-pip--blowout'
+          : 'pick-charge-pip',
+      );
+      const initialState: DiaperPipState = isBlowoutPip
+        ? 'blowoutEmpty'
+        : 'empty';
+      pip.src = assetUrl(DIAPER_PIP_PATHS[initialState]);
+      pip.dataset.state = initialState;
+      pip.alt = '';
+      pip.draggable = false;
+      pip.setAttribute('aria-hidden', 'true');
+      chargePips.push(pip);
+      chargePipsWrap.append(pip);
+    }
 
     card.append(
       keyBadge,
@@ -705,8 +723,7 @@ export class HudController {
       name,
       poisonBadge,
       hpWrap,
-      diaperWrap,
-      blowoutWrap,
+      chargePipsWrap,
     );
     this.bindClickable(
       card,
@@ -721,12 +738,8 @@ export class HudController {
       name,
       hpFill,
       hpText,
-      diaperWrap,
-      diaperBadge,
-      diaperFill,
-      blowoutWrap,
-      blowoutBadge,
-      blowoutFill,
+      chargePipsWrap,
+      chargePips,
     };
   }
 
@@ -962,52 +975,91 @@ export class HudController {
     refs.card.setAttribute('aria-pressed', String(isQueued && !isCardDisabled));
     refs.card.setAttribute('aria-disabled', String(isCardDisabled));
 
-    refs.diaperWrap.hidden = !isArtillery;
-    refs.blowoutWrap.hidden = !blowoutUnlocked;
+    refs.chargePipsWrap.hidden = !isArtillery;
     if (isArtillery) {
       const charge = Math.max(0, Math.round(comp.diaperCharge ?? 0));
       const maxCharge = Math.max(1, Math.round(comp.diaperMaxCharge ?? 2));
-      refs.diaperFill.style.width = `${clampPercent(charge, maxCharge)}%`;
-      refs.diaperBadge.classList.toggle('is-ready', diaperReady);
-      refs.diaperBadge.classList.toggle('is-charging', !diaperReady);
-      refs.diaperBadge.textContent = diaperReady
-        ? '💨 DIAPER FULL!'
-        : `🍼 Diaper ${charge}/${maxCharge}`;
+      const bCharge = blowoutUnlocked
+        ? Math.max(0, Math.round(comp.blowoutCharge ?? 0))
+        : 0;
+      const bMax = Math.max(1, Math.round(comp.blowoutMaxCharge ?? 5));
+
+      const pipStates: DiaperPipState[] = [
+        charge >= 1 || bCharge >= 1 || diaperReady || blowoutReady
+          ? 'green'
+          : 'empty',
+        diaperReady || bCharge >= 2 || blowoutReady ? 'stink' : 'empty',
+        bCharge >= 3 || blowoutReady ? 'orange' : 'empty',
+        bCharge >= 4 || blowoutReady ? 'orange' : 'empty',
+        blowoutReady ? 'blowoutFull' : 'blowoutEmpty',
+      ];
+
+      const visibleCount = blowoutUnlocked ? 5 : 2;
+      refs.chargePipsWrap.classList.toggle('is-two-pips', !blowoutUnlocked);
+      for (let i = 0; i < refs.chargePips.length; i += 1) {
+        const pip = refs.chargePips[i];
+        pip.hidden = i >= visibleCount;
+        const nextState = pipStates[i];
+        if (pip.dataset.state !== nextState) {
+          pip.src = assetUrl(DIAPER_PIP_PATHS[nextState]);
+          pip.dataset.state = nextState;
+        }
+        pip.classList.toggle('is-stink', nextState === 'stink');
+        pip.classList.toggle(
+          'is-diaper-ready',
+          i === 1 && diaperReady && !blowoutReady && !comp.sittingOut,
+        );
+        pip.classList.toggle(
+          'is-blowout-ready',
+          i === 4 && blowoutReady && !comp.sittingOut,
+        );
+      }
 
       if (blowoutUnlocked) {
-        const bCharge = Math.max(0, Math.round(comp.blowoutCharge ?? 0));
-        const bMax = Math.max(1, Math.round(comp.blowoutMaxCharge ?? 5));
-        refs.blowoutFill.style.width = `${clampPercent(bCharge, bMax)}%`;
-        const blowoutActive = blowoutReady && !comp.sittingOut;
-        refs.blowoutBadge.classList.toggle('is-ready', blowoutActive);
-        refs.blowoutBadge.classList.toggle('is-charging', !blowoutActive);
-        refs.blowoutBadge.textContent = blowoutActive
-          ? '💥 BLOWOUT ACTIVE!'
-          : `💥 Blowout ${bCharge}/${bMax}`;
+        if (blowoutReady) {
+          refs.chargePipsWrap.setAttribute('aria-label', 'Blowout ready');
+        } else if (diaperReady) {
+          refs.chargePipsWrap.setAttribute(
+            'aria-label',
+            `Diaper Bomb ready, Blowout charge ${bCharge} of ${bMax}`,
+          );
+        } else {
+          refs.chargePipsWrap.setAttribute(
+            'aria-label',
+            `Diaper charge ${charge} of ${maxCharge}, Blowout charge ${bCharge} of ${bMax}`,
+          );
+        }
+      } else {
+        refs.chargePipsWrap.setAttribute(
+          'aria-label',
+          diaperReady
+            ? 'Diaper Bomb ready'
+            : `Diaper charge ${charge} of ${maxCharge}`,
+        );
       }
     }
 
     refs.poisonBadge.hidden = !isPoisoned && !isBlinded;
     if (isBlinded && isPoisoned) {
-      refs.poisonBadge.textContent = `🙈 Blind · 🤢 (${comp.poisonTurnsLeft})`;
+      refs.poisonBadge.textContent = `BLIND · POISON (${comp.poisonTurnsLeft})`;
     } else if (isBlinded) {
-      refs.poisonBadge.textContent = '🙈 Blind (Random Aim!)';
+      refs.poisonBadge.textContent = 'BLIND (RANDOM AIM!)';
     } else if (isPoisoned) {
-      refs.poisonBadge.textContent = `🤢 Poison (${comp.poisonTurnsLeft})`;
+      refs.poisonBadge.textContent = `POISON (${comp.poisonTurnsLeft})`;
     }
 
     if (comp.sittingOut) {
       refs.orderBadge.hidden = false;
       refs.orderBadge.className = 'pick-resting-badge';
-      refs.orderBadge.textContent = '💤 Resting';
+      refs.orderBadge.textContent = 'RESTING';
     } else if (comp.queuedIndex === 0) {
       refs.orderBadge.hidden = false;
       refs.orderBadge.className = 'pick-order-badge';
-      refs.orderBadge.textContent = '1st';
+      refs.orderBadge.textContent = '1ST!';
     } else if (comp.queuedIndex === 1) {
       refs.orderBadge.hidden = false;
       refs.orderBadge.className = 'pick-order-badge';
-      refs.orderBadge.textContent = '2nd';
+      refs.orderBadge.textContent = '2ND!';
     } else {
       refs.orderBadge.hidden = true;
     }
@@ -1040,10 +1092,10 @@ export class HudController {
     }
 
     const timeLeft = Math.max(0, snapshot.superStinkTimeLeft);
-    this.stinkPill.textContent =
-      timeLeft > 0
-        ? `💨 SUPER STINK! ${timeLeft.toFixed(1)}s`
-        : '💨 SUPER STINK!';
+    this.stinkTimer.hidden = timeLeft <= 0;
+    if (timeLeft > 0) {
+      this.stinkTimer.textContent = `${timeLeft.toFixed(1)}s`;
+    }
   }
 
   private renderEndOverlay(snapshot: GameSnapshot): void {

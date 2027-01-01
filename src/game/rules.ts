@@ -1850,6 +1850,18 @@ export function isShotBlockedByTableDuck(
 }
 
 /**
+ * Returns true when Mrs. Hass should strafe AFTER performing her attack rather
+ * than before it. For `smoke_screen`, she puffs the smoke cloud first and only
+ * moves to a new lane once the smoke conceals her so the player cannot track
+ * where she went.
+ */
+export function shouldMrsHassMoveAfterAttack(
+  attack: MrsHassAttackType,
+): boolean {
+  return attack === 'smoke_screen';
+}
+
+/**
  * Chooses Mrs. Hass's next attack among her 4 signature moves.
  * Avoids picking Smoke Screen while a smoke screen is already active.
  */

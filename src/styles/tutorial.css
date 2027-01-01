@@ -173,11 +173,12 @@
   display: none;
 }
 
+/* Counter-skew buttons inside the slanted tutorial callout so we never nest a parallelogram inside another */
 .tut-action-btn {
   min-height: 44px;
-  padding: 8px 18px;
-  border-radius: 4px;
-  transform: skewX(-6deg);
+  padding: 8px 20px;
+  border-radius: 3px;
+  transform: skewX(4deg);
   border: 3px solid #0f172a;
   background: #fffdf4;
   color: #0f172a;
@@ -203,12 +204,12 @@
 
 .tut-action-btn:hover {
   filter: brightness(1.06);
-  transform: skewX(-6deg) translate(-1px, -2px);
+  transform: skewX(4deg) translate(-1px, -2px);
   box-shadow: 5px 6px 0 #0f172a;
 }
 
 .tut-action-btn:active {
-  transform: skewX(-6deg) translate(2px, 2px);
+  transform: skewX(4deg) translate(2px, 2px);
   box-shadow: 1px 1px 0 #0f172a;
 }
 

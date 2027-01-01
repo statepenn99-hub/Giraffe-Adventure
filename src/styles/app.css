@@ -301,6 +301,12 @@ button {
   box-shadow: 1px 1px 0 var(--comic-ink);
 }
 
+/* Keep keycaps upright inside slanted banners — never nest a parallelogram inside another */
+.hud-chip .hud-kbd,
+.stage-manual-pill .hud-kbd {
+  transform: skewX(9deg);
+}
+
 .hud-chip--green {
   background-color: #5ee67b;
   background-image: var(--comic-marker-grain);
@@ -896,18 +902,78 @@ button {
 }
 
 .splash-footer {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 20px;
-  padding: 14px 22px;
+  gap: 24px;
+  padding: 20px 30px 16px;
   background-color: #fde047;
   background-image: var(--comic-marker-grain);
   background-size: 340px 340px;
   background-blend-mode: multiply;
   border-top: 5px solid var(--comic-ink);
   flex: 0 0 auto;
+  overflow: visible;
+}
+
+.splash-continue-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.splash-continue-burst {
+  position: absolute;
+  top: -22px;
+  right: -28px;
+  width: 78px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transform: rotate(10deg);
+  z-index: 3;
+}
+
+.splash-burst-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.splash-burst-text {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 0.92;
+  color: #ffffff;
+  font-family: var(--font-comic);
+  font-weight: 900;
+  text-shadow:
+    1.5px 1.5px 0 var(--comic-ink),
+    -1px -1px 0 var(--comic-ink),
+    1px -1px 0 var(--comic-ink),
+    -1px 1px 0 var(--comic-ink);
+}
+
+.splash-burst-prefix {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.splash-burst-num {
+  font-size: 19px;
 }
 
 @keyframes splash-play-bounce {
@@ -963,22 +1029,6 @@ button {
   -webkit-text-stroke: 1.5px var(--comic-ink);
   text-shadow: 2px 2px 0 var(--comic-ink);
   animation: splash-play-bounce 1.8s ease-in-out infinite;
-}
-
-.splash-continue-level {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 2px;
-  background: var(--comic-ink);
-  border: 2px solid var(--comic-yellow);
-  color: var(--comic-yellow);
-  font-family: var(--font-comic);
-  font-size: 13px;
-  font-weight: 900;
-  -webkit-text-stroke: 0;
-  text-shadow: none;
-  letter-spacing: 0.05em;
 }
 
 .splash-new-btn {
@@ -2723,27 +2773,29 @@ body.has-sandbox .stage-menu-btn {
 
 .inventory-count-badge {
   position: absolute;
-  top: -9px;
-  right: -9px;
+  top: -15px;
+  right: -15px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 7px;
-  border-radius: 3px;
-  transform: skewX(var(--comic-skew));
-  border: 2.5px solid var(--comic-ink);
-  background: #64748b;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpolygon points='32,3 38,16 52,9 48,23 61,27 50,36 58,49 44,47 41,61 31,51 20,60 19,46 5,48 14,36 3,26 17,23 13,9 26,16' fill='%2364748b' stroke='%230f172a' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
   color: #ffffff;
   font-family: var(--font-comic);
   font-size: 14px;
   font-weight: 900;
-  box-shadow: 2px 2px 0 var(--comic-ink);
+  text-shadow:
+    1.5px 1.5px 0 var(--comic-ink),
+    -1px -1px 0 var(--comic-ink);
+  filter: drop-shadow(2px 2px 0 var(--comic-ink));
+  transform: rotate(8deg);
 }
 
 .inventory-count-badge.has-items {
-  background: #f97316;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpolygon points='32,3 38,16 52,9 48,23 61,27 50,36 58,49 44,47 41,61 31,51 20,60 19,46 5,48 14,36 3,26 17,23 13,9 26,16' fill='%23f97316' stroke='%230f172a' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E");
   color: #ffffff;
 }
 

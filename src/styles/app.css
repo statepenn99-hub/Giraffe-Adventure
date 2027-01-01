@@ -1887,41 +1887,44 @@ button {
 }
 
 /* ==========================================================================
-   Skipping Player Turn Notice (When only uncharged Liv Liv remains)
+   Skipping Player Turn Hand-Drawn Comic Starburst (Option 1)
    ========================================================================== */
+
+@keyframes comic-skip-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.55) rotate(-7deg);
+    opacity: 0;
+  }
+  60% {
+    transform: translate(-50%, -50%) scale(1.08) rotate(2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1) rotate(-1.5deg);
+    opacity: 1;
+  }
+}
 
 .stage-skip-banner {
   position: absolute;
-  top: 50%;
+  top: 46%;
   left: 50%;
-  transform: translate(-50%, -50%);
-  width: min(440px, calc(100% - 28px));
-  padding: 18px 24px;
-  border-radius: var(--radius-xl);
-  background: rgba(255, 251, 235, 0.96);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 4px solid #f59e0b;
-  box-shadow: var(--shadow-lg);
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  transform: translate(-50%, -50%) rotate(-1.5deg);
+  width: min(320px, 56vw);
   pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.stage-skip-title {
-  font-size: 24px;
-  font-weight: 900;
-  color: #92400e;
+.stage-skip-banner.is-popping {
+  animation: comic-skip-pop 340ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
 }
 
-.stage-skip-sub {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 800;
-  color: var(--text-main);
+.stage-skip-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 10px 18px rgba(15, 23, 42, 0.28));
 }
 
 /* ==========================================================================
@@ -2900,6 +2903,7 @@ body.has-sandbox .stage-menu-btn {
 @media (prefers-reduced-motion: reduce) {
   .stage-manual-pill,
   .stage-stink-pill,
+  .stage-skip-banner.is-popping,
   .pick-square-card.is-diaper-ready {
     animation: none !important;
   }

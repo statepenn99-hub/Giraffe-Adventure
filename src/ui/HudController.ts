@@ -74,9 +74,8 @@ export class HudController {
   private readonly onQuitToSplash?: () => void;
   private readonly onMenuVisibilityChange?: () => void;
 
-  // Skipping Player Turn Notice (when only uncharged Liv Liv remains)
+  // Skipping Player Turn Comic Burst (when only uncharged Liv Liv remains)
   private readonly skipTurnBanner: HTMLDivElement;
-  private readonly skipTurnSub: HTMLParagraphElement;
 
   // Step 1: Centered "Select Your Toys!" Overlay (#stage-overlay-root)
   private readonly pickCenterCard: HTMLElement;
@@ -318,19 +317,17 @@ export class HudController {
     this.stinkPill.hidden = true;
 
     // =========================================================================
-    // 4b. SKIPPING PLAYER TURN BANNER (When only uncharged Liv Liv remains)
+    // 4b. SKIPPING PLAYER TURN COMIC BURST (When only uncharged Liv Liv remains)
     // =========================================================================
     this.skipTurnBanner = createEl('div', 'stage-skip-banner');
     this.skipTurnBanner.setAttribute('role', 'status');
     this.skipTurnBanner.setAttribute('aria-live', 'assertive');
     this.skipTurnBanner.hidden = true;
-    const skipTitle = createEl('div', 'stage-skip-title', '⏳ Skipping Your Turn');
-    this.skipTurnSub = createEl(
-      'p',
-      'stage-skip-sub',
-      'Liv Liv is still charging! Moving to enemy turn...',
-    );
-    this.skipTurnBanner.append(skipTitle, this.skipTurnSub);
+    const skipArt = createEl('img', 'stage-skip-art');
+    skipArt.src = assetUrl('assets/sprites/skip_turn.png');
+    skipArt.alt = 'Turn skipped!';
+    skipArt.draggable = false;
+    this.skipTurnBanner.append(skipArt);
 
     // =========================================================================
     // 4c. IN-GAME MENU BUTTON & MODAL (Restart Level / Quit to Main Splash)
@@ -845,11 +842,15 @@ export class HudController {
       isSetup && !isSkipping && (step === 'aim_toy_1' || step === 'aim_toy_2');
     const showTimingCenter = isSetup && !isSkipping && step === 'launch_timing';
 
+    const wasHidden = this.skipTurnBanner.hidden;
     this.skipTurnBanner.hidden = !isSkipping;
-    if (isSkipping) {
-      this.skipTurnSub.textContent =
-        snapshot.skipPlayerTurnMessage ??
-        'Liv Liv is still charging! Moving to enemy turn...';
+    if (isSkipping && wasHidden) {
+      // Restart comic pop-in animation each time a turn is skipped
+      this.skipTurnBanner.classList.remove('is-popping');
+      void this.skipTurnBanner.offsetWidth;
+      this.skipTurnBanner.classList.add('is-popping');
+    } else if (!isSkipping) {
+      this.skipTurnBanner.classList.remove('is-popping');
     }
 
     this.pickCenterCard.hidden = !showPickCenter;

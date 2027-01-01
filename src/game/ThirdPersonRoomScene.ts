@@ -2678,17 +2678,9 @@ export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameSc
     if (this.shouldAutoSkipPlayerTurn()) {
       this.skippingPlayerTurn = true;
       this.playerTurnSkipTimer = PLAYER_TURN_SKIP_DELAY_SEC;
-      this.statusIcon = '⏳';
-      this.statusBanner = 'Liv Liv is still charging — skipping your turn!';
-      if (livLiv) {
-        this.spawnFloatingText(
-          livLiv.restPos,
-          '⏳ Charging... Skipping Turn!',
-          '#d97706',
-          20,
-        );
-      }
-      this.pushLog('⏳ Stinky & Pinky are resting and Liv Liv is still charging — skipping player turn!');
+      this.statusIcon = '⏭️';
+      this.statusBanner = 'Turn Skipped!';
+      this.pushLog('⏭️ Stinky & Pinky are resting and Liv Liv is still charging — skipping player turn!');
     } else {
       this.skippingPlayerTurn = false;
       this.playerTurnSkipTimer = 0;

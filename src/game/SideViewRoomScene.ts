@@ -9643,19 +9643,9 @@ export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene
     if (this.shouldAutoSkipPlayerTurn()) {
       this.skippingPlayerTurn = true;
       this.playerTurnSkipTimer = PLAYER_TURN_SKIP_DELAY_SEC;
-      this.statusIcon = '⏳';
-      this.statusBanner = 'Liv Liv is still charging — skipping your turn!';
-      const livliv = this.companions.get('livliv');
-      if (livliv) {
-        this.spawnFloatingText(
-          livliv.restPos.x,
-          livliv.restPos.y - 78,
-          '⏳ Charging... Skipping Turn!',
-          '#d97706',
-          20,
-        );
-      }
-      this.pushLog('⏳ Stinky & Pinky are resting and Liv Liv is still charging — skipping player turn!');
+      this.statusIcon = '⏭️';
+      this.statusBanner = 'Turn Skipped!';
+      this.pushLog('⏭️ Stinky & Pinky are resting and Liv Liv is still charging — skipping player turn!');
     } else {
       this.skippingPlayerTurn = false;
       this.playerTurnSkipTimer = 0;

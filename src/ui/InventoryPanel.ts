@@ -1,3 +1,4 @@
+import { assetUrl } from '../config/assetUrl.ts';
 import {
   CONSUMABLE_CATALOG,
   PERSISTENT_UPGRADE_CATALOG,
@@ -174,7 +175,13 @@ export class InventoryPanel {
     const builtConsumables = {} as Record<ConsumableItemId, ConsumableButtonRefs>;
 
     for (const item of CONSUMABLE_CATALOG) {
-      const btn = createEl('button', 'inventory-item-btn');
+      const specialRowClass =
+        item.kind === 'special'
+          ? item.companionId === 'stinky'
+            ? ' inventory-item-btn--stinky'
+            : ' inventory-item-btn--pinky'
+          : '';
+      const btn = createEl('button', `inventory-item-btn${specialRowClass}`);
       btn.type = 'button';
 
       const iconEl = createEl('span', 'inventory-item-icon', item.icon);
@@ -183,20 +190,28 @@ export class InventoryPanel {
       const infoWrap = createEl('span', 'inventory-item-info');
       const nameRow = createEl('span', 'inventory-item-name-row');
       const nameEl = createEl('span', 'inventory-item-name', item.name);
-      let kindTagClass: string;
-      let kindTagText: string;
+
+      const kindIcon = createEl('img', 'inventory-kind-icon');
+      kindIcon.draggable = false;
       if (item.kind === 'special') {
         const isStinky = item.companionId === 'stinky';
-        kindTagClass = isStinky
-          ? 'inventory-kind-tag inventory-kind-tag--special-stinky'
-          : 'inventory-kind-tag inventory-kind-tag--special-pinky';
-        kindTagText = isStinky ? '🐊 STINKY' : '🐷 PINKY';
+        kindIcon.src = assetUrl(
+          isStinky ? 'assets/sprites/stinky.png' : 'assets/sprites/pinky.png',
+        );
+        kindIcon.alt = isStinky ? 'Stinky power-up' : 'Pinky power-up';
+        kindIcon.title = isStinky ? 'Stinky power-up' : 'Pinky power-up';
+        kindIcon.classList.add('inventory-kind-icon--character');
+      } else if (item.kind === 'buff') {
+        kindIcon.src = assetUrl('assets/sprites/icon_buff.png');
+        kindIcon.alt = 'Buff';
+        kindIcon.title = 'Buff';
       } else {
-        kindTagClass = `inventory-kind-tag inventory-kind-tag--${item.kind}`;
-        kindTagText = item.kind === 'buff' ? 'BUFF' : 'DEBUFF';
+        kindIcon.src = assetUrl('assets/sprites/icon_debuff.png');
+        kindIcon.alt = 'Debuff';
+        kindIcon.title = 'Debuff';
       }
-      const kindTag = createEl('span', kindTagClass, kindTagText);
-      nameRow.append(nameEl, kindTag);
+
+      nameRow.append(nameEl, kindIcon);
       const descEl = createEl('span', 'inventory-item-desc', item.shortDesc);
       infoWrap.append(nameRow, descEl);
 

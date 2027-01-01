@@ -4,8 +4,8 @@ import { assetUrl } from '../config/assetUrl.ts';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/defaults.ts';
 import {
   CONSUMABLE_BY_ID,
-  createEmptyConsumables,
   createInitialUpgrades,
+  createStarterConsumables,
 } from '../config/powerUps.ts';
 import { Arena3DWorld, type ArenaCollisionEvent3D } from '../physics/arena3dWorld.ts';
 import {
@@ -67,10 +67,13 @@ import {
   pickMrsHassNextLane,
   resolveLivLivAttackMode,
   shouldMrsHassDuck,
+  shouldSkipPlayerTurnNoActions,
   stepAimValue,
   toggleCompanionQueue,
+  type PlayableTurnCompanionState,
 } from './rules.ts';
 import {
+  clearSavedProgress,
   loadSavedProgress,
   saveProgress,
   type PlayableGameScene,
@@ -87,6 +90,7 @@ const AIM_X_MIN = -480;
 const AIM_X_MAX = 480;
 const AIM_Z_MIN = 360;
 const AIM_Z_MAX = 960;
+const PLAYER_TURN_SKIP_DELAY_SEC = 1.65;
 
 interface HpBarVisual {
   bg: Phaser.GameObjects.Rectangle;
@@ -221,17 +225,17 @@ function aimZToArc(z: number): number {
  * drop shadows, dynamic Z-sorting, and deterministic 3D arcade physics (`Arena3DWorld`)
  * inside Phaser 4 so all existing HUD, Inventory, Audio, and Sandbox systems work seamlessly.
  */
-export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
+export class ThirdPersonRoomScene extends Phaser.Scene implements PlayableGameScene {
   private readonly bridge: SceneBridgeHost;
   private readonly sfx = new SynthSfx();
 
   private tuning: GameTuningConfig;
   private world = new Arena3DWorld(GRAVITY_3D);
 
-  // Progression & inventory (shared with BedroomScene via localStorage)
+  // Progression & inventory (shared with SideViewRoomScene via localStorage)
   private levelNumber = 4;
   private upgrades: PersistentUpgradesState = createInitialUpgrades();
-  private consumables: ConsumableInventory = createEmptyConsumables();
+  private consumables: ConsumableInventory = createStarterConsumables();
   private activeModifiers: ActiveTurnModifiers = createEmptyTurnModifiers();
 
   // Turn & planning state
@@ -265,6 +269,8 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   private snapshotPollTimer = 0;
   private enemyTurnTimer = 0;
   private enemyTurnAttackFired = false;
+  private skippingPlayerTurn = false;
+  private playerTurnSkipTimer = 0;
 
   // Heroes (Giraffe + 3 companions)
   private giraffeHp = 100;
@@ -338,7 +344,7 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   private dragLastY = 0;
 
   public constructor(bridge: SceneBridgeHost) {
-    super({ key: 'DiningRoomScene' });
+    super({ key: 'ThirdPersonRoomScene' });
     this.bridge = bridge;
     this.tuning = structuredClone(bridge.getTuning());
   }
@@ -562,6 +568,8 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     this.activeLaunchAnim = null;
     this.activeModifiers = createEmptyTurnModifiers();
     this.superStinkTimeLeft = 0;
+    this.skippingPlayerTurn = false;
+    this.playerTurnSkipTimer = 0;
     this.smokeScreenTurns = 0;
     this.smokePuffAnimating = false;
     this.giraffePos = { ...this.giraffeHomePos };
@@ -725,9 +733,13 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     // 9. Cecilia calls out right after the Level 4 cutscene closes (or immediately on Reset Room!)
     this.pendingCeciliaIntroLine = true;
     this.time.delayedCall(260, () => {
+      const splashOpen =
+        typeof document !== 'undefined' &&
+        document.querySelector('.splash-backdrop:not([hidden])') !== null;
       if (
         this.pendingCeciliaIntroLine &&
         !this.cutsceneOpen &&
+        !splashOpen &&
         this.phase !== 'victory' &&
         this.phase !== 'defeat'
       ) {
@@ -1141,6 +1153,24 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
       // Always finish settling any moving tabletop props so nothing freezes/spins mid-air!
       if (!this.world.areDynamicBodiesSettled(36)) {
         this.stepArenaPhysics(dt);
+      }
+      if (this.skippingPlayerTurn) {
+        if (!this.shouldAutoSkipPlayerTurn()) {
+          this.skippingPlayerTurn = false;
+          this.playerTurnSkipTimer = 0;
+          this.statusIcon = '🍽️';
+          this.statusBanner = this.mrsHassDucking
+            ? 'Mrs. Hass ducked behind the table! Arc high!'
+            : 'Pick 1 or 2 toys to launch forward!';
+          this.publishSnapshot();
+        } else {
+          this.playerTurnSkipTimer = Math.max(0, this.playerTurnSkipTimer - dt);
+          if (this.playerTurnSkipTimer <= 0) {
+            this.skippingPlayerTurn = false;
+            this.playerTurnSkipTimer = 0;
+            this.beginEnemyTurn();
+          }
+        }
       }
     } else if (this.phase === 'victory') {
       this.updateCeciliaVictoryDance(dt);
@@ -2085,6 +2115,8 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
       return;
     }
     this.phase = 'enemy_turn';
+    this.skippingPlayerTurn = false;
+    this.playerTurnSkipTimer = 0;
     this.enemyTurnTimer = 0;
     this.enemyTurnAttackFired = false;
 
@@ -2528,6 +2560,8 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     );
     if (outcome === 'defeat') {
       this.phase = 'defeat';
+      this.skippingPlayerTurn = false;
+      this.playerTurnSkipTimer = 0;
       this.sfx.playDefeat();
       this.statusIcon = '💔';
       this.statusBanner = 'Try Again! Rescue Cecilia!';
@@ -2537,6 +2571,8 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
 
   private triggerVictoryRescueCecilia(): void {
     this.phase = 'victory';
+    this.skippingPlayerTurn = false;
+    this.playerTurnSkipTimer = 0;
     this.ceciliaRescued = true;
     this.smokeScreenTurns = 0;
     for (const sc of this.smokeClouds) {
@@ -2625,10 +2661,28 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     this.launchQueue = [];
     this.activeAimCompanion = null;
     this.waitingManualSecondLaunch = false;
-    this.statusIcon = '🍽️';
-    this.statusBanner = this.mrsHassDucking
-      ? 'Mrs. Hass ducked behind the table! Arc high!'
-      : 'Pick 1 or 2 toys to launch forward!';
+    if (this.shouldAutoSkipPlayerTurn()) {
+      this.skippingPlayerTurn = true;
+      this.playerTurnSkipTimer = PLAYER_TURN_SKIP_DELAY_SEC;
+      this.statusIcon = '⏳';
+      this.statusBanner = 'Liv Liv is still charging — skipping your turn!';
+      if (livLiv) {
+        this.spawnFloatingText(
+          livLiv.restPos,
+          '⏳ Charging... Skipping Turn!',
+          '#d97706',
+          20,
+        );
+      }
+      this.pushLog('⏳ Stinky & Pinky are resting and Liv Liv is still charging — skipping player turn!');
+    } else {
+      this.skippingPlayerTurn = false;
+      this.playerTurnSkipTimer = 0;
+      this.statusIcon = '🍽️';
+      this.statusBanner = this.mrsHassDucking
+        ? 'Mrs. Hass ducked behind the table! Arc high!'
+        : 'Pick 1 or 2 toys to launch forward!';
+    }
     this.publishSnapshot();
   }
 
@@ -2960,6 +3014,36 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     }
   }
 
+  private shouldAutoSkipPlayerTurn(): boolean {
+    const states: PlayableTurnCompanionState[] = [];
+    for (const id of ['stinky', 'pinky', 'livliv'] as const) {
+      const comp = this.companions.get(id);
+      states.push({
+        id,
+        unlocked: true,
+        sittingOut: comp?.sittingOut ?? true,
+        hp: comp?.hp ?? 0,
+        canAct: id === 'livliv' ? this.isLivLivSelectable() : true,
+      });
+    }
+    return shouldSkipPlayerTurnNoActions(states);
+  }
+
+  private cancelPlayerTurnAutoSkipIfActionable(): void {
+    if (
+      this.phase === 'player_setup' &&
+      this.skippingPlayerTurn &&
+      !this.shouldAutoSkipPlayerTurn()
+    ) {
+      this.skippingPlayerTurn = false;
+      this.playerTurnSkipTimer = 0;
+      this.statusIcon = '🍽️';
+      this.statusBanner = this.mrsHassDucking
+        ? 'Mrs. Hass ducked behind the table! Arc high!'
+        : 'Pick 1 or 2 toys to launch forward!';
+    }
+  }
+
   private persistProgress(): void {
     saveProgress({
       levelNumber: this.levelNumber,
@@ -2973,7 +3057,11 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   // =========================================================================
 
   public toggleCompanionInQueue(id: CompanionId): void {
-    if (this.phase !== 'player_setup' || this.planningStep !== 'pick_toys') {
+    if (
+      this.phase !== 'player_setup' ||
+      this.planningStep !== 'pick_toys' ||
+      this.skippingPlayerTurn
+    ) {
       return;
     }
     const comp = this.companions.get(id);
@@ -2997,7 +3085,7 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   }
 
   public nextPlanningStep(): void {
-    if (this.phase !== 'player_setup') return;
+    if (this.phase !== 'player_setup' || this.skippingPlayerTurn) return;
     if (this.planningStep === 'pick_toys') {
       if (this.launchQueue.length === 0) return;
       this.planningStep = 'aim_toy_1';
@@ -3174,7 +3262,7 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   }
 
   public repeatLastTurn(): void {
-    if (this.phase !== 'player_setup' || !this.lastTurnMemory) return;
+    if (this.phase !== 'player_setup' || this.skippingPlayerTurn || !this.lastTurnMemory) return;
     const valid = this.lastTurnMemory.queue.filter((id) => {
       const c = this.companions.get(id);
       if (!c || c.sittingOut) return false;
@@ -3198,7 +3286,7 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   }
 
   public yoloLaunch(): void {
-    if (this.phase !== 'player_setup') return;
+    if (this.phase !== 'player_setup' || this.skippingPlayerTurn) return;
     const available: CompanionId[] = [];
     for (const id of ['stinky', 'pinky', 'livliv'] as const) {
       const c = this.companions.get(id);
@@ -3234,6 +3322,9 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   }
 
   public nextLevel(): void {
+    if (this.phase !== 'victory') {
+      return;
+    }
     // Completing Level 4 loops joyfully back to Level 5 (Bedroom) with all upgrades preserved!
     this.levelNumber += 1;
     this.persistProgress();
@@ -3241,13 +3332,20 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     this.bridge.requestPresetSwitch(nextPreset, this.levelNumber);
   }
 
-  public applyPreset(presetId: RoomPresetId): void {
+  public applyPreset(presetId: RoomPresetId, levelNumberOverride?: number): void {
+    if (
+      typeof levelNumberOverride === 'number' &&
+      Number.isFinite(levelNumberOverride) &&
+      levelNumberOverride >= 1
+    ) {
+      this.levelNumber = Math.floor(levelNumberOverride);
+    }
     if (presetId === 'dining_room') {
       this.buildArena();
       this.publishSnapshot();
       return;
     }
-    this.bridge.requestPresetSwitch(presetId);
+    this.bridge.requestPresetSwitch(presetId, this.levelNumber);
   }
 
   public setFanState(_state: FanState): void {
@@ -3312,18 +3410,21 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
     }
 
     this.pushLog(`${meta.icon} Used ${meta.name}!`);
+    this.cancelPlayerTurnAutoSkipIfActionable();
     this.publishSnapshot();
   }
 
   public fillLivLivDiaper(): void {
     this.livLivDiaperCharge = this.tuning.livLivDiaperChargeTurns;
     this.pushLog('💩 Sandbox: Liv Liv Diaper ready!');
+    this.cancelPlayerTurnAutoSkipIfActionable();
     this.publishSnapshot();
   }
 
   public fillLivLivBlowout(): void {
     this.livLivBlowoutCharge = this.tuning.livLivBlowoutChargeTurns;
     this.pushLog('💥 Sandbox: Liv Liv BLOWOUT ready!');
+    this.cancelPlayerTurnAutoSkipIfActionable();
     this.publishSnapshot();
   }
 
@@ -3344,8 +3445,9 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
   public resetProgress(): void {
     this.levelNumber = 1;
     this.upgrades = createInitialUpgrades();
-    this.consumables = createEmptyConsumables();
-    this.persistProgress();
+    this.consumables = createStarterConsumables();
+    this.activeModifiers = createEmptyTurnModifiers();
+    clearSavedProgress();
     this.bridge.requestPresetSwitch('classic_bedroom', 1);
   }
 
@@ -3457,7 +3559,14 @@ export class DiningRoomScene extends Phaser.Scene implements PlayableGameScene {
       powerValue: activeComp?.powerValue ?? DEFAULT_POWER_VALUE,
       selectedTargetId: activeComp?.targetId ?? 'dr_claw',
       targets: this.buildTargetsList(),
-      canLaunch: this.phase === 'player_setup' && this.launchQueue.length > 0,
+      canLaunch:
+        this.phase === 'player_setup' &&
+        !this.skippingPlayerTurn &&
+        this.launchQueue.length > 0,
+      skippingPlayerTurn: this.skippingPlayerTurn,
+      skipPlayerTurnMessage: this.skippingPlayerTurn
+        ? 'Liv Liv is still charging! Skipping your turn...'
+        : undefined,
       waitingManualSecondLaunch: this.waitingManualSecondLaunch,
       manualSecondCompanionId: this.waitingManualSecondLaunch
         ? (this.pendingLaunches[0] ?? null)

@@ -72,6 +72,7 @@ import {
   shouldMrsHassDuck,
   shouldOogiBellyFlop,
   shouldShatterProp,
+  shouldSkipPlayerTurnNoActions,
   shouldTriggerSuperStink,
   shouldUnlockSuperLaunch,
   stepAimValue,
@@ -1629,6 +1630,88 @@ describe('game rules', () => {
       }
       expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(450);
       expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(300);
+    });
+  });
+
+  describe('shouldSkipPlayerTurnNoActions', () => {
+    it('skips player turn when Stinky and Pinky are sitting out and Liv Liv has no charged attack', () => {
+      expect(
+        shouldSkipPlayerTurnNoActions([
+          { id: 'stinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'pinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'livliv', unlocked: true, sittingOut: false, hp: 40, canAct: false },
+        ]),
+      ).toBe(true);
+    });
+
+    it('does NOT skip when Liv Liv has an attack charged (diaper or blowout ready)', () => {
+      expect(
+        shouldSkipPlayerTurnNoActions([
+          { id: 'stinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'pinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'livliv', unlocked: true, sittingOut: false, hp: 40, canAct: true },
+        ]),
+      ).toBe(false);
+    });
+
+    it('does NOT skip when Stinky or Pinky is revived / active even if Liv Liv is uncharged', () => {
+      expect(
+        shouldSkipPlayerTurnNoActions([
+          { id: 'stinky', unlocked: true, sittingOut: false, hp: 25, canAct: true },
+          { id: 'pinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'livliv', unlocked: true, sittingOut: false, hp: 40, canAct: false },
+        ]),
+      ).toBe(false);
+
+      expect(
+        shouldSkipPlayerTurnNoActions([
+          { id: 'stinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'pinky', unlocked: true, sittingOut: false, hp: 20, canAct: true },
+          { id: 'livliv', unlocked: true, sittingOut: false, hp: 40, canAct: false },
+        ]),
+      ).toBe(false);
+    });
+
+    it('does NOT skip when all unlocked companions are down (that is defeat, not skip)', () => {
+      expect(
+        shouldSkipPlayerTurnNoActions([
+          { id: 'stinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'pinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'livliv', unlocked: true, sittingOut: true, hp: 0, canAct: false },
+        ]),
+      ).toBe(false);
+
+      expect(
+        shouldSkipPlayerTurnNoActions([
+          { id: 'stinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'pinky', unlocked: true, sittingOut: true, hp: 0, canAct: true },
+          { id: 'livliv', unlocked: false, sittingOut: false, hp: 40, canAct: false },
+        ]),
+      ).toBe(false);
+    });
+  });
+
+  describe('multi-playthrough 4-level cycling', () => {
+    it('cycles Bedroom -> Kitchen -> Family Room -> Dining Room continuously across Level 1..12', () => {
+      const expectedPresets = [
+        'classic_bedroom', // Level 1: Dr. Claw
+        'kitchen', // Level 2: Odie
+        'family_room', // Level 3: Pink Oogi
+        'dining_room', // Level 4: Mrs. Hass
+        'classic_bedroom', // Level 5: Dr. Claw
+        'kitchen', // Level 6: Odie
+        'family_room', // Level 7: Pink Oogi
+        'dining_room', // Level 8: Mrs. Hass
+        'classic_bedroom', // Level 9: Dr. Claw
+        'kitchen', // Level 10: Odie
+        'family_room', // Level 11: Pink Oogi
+        'dining_room', // Level 12: Mrs. Hass
+      ];
+
+      expectedPresets.forEach((preset, idx) => {
+        const levelNumber = idx + 1;
+        expect(getLevelDefaultPreset(levelNumber)).toBe(preset);
+      });
     });
   });
 });

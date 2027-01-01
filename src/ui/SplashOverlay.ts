@@ -11,15 +11,26 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+export interface SplashShowOptions {
+  hasSavedProgress: boolean;
+  savedLevelNumber?: number;
+  onContinue: () => void;
+  onNewGame: () => void;
+}
+
 /**
  * Full-screen opening splash screen showcasing Option 1A's comic-book cover
- * ("GIRAFFE'S BIG ADVENTURE") with a kid-friendly PLAY! button below the artwork.
+ * ("GIRAFFE'S BIG ADVENTURE") with kid-friendly "Continue" and "New Game" buttons.
  */
 export class SplashOverlay {
   private readonly host: HTMLElement;
   private readonly root: HTMLDivElement;
-  private readonly playBtn: HTMLButtonElement;
-  private onPlayCallback: (() => void) | null = null;
+  private readonly continueBtn: HTMLButtonElement;
+  private readonly continueLabel: HTMLSpanElement;
+  private readonly continueBadge: HTMLSpanElement;
+  private readonly newGameBtn: HTMLButtonElement;
+  private onContinueCallback: (() => void) | null = null;
+  private onNewGameCallback: (() => void) | null = null;
 
   public constructor(host: HTMLElement) {
     this.host = host;
@@ -39,18 +50,30 @@ export class SplashOverlay {
     coverImg.draggable = false;
     artWrap.append(coverImg);
     artWrap.addEventListener('click', () => {
-      this.triggerPlay();
+      this.triggerContinue();
     });
 
     const footer = createEl('div', 'splash-footer');
-    this.playBtn = createEl('button', 'splash-play-btn', 'PLAY!');
-    this.playBtn.type = 'button';
-    this.playBtn.addEventListener('click', (event) => {
+
+    this.newGameBtn = createEl('button', 'splash-btn splash-new-btn', 'New Game');
+    this.newGameBtn.type = 'button';
+    this.newGameBtn.addEventListener('click', (event) => {
       event.stopPropagation();
-      this.triggerPlay();
+      this.triggerNewGame();
     });
 
-    footer.append(this.playBtn);
+    this.continueBtn = createEl('button', 'splash-btn splash-continue-btn');
+    this.continueBtn.type = 'button';
+    this.continueLabel = createEl('span', 'splash-btn-label', 'Continue');
+    this.continueBadge = createEl('span', 'splash-continue-level', '');
+    this.continueBadge.hidden = true;
+    this.continueBtn.append(this.continueLabel, this.continueBadge);
+    this.continueBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.triggerContinue();
+    });
+
+    footer.append(this.newGameBtn, this.continueBtn);
     card.append(artWrap, footer);
     this.root.append(card);
     this.host.append(this.root);
@@ -62,23 +85,52 @@ export class SplashOverlay {
     return !this.root.hidden;
   }
 
-  public show(onPlay: () => void): void {
-    this.onPlayCallback = onPlay;
+  public show(options: SplashShowOptions): void {
+    this.onContinueCallback = options.onContinue;
+    this.onNewGameCallback = options.onNewGame;
+    const savedLvl =
+      typeof options.savedLevelNumber === 'number' &&
+      Number.isFinite(options.savedLevelNumber) &&
+      options.savedLevelNumber >= 1
+        ? Math.floor(options.savedLevelNumber)
+        : 1;
+    if (options.hasSavedProgress) {
+      this.continueBadge.textContent = `Level ${savedLvl}`;
+      this.continueBadge.hidden = false;
+      this.continueBtn.setAttribute('aria-label', `Continue from Level ${savedLvl}`);
+    } else {
+      this.continueBadge.textContent = '';
+      this.continueBadge.hidden = true;
+      this.continueBtn.setAttribute('aria-label', 'Continue (Start at Level 1)');
+    }
     this.root.hidden = false;
   }
 
   public hide(): void {
     this.root.hidden = true;
-    this.onPlayCallback = null;
+    this.onContinueCallback = null;
+    this.onNewGameCallback = null;
   }
 
-  private triggerPlay(): void {
+  private triggerContinue(): void {
     if (!this.isOpen()) {
       return;
     }
     this.root.hidden = true;
-    const cb = this.onPlayCallback;
-    this.onPlayCallback = null;
+    const cb = this.onContinueCallback;
+    this.onContinueCallback = null;
+    this.onNewGameCallback = null;
+    cb?.();
+  }
+
+  private triggerNewGame(): void {
+    if (!this.isOpen()) {
+      return;
+    }
+    this.root.hidden = true;
+    const cb = this.onNewGameCallback;
+    this.onContinueCallback = null;
+    this.onNewGameCallback = null;
     cb?.();
   }
 
@@ -94,7 +146,11 @@ export class SplashOverlay {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.repeat) {
-        this.triggerPlay();
+        if (document.activeElement === this.newGameBtn) {
+          this.triggerNewGame();
+        } else {
+          this.triggerContinue();
+        }
       }
     }
   };

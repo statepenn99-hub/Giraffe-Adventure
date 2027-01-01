@@ -65,6 +65,17 @@ export class HudController {
   private unsubscribe: (() => void) | null = null;
   private latestSnapshot: GameSnapshot;
   private isKeysMenuOpen = false;
+  private isGameMenuOpen = false;
+
+  // Top-Right In-Game Menu Button & Modal
+  private readonly menuBtn: HTMLButtonElement;
+  private readonly menuBackdrop: HTMLDivElement;
+  private readonly menuSubtitle: HTMLParagraphElement;
+  private readonly onQuitToSplash?: () => void;
+  private readonly onMenuVisibilityChange?: () => void;
+
+  // Skipping Player Turn Comic Burst (when only uncharged Liv Liv remains)
+  private readonly skipTurnBanner: HTMLDivElement;
 
   // Step 1: Centered "Select Your Toys!" Overlay (#stage-overlay-root)
   private readonly pickCenterCard: HTMLElement;
@@ -108,6 +119,8 @@ export class HudController {
     bridge: GameCommandBridge,
     stageOverlayRoot?: HTMLElement,
     onShowLevel4Credits?: () => void,
+    onQuitToSplash?: () => void,
+    onMenuVisibilityChange?: () => void,
   ) {
     this.container = container;
     this.stageOverlayRoot =
@@ -116,6 +129,8 @@ export class HudController {
       container;
     this.bridge = bridge;
     this.onShowLevel4Credits = onShowLevel4Credits;
+    this.onQuitToSplash = onQuitToSplash;
+    this.onMenuVisibilityChange = onMenuVisibilityChange;
     this.latestSnapshot = bridge.getSnapshot();
 
     // Keep #hud-root completely empty so the bedroom fills 100% of the viewport
@@ -300,6 +315,104 @@ export class HudController {
     this.stinkPill.setAttribute('role', 'status');
     this.stinkPill.setAttribute('aria-live', 'polite');
     this.stinkPill.hidden = true;
+
+    // =========================================================================
+    // 4b. SKIPPING PLAYER TURN COMIC BURST (When only uncharged Liv Liv remains)
+    // =========================================================================
+    this.skipTurnBanner = createEl('div', 'stage-skip-banner');
+    this.skipTurnBanner.setAttribute('role', 'status');
+    this.skipTurnBanner.setAttribute('aria-live', 'assertive');
+    this.skipTurnBanner.hidden = true;
+    const skipArt = createEl('img', 'stage-skip-art');
+    skipArt.src = assetUrl('assets/sprites/skip_turn.png');
+    skipArt.alt = 'Turn skipped!';
+    skipArt.draggable = false;
+    this.skipTurnBanner.append(skipArt);
+
+    // =========================================================================
+    // 4c. IN-GAME MENU BUTTON & MODAL (Restart Level / Quit to Main Splash)
+    // =========================================================================
+    this.menuBtn = createEl('button', 'stage-menu-btn', '☰ Menu');
+    this.menuBtn.type = 'button';
+    this.menuBtn.setAttribute('aria-haspopup', 'dialog');
+    this.menuBtn.setAttribute('aria-expanded', 'false');
+    this.menuBtn.setAttribute('aria-label', 'Open game menu');
+    this.menuBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.menuBtn.blur();
+      this.setGameMenuOpen(!this.isGameMenuOpen);
+    });
+
+    this.menuBackdrop = createEl('div', 'stage-menu-backdrop');
+    this.menuBackdrop.hidden = true;
+    this.menuBackdrop.addEventListener('click', (event) => {
+      if (event.target === this.menuBackdrop) {
+        this.setGameMenuOpen(false);
+      }
+    });
+
+    const menuCard = createEl('div', 'stage-menu-card');
+    menuCard.setAttribute('role', 'dialog');
+    menuCard.setAttribute('aria-modal', 'true');
+    menuCard.setAttribute('aria-labelledby', 'stage-menu-title');
+
+    const menuTitle = createEl('h2', 'stage-menu-title', '🦒 Game Menu');
+    menuTitle.id = 'stage-menu-title';
+    this.menuSubtitle = createEl('p', 'stage-menu-subtitle', 'Level 1 · Bedroom');
+
+    const menuActions = createEl('div', 'stage-menu-actions');
+
+    const resumeBtn = createEl(
+      'button',
+      'stage-menu-action stage-menu-action--primary',
+      '▶ Resume',
+    );
+    resumeBtn.type = 'button';
+    resumeBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setGameMenuOpen(false);
+    });
+
+    const restartBtn = createEl(
+      'button',
+      'stage-menu-action stage-menu-action--amber',
+      '🔄 Restart Level',
+    );
+    restartBtn.type = 'button';
+    restartBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setGameMenuOpen(false);
+      this.bridge.restartBattle();
+    });
+
+    const keysBtn = createEl(
+      'button',
+      'stage-menu-action stage-menu-action--soft',
+      '⌨️ Controls & Keys',
+    );
+    keysBtn.type = 'button';
+    keysBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setGameMenuOpen(false);
+      this.setKeysMenuOpen(true);
+    });
+
+    const quitBtn = createEl(
+      'button',
+      'stage-menu-action stage-menu-action--danger',
+      '🏠 Quit to Main Splash',
+    );
+    quitBtn.type = 'button';
+    quitBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.setGameMenuOpen(false);
+      this.onQuitToSplash?.();
+    });
+
+    menuActions.append(resumeBtn, restartBtn, keysBtn, quitBtn);
+    menuCard.append(menuTitle, this.menuSubtitle, menuActions);
+    this.menuBackdrop.append(menuCard);
+    document.body.append(this.menuBackdrop);
 
     // =========================================================================
     // 5. ESC KEY GUIDE POPUP (#stage-overlay-root)
@@ -489,7 +602,9 @@ export class HudController {
     this.endBackdrop.append(this.endCard);
 
     this.stageOverlayRoot.append(
+      this.menuBtn,
       this.pickCenterCard,
+      this.skipTurnBanner,
       this.aimActionsBar,
       this.timingCenterCard,
       this.manualPill,
@@ -639,6 +754,23 @@ export class HudController {
     return { card, sub };
   }
 
+  public isMenuOpen(): boolean {
+    return this.isGameMenuOpen;
+  }
+
+  private setGameMenuOpen(open: boolean): void {
+    if (this.isGameMenuOpen === open) {
+      return;
+    }
+    this.isGameMenuOpen = open;
+    this.menuBackdrop.hidden = !this.isGameMenuOpen;
+    this.menuBtn.setAttribute('aria-expanded', String(this.isGameMenuOpen));
+    if (open) {
+      this.setKeysMenuOpen(false);
+    }
+    this.onMenuVisibilityChange?.();
+  }
+
   private toggleKeysMenu(): void {
     this.setKeysMenuOpen(!this.isKeysMenuOpen);
   }
@@ -683,17 +815,43 @@ export class HudController {
     this.renderManualSecondPill(snapshot);
     this.renderSuperStinkPill(snapshot);
     this.renderEndOverlay(snapshot);
+    this.renderMenuMeta(snapshot);
     this.keysBackdrop.hidden = !this.isKeysMenuOpen;
+    this.menuBackdrop.hidden = !this.isGameMenuOpen;
+  }
+
+  private renderMenuMeta(snapshot: GameSnapshot): void {
+    const roomLabel =
+      snapshot.roomTheme === 'kitchen'
+        ? 'Kitchen'
+        : snapshot.roomTheme === 'family_room'
+          ? 'Family Room'
+          : snapshot.roomTheme === 'dining_room'
+            ? 'Dining Room'
+            : 'Bedroom';
+    this.menuSubtitle.textContent = `Level ${snapshot.inventory.levelNumber} · ${roomLabel}`;
   }
 
   private renderPlanningOverlays(snapshot: GameSnapshot): void {
     const isSetup = snapshot.phase === 'player_setup';
+    const isSkipping = isSetup && Boolean(snapshot.skippingPlayerTurn);
     const step = snapshot.planningStep;
 
-    const showPickCenter = isSetup && step === 'pick_toys';
+    const showPickCenter = isSetup && !isSkipping && step === 'pick_toys';
     const showAimActions =
-      isSetup && (step === 'aim_toy_1' || step === 'aim_toy_2');
-    const showTimingCenter = isSetup && step === 'launch_timing';
+      isSetup && !isSkipping && (step === 'aim_toy_1' || step === 'aim_toy_2');
+    const showTimingCenter = isSetup && !isSkipping && step === 'launch_timing';
+
+    const wasHidden = this.skipTurnBanner.hidden;
+    this.skipTurnBanner.hidden = !isSkipping;
+    if (isSkipping && wasHidden) {
+      // Restart comic pop-in animation each time a turn is skipped
+      this.skipTurnBanner.classList.remove('is-popping');
+      void this.skipTurnBanner.offsetWidth;
+      this.skipTurnBanner.classList.add('is-popping');
+    } else if (!isSkipping) {
+      this.skipTurnBanner.classList.remove('is-popping');
+    }
 
     this.pickCenterCard.hidden = !showPickCenter;
     this.aimActionsBar.hidden = !showAimActions;
@@ -958,15 +1116,19 @@ export class HudController {
       return;
     }
 
-    // ESC always toggles the Key Guide Popup
+    // ESC closes the Game Menu if open, otherwise toggles the Key Guide Popup
     if (key === 'Escape') {
       event.preventDefault();
-      this.toggleKeysMenu();
+      if (this.isGameMenuOpen) {
+        this.setGameMenuOpen(false);
+      } else {
+        this.toggleKeysMenu();
+      }
       return;
     }
 
-    // While Key Guide is open, ignore all other game keys
-    if (this.isKeysMenuOpen) {
+    // While Game Menu or Key Guide is open, ignore all other game keys
+    if (this.isGameMenuOpen || this.isKeysMenuOpen) {
       return;
     }
 
@@ -1049,7 +1211,7 @@ export class HudController {
       return;
     }
 
-    if (snap.phase !== 'player_setup') {
+    if (snap.phase !== 'player_setup' || snap.skippingPlayerTurn) {
       return;
     }
 
@@ -1186,6 +1348,7 @@ export class HudController {
       this.unsubscribe = null;
     }
     window.removeEventListener('keydown', this.handleKeyDown);
+    this.menuBackdrop.remove();
     this.container.innerHTML = '';
     if (this.stageOverlayRoot !== this.container) {
       this.stageOverlayRoot.innerHTML = '';

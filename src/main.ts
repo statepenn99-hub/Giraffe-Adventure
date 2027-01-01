@@ -3,7 +3,8 @@ import './styles/tutorial.css';
 import { MusicPlayer } from './audio/musicPlayer.ts';
 import { validateAllPresets } from './config/defaults.ts';
 import { isSandboxEnabled } from './config/sandboxMode.ts';
-import { createGameController } from './game/BedroomScene.ts';
+import { createGameController } from './game/SideViewRoomScene.ts';
+import { hasSavedProgress, loadSavedProgress } from './game/sceneTypes.ts';
 import type { SandboxPanel } from './sandbox/SandboxPanel.ts';
 import { CreditsOverlay } from './ui/CreditsOverlay.ts';
 import { CutsceneOverlay } from './ui/CutsceneOverlay.ts';
@@ -37,12 +38,14 @@ function boot(): void {
   let splash: SplashOverlay;
   let credits: CreditsOverlay;
   let tutorial: TutorialOverlay;
+  let hud: HudController;
 
   const isTutorialBlocked = (): boolean =>
     !hasStartedFromSplash ||
     splash.isOpen() ||
     cutscene.isOpen() ||
-    credits.isOpen();
+    credits.isOpen() ||
+    hud.isMenuOpen();
 
   const syncTutorial = (): void => {
     tutorial.syncSnapshot(bridge.getSnapshot(), isTutorialBlocked());
@@ -62,26 +65,64 @@ function boot(): void {
     syncTutorial();
   };
 
-  const openSplashScreen = (startFreshOnPlay = false): void => {
+  const openSplashScreen = (): void => {
     hasStartedFromSplash = false;
     // Play Sergio's Magic Dustbin on the Opening Splash Screen!
     music.setRoomTheme('bedroom');
-    splash.show(() => {
-      hasStartedFromSplash = true;
-      if (startFreshOnPlay && bridge.getSnapshot().phase === 'victory') {
+    const savedExists = hasSavedProgress();
+    const snapBeforeSplash = bridge.getSnapshot();
+    const savedLevel = savedExists
+      ? loadSavedProgress().levelNumber
+      : snapBeforeSplash.inventory.levelNumber;
+
+    splash.show({
+      hasSavedProgress: savedExists || snapBeforeSplash.turnNumber > 1 || savedLevel > 1,
+      savedLevelNumber: savedLevel,
+      onContinue: () => {
+        hasStartedFromSplash = true;
+        const snap = bridge.getSnapshot();
+        if (snap.phase === 'victory') {
+          lastShownTheme = null;
+          bridge.nextLevel();
+          const nextSnap = bridge.getSnapshot();
+          music.setRoomTheme(nextSnap.roomTheme);
+          syncTutorial();
+          return;
+        }
+        if (snap.phase === 'defeat') {
+          bridge.restartBattle();
+        }
+        const activeSnap = bridge.getSnapshot();
+        music.setRoomTheme(activeSnap.roomTheme);
+        if (
+          activeSnap.phase === 'player_setup' &&
+          activeSnap.turnNumber === 1 &&
+          activeSnap.roomTheme !== lastShownTheme
+        ) {
+          openCutsceneForTheme(activeSnap.roomTheme);
+        } else {
+          syncTutorial();
+        }
+      },
+      onNewGame: () => {
+        hasStartedFromSplash = true;
         lastShownTheme = null;
-        bridge.nextLevel();
-        music.setRoomTheme(bridge.getSnapshot().roomTheme);
+        tutorial.resetAll();
+        bridge.resetProgress();
+        const freshSnap = bridge.getSnapshot();
+        if (freshSnap.roomTheme === 'bedroom' && freshSnap.inventory.levelNumber === 1) {
+          music.setRoomTheme('bedroom');
+          if (
+            lastShownTheme !== 'bedroom' &&
+            freshSnap.phase === 'player_setup' &&
+            freshSnap.turnNumber === 1
+          ) {
+            openCutsceneForTheme('bedroom');
+            return;
+          }
+        }
         syncTutorial();
-        return;
-      }
-      const snap = bridge.getSnapshot();
-      music.setRoomTheme(snap.roomTheme);
-      if (snap.phase === 'player_setup' && snap.turnNumber === 1) {
-        openCutsceneForTheme(snap.roomTheme);
-      } else {
-        syncTutorial();
-      }
+      },
     });
     syncTutorial();
   };
@@ -89,29 +130,52 @@ function boot(): void {
   const openCreditsScreen = (): void => {
     // Roll the cheerful main theme during the movie end-credits!
     music.setRoomTheme('bedroom');
+    const wonLevel4 =
+      bridge.getSnapshot().phase === 'victory' &&
+      bridge.getSnapshot().bossId === 'mrs_hass';
+
     credits.show({
       onTitleScreen: () => {
-        openSplashScreen(true);
+        openSplashScreen();
       },
       onPlayAgain: () => {
         hasStartedFromSplash = true;
         lastShownTheme = null;
-        if (bridge.getSnapshot().phase === 'victory') {
+        const snap = bridge.getSnapshot();
+        if (snap.phase === 'victory') {
           bridge.nextLevel();
+          return;
+        }
+        music.setRoomTheme(snap.roomTheme);
+        if (snap.phase === 'player_setup' && snap.turnNumber === 1) {
+          openCutsceneForTheme(snap.roomTheme);
         } else {
-          bridge.applyPreset('classic_bedroom');
+          syncTutorial();
         }
       },
     });
+
+    // Advance & persist Level 5 (Bedroom) immediately after beating Level 4 so
+    // refreshing or returning to the Title Screen always preserves the next cycle!
+    if (wonLevel4) {
+      lastShownTheme = null;
+      bridge.nextLevel();
+    }
     syncTutorial();
   };
 
   // Construct HudController BEFORE appending overlays (HudController clears #stage-overlay-root!)
-  const hud = new HudController(
+  hud = new HudController(
     hudRoot,
     bridge,
     stageOverlayRoot,
     openCreditsScreen,
+    () => {
+      openSplashScreen();
+    },
+    () => {
+      syncTutorial();
+    },
   );
   cutscene = new CutsceneOverlay(document.body);
   splash = new SplashOverlay(document.body);
@@ -121,6 +185,7 @@ function boot(): void {
 
   const sandboxEnabled = isSandboxEnabled(window.location.search);
   sandboxRoot.hidden = !sandboxEnabled;
+  document.body.classList.toggle('has-sandbox', sandboxEnabled);
   let sandbox: SandboxPanel | null = null;
   let disposed = false;
 
@@ -139,7 +204,7 @@ function boot(): void {
           music.setMuted(muted);
         },
         () => {
-          openSplashScreen(false);
+          openSplashScreen();
         },
         () => {
           openCreditsScreen();
@@ -159,7 +224,7 @@ function boot(): void {
   }
 
   // Show the comic-book Opening Splash Screen first on game boot!
-  openSplashScreen(false);
+  openSplashScreen();
 
   // Automatically play each level's looping music, intro cutscene, and stage tutorial once playing!
   const unsubCutscene = bridge.subscribe((snap) => {

@@ -1904,3 +1904,31 @@ export function buildDiningYoloAim(
     aimZ: 680 + safeRng() * 280,
   };
 }
+
+export interface PlayableTurnCompanionState {
+  id: CompanionId;
+  unlocked: boolean;
+  sittingOut: boolean;
+  hp: number;
+  canAct: boolean;
+}
+
+/**
+ * Returns true when at least one unlocked companion is still alive (so the battle
+ * is not lost), yet zero companions can currently act on the player's turn
+ * (e.g., Stinky & Pinky are resting while Liv Liv has no charged attack yet).
+ */
+export function shouldSkipPlayerTurnNoActions(
+  companions: readonly PlayableTurnCompanionState[],
+): boolean {
+  const unlocked = companions.filter((c) => c.unlocked);
+  if (unlocked.length === 0) {
+    return false;
+  }
+  const anyAlive = unlocked.some((c) => !c.sittingOut && c.hp > 0);
+  if (!anyAlive) {
+    return false;
+  }
+  const anyCanAct = unlocked.some((c) => !c.sittingOut && c.hp > 0 && c.canAct);
+  return !anyCanAct;
+}

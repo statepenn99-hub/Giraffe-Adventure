@@ -1,6 +1,8 @@
 import {
+  CONSUMABLE_CATALOG,
   createEmptyConsumables,
   createInitialUpgrades,
+  createStarterConsumables,
 } from '../config/powerUps.ts';
 import type {
   CompanionId,
@@ -23,19 +25,54 @@ export interface SavedProgress {
   consumables: ConsumableInventory;
 }
 
-export function loadSavedProgress(): SavedProgress {
-  const fallback: SavedProgress = {
+function getBrowserStorage(): Storage | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function createDefaultSavedProgress(): SavedProgress {
+  return {
     levelNumber: 1,
     upgrades: createInitialUpgrades(),
-    consumables: createEmptyConsumables(),
+    consumables: createStarterConsumables(),
   };
+}
 
-  if (typeof window === 'undefined' || !window.localStorage) {
+export function hasSavedProgress(
+  storage: Pick<Storage, 'getItem'> | null | undefined = getBrowserStorage(),
+): boolean {
+  if (!storage) {
+    return false;
+  }
+  try {
+    const raw = storage.getItem(PROGRESS_STORAGE_KEY);
+    if (!raw) {
+      return false;
+    }
+    const parsed = JSON.parse(raw) as Partial<SavedProgress> | null;
+    return Boolean(parsed && typeof parsed === 'object');
+  } catch {
+    return false;
+  }
+}
+
+export function loadSavedProgress(
+  storage: Pick<Storage, 'getItem'> | null | undefined = getBrowserStorage(),
+): SavedProgress {
+  const fallback = createDefaultSavedProgress();
+
+  if (!storage) {
     return fallback;
   }
 
   try {
-    const raw = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+    const raw = storage.getItem(PROGRESS_STORAGE_KEY);
     if (!raw) {
       return fallback;
     }
@@ -48,18 +85,29 @@ export function loadSavedProgress(): SavedProgress {
         : 1;
     const u = parsed.upgrades;
     const upgrades: PersistentUpgradesState = {
-      damageLevel: Math.max(0, Math.floor(Number(u?.damageLevel ?? 0)) || 0),
-      velocityLevel: Math.max(0, Math.floor(Number(u?.velocityLevel ?? 0)) || 0),
-      maxHpLevel: Math.max(0, Math.floor(Number(u?.maxHpLevel ?? 0)) || 0),
+      damageLevel:
+        typeof u?.damageLevel === 'number' && Number.isFinite(u.damageLevel)
+          ? Math.max(0, Math.floor(u.damageLevel))
+          : 0,
+      velocityLevel:
+        typeof u?.velocityLevel === 'number' && Number.isFinite(u.velocityLevel)
+          ? Math.max(0, Math.floor(u.velocityLevel))
+          : 0,
+      maxHpLevel:
+        typeof u?.maxHpLevel === 'number' && Number.isFinite(u.maxHpLevel)
+          ? Math.max(0, Math.floor(u.maxHpLevel))
+          : 0,
       superLaunchUnlocked: Boolean(u?.superLaunchUnlocked),
     };
+    const starter = createStarterConsumables();
     const baseCons = createEmptyConsumables();
     const rawCons = parsed.consumables as Partial<ConsumableInventory> | undefined;
-    if (rawCons) {
-      for (const key of Object.keys(baseCons) as ConsumableItemId[]) {
-        const val = Number(rawCons[key] ?? 0);
-        baseCons[key] = Number.isFinite(val) && val > 0 ? Math.floor(val) : 0;
-      }
+    for (const item of CONSUMABLE_CATALOG) {
+      const savedCount = rawCons?.[item.id];
+      baseCons[item.id] =
+        typeof savedCount === 'number' && Number.isFinite(savedCount)
+          ? Math.max(0, Math.floor(savedCount))
+          : starter[item.id];
     }
     return { levelNumber, upgrades, consumables: baseCons };
   } catch {
@@ -67,14 +115,30 @@ export function loadSavedProgress(): SavedProgress {
   }
 }
 
-export function saveProgress(progress: SavedProgress): void {
-  if (typeof window === 'undefined' || !window.localStorage) {
+export function saveProgress(
+  progress: SavedProgress,
+  storage: Pick<Storage, 'setItem'> | null | undefined = getBrowserStorage(),
+): void {
+  if (!storage) {
     return;
   }
   try {
-    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progress));
+    storage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progress));
   } catch {
     // Ignore private-browsing / storage quota errors.
+  }
+}
+
+export function clearSavedProgress(
+  storage: Pick<Storage, 'removeItem'> | null | undefined = getBrowserStorage(),
+): void {
+  if (!storage) {
+    return;
+  }
+  try {
+    storage.removeItem(PROGRESS_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors gracefully.
   }
 }
 
@@ -107,7 +171,7 @@ export interface PlayableGameScene {
   resetRoom(): void;
   restartBattle(): void;
   nextLevel(): void;
-  applyPreset(presetId: RoomPresetId): void;
+  applyPreset(presetId: RoomPresetId, levelNumberOverride?: number): void;
   setFanState(state: FanState): void;
   useConsumable(id: ConsumableItemId): void;
   fillLivLivDiaper(): void;

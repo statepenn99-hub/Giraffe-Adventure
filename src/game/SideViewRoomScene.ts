@@ -1,8 +1,14 @@
 import Phaser from 'phaser';
 import { SynthSfx } from '../audio/synthSfx.ts';
 import { assetUrl } from '../config/assetUrl.ts';
-import { DiningRoomScene } from './DiningRoomScene.ts';
-import type { PlayableGameScene, SceneBridgeHost } from './sceneTypes.ts';
+import { ThirdPersonRoomScene } from './ThirdPersonRoomScene.ts';
+import {
+  clearSavedProgress,
+  loadSavedProgress,
+  saveProgress,
+  type PlayableGameScene,
+  type SceneBridgeHost,
+} from './sceneTypes.ts';
 import {
   createDefaultTuningConfig,
   FLOOR_Y,
@@ -15,7 +21,6 @@ import {
 import {
   CONSUMABLE_BY_ID,
   CONSUMABLE_CATALOG,
-  createEmptyConsumables,
   createInitialUpgrades,
   createStarterConsumables,
   MAX_HP_BONUS_PER_LEVEL,
@@ -122,6 +127,7 @@ import {
   pickRandomPowerUpDrop,
   resolveLivLivAttackMode,
   shouldShatterProp,
+  shouldSkipPlayerTurnNoActions,
   shouldTriggerSuperStink,
   shouldUnlockSuperLaunch,
   stepAimValue,
@@ -131,6 +137,7 @@ import {
   triggerReactionSlowMo,
   type BlindableHeroId,
   type CurtainWindState,
+  type PlayableTurnCompanionState,
   type ReactionSlowMoState,
 } from './rules.ts';
 
@@ -262,7 +269,7 @@ const FAN_SLOW_SPIN_RAD_PER_SEC = 7.5;
 const FAN_FAST_SPIN_RAD_PER_SEC = 26.0;
 const FAN_REST_ANGLE_RAD = 0.42;
 const FAN_MIN_REFLECT_SPEED_PX = 260;
-const PROGRESS_STORAGE_KEY = 'giraffe_adventure_progress_v1';
+const PLAYER_TURN_SKIP_DELAY_SEC = 1.65;
 const REVIVE_KIT_FALLBACK_HEAL = 30;
 const WEAK_ENEMIES_SCALE = 0.5;
 const BRICK_BOOM_COUNT = 18;
@@ -307,12 +314,6 @@ const KITTEN_GUARD_JUMP_DURATION_SEC = 1.15;
 const KITTEN_GUARD_DEFLECT_DAMP = 0.68;
 const KITTEN_GUARD_DEFLECT_LEFT_VX = -110;
 
-interface SavedProgress {
-  levelNumber: number;
-  upgrades: PersistentUpgradesState;
-  consumables: ConsumableInventory;
-}
-
 function createEmptyTurnModifiers(): ActiveTurnModifiers {
   return {
     cozyShieldActive: false,
@@ -343,86 +344,6 @@ function isConsumableItemId(
     value === 'stinky_brick_boom' ||
     value === 'pinky_bff'
   );
-}
-
-function loadSavedProgress(): SavedProgress {
-  const fallback: SavedProgress = {
-    levelNumber: 1,
-    upgrades: createInitialUpgrades(),
-    consumables: createStarterConsumables(),
-  };
-
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return fallback;
-  }
-
-  try {
-    const raw = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
-    if (!raw) {
-      return fallback;
-    }
-    const parsed = JSON.parse(raw) as Partial<SavedProgress>;
-    const levelNumber =
-      typeof parsed.levelNumber === 'number' &&
-      Number.isFinite(parsed.levelNumber) &&
-      parsed.levelNumber >= 1
-        ? Math.floor(parsed.levelNumber)
-        : 1;
-
-    const u = parsed.upgrades;
-    const upgrades: PersistentUpgradesState = {
-      damageLevel:
-        typeof u?.damageLevel === 'number' && Number.isFinite(u.damageLevel)
-          ? Math.max(0, Math.floor(u.damageLevel))
-          : 0,
-      velocityLevel:
-        typeof u?.velocityLevel === 'number' && Number.isFinite(u.velocityLevel)
-          ? Math.max(0, Math.floor(u.velocityLevel))
-          : 0,
-      maxHpLevel:
-        typeof u?.maxHpLevel === 'number' && Number.isFinite(u.maxHpLevel)
-          ? Math.max(0, Math.floor(u.maxHpLevel))
-          : 0,
-      superLaunchUnlocked: Boolean(u?.superLaunchUnlocked),
-    };
-
-    const starter = createStarterConsumables();
-    const c = parsed.consumables;
-    const consumables: ConsumableInventory = createEmptyConsumables();
-    for (const item of CONSUMABLE_CATALOG) {
-      const savedCount = c?.[item.id];
-      consumables[item.id] =
-        typeof savedCount === 'number' && Number.isFinite(savedCount)
-          ? Math.max(0, Math.floor(savedCount))
-          : starter[item.id];
-    }
-
-    return { levelNumber, upgrades, consumables };
-  } catch {
-    return fallback;
-  }
-}
-
-function saveProgressToStorage(progress: SavedProgress): void {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progress));
-  } catch {
-    // Ignore storage quota or private-mode errors gracefully
-  }
-}
-
-function clearProgressFromStorage(): void {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return;
-  }
-  try {
-    window.localStorage.removeItem(PROGRESS_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors gracefully
-  }
 }
 
 function buildInventorySnapshot(
@@ -806,18 +727,25 @@ function buildInitialSnapshot(tuning: GameTuningConfig): GameSnapshot {
   const roomTheme = preset.theme ?? 'bedroom';
   const bossId = preset.bossId ?? 'dr_claw';
   const bossName =
-    bossId === 'pink_oogi'
-      ? 'Pink Oogi'
-      : bossId === 'odie'
-        ? 'Odie'
-        : 'Dr. Claw';
+    bossId === 'mrs_hass'
+      ? 'Mrs. Hass'
+      : bossId === 'pink_oogi'
+        ? 'Pink Oogi'
+        : bossId === 'odie'
+          ? 'Odie'
+          : 'Dr. Claw';
   const baseBossHp =
-    bossId === 'pink_oogi'
-      ? tuning.pinkOogiMaxHp
-      : bossId === 'odie'
-        ? tuning.odieMaxHp
-        : tuning.drClawMaxHp;
-  const bossMaxHp = computeLevelBossHp(baseBossHp, saved.levelNumber);
+    bossId === 'mrs_hass'
+      ? tuning.mrsHassMaxHp
+      : bossId === 'pink_oogi'
+        ? tuning.pinkOogiMaxHp
+        : bossId === 'odie'
+          ? tuning.odieMaxHp
+          : tuning.drClawMaxHp;
+  const bossMaxHp = computeLevelBossHp(
+    baseBossHp,
+    bossId === 'mrs_hass' ? Math.max(1, saved.levelNumber - 3) : saved.levelNumber,
+  );
   const livLivUnlocked = isLivLivUnlocked(saved.levelNumber, tuning.roomPreset);
   const livLivBlowoutUnlocked = isLivLivBlowoutUnlocked(
     saved.levelNumber,
@@ -995,9 +923,14 @@ export class GiraffeGameController implements GameCommandBridge, SceneBridgeHost
 
   constructor(initialTuning?: GameTuningConfig) {
     validateAllPresets();
-    this.tuning = initialTuning
-      ? structuredClone(initialTuning)
-      : createDefaultTuningConfig();
+    if (initialTuning) {
+      this.tuning = structuredClone(initialTuning);
+    } else {
+      const saved = loadSavedProgress();
+      const defaults = createDefaultTuningConfig();
+      defaults.roomPreset = getLevelDefaultPreset(saved.levelNumber);
+      this.tuning = defaults;
+    }
     this.snapshot = buildInitialSnapshot(this.tuning);
   }
 
@@ -1027,19 +960,19 @@ export class GiraffeGameController implements GameCommandBridge, SceneBridgeHost
 
     const mgr = this.gameRef.scene;
     if (presetId === 'dining_room') {
-      if (mgr.isActive('BedroomScene')) {
-        mgr.stop('BedroomScene');
+      if (mgr.isActive('SideViewRoomScene')) {
+        mgr.stop('SideViewRoomScene');
       }
-      mgr.start('DiningRoomScene', { levelNumber: levelNumberOverride });
+      mgr.start('ThirdPersonRoomScene', { levelNumber: levelNumberOverride });
     } else {
-      if (mgr.isActive('DiningRoomScene')) {
-        mgr.stop('DiningRoomScene');
+      if (mgr.isActive('ThirdPersonRoomScene')) {
+        mgr.stop('ThirdPersonRoomScene');
       }
-      if (mgr.isActive('BedroomScene')) {
-        const bedroom = mgr.getScene('BedroomScene') as BedroomScene | null;
-        bedroom?.applyPreset(presetId);
+      if (mgr.isActive('SideViewRoomScene')) {
+        const sideView = mgr.getScene('SideViewRoomScene') as SideViewRoomScene | null;
+        sideView?.applyPreset(presetId, levelNumberOverride);
       } else {
-        mgr.start('BedroomScene');
+        mgr.start('SideViewRoomScene', { levelNumber: levelNumberOverride });
       }
     }
   }
@@ -1181,7 +1114,13 @@ export class GiraffeGameController implements GameCommandBridge, SceneBridgeHost
   }
 
   public resetProgress(): void {
-    this.scene?.resetProgress();
+    clearSavedProgress();
+    this.tuning = { ...this.tuning, roomPreset: 'classic_bedroom' };
+    if (this.scene) {
+      this.scene.resetProgress();
+    } else {
+      this.publishSnapshot(buildInitialSnapshot(this.tuning));
+    }
   }
 
   public updateTuning(patch: Partial<GameTuningConfig>): void {
@@ -1198,7 +1137,7 @@ export class GiraffeGameController implements GameCommandBridge, SceneBridgeHost
   }
 }
 
-export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
+export class SideViewRoomScene extends Phaser.Scene implements PlayableGameScene {
   public readonly bridge: GiraffeGameController;
   public readonly sfx: SynthSfx;
 
@@ -1243,6 +1182,8 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   private settleHoldElapsed = 0;
   private settleWatchdogElapsed = 0;
   private enemyTurnElapsed = 0;
+  private skippingPlayerTurn = false;
+  private playerTurnSkipTimer = 0;
   private hairballWindupLeft = 0;
   private hairballPendingFire = false;
   private hairballCoughStage: 0 | 1 | 2 | 3 = 0;
@@ -1330,6 +1271,13 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   private curtainWindGraphics: Phaser.GameObjects.Graphics | null = null;
   private reactionSlowMo: ReactionSlowMoState = createInitialSlowMoState();
   private readonly activePowerUpPuffs = new Set<Phaser.GameObjects.Container>();
+  private readonly activeFloatingTexts: Array<{
+    label: Phaser.GameObjects.Text;
+    startY: number;
+    targetY: number;
+    elapsedMs: number;
+  }> = [];
+  private readonly transientEffects = new Set<Phaser.GameObjects.GameObject>();
   private curtainColliderActive = false;
   private curtainColliderSize: { w: number; h: number } | null = null;
   private curtainColliderBounds: { x: number; y: number; width: number; height: number } | null =
@@ -1357,7 +1305,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   private dragStartPower = DEFAULT_POWER_VALUE;
 
   constructor(bridge?: GiraffeGameController, sfx?: SynthSfx) {
-    super({ key: 'BedroomScene' });
+    super({ key: 'SideViewRoomScene' });
     this.bridge = bridge ?? new GiraffeGameController();
     this.sfx = sfx ?? new SynthSfx();
     this.tuning = this.bridge.getTuning();
@@ -1458,9 +1406,15 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     loadImage('fixture_kitchen_mat', 'assets/sprites/fixture_kitchen_mat.png');
   }
 
-  public create(): void {
+  public create(data?: { levelNumber?: number }): void {
     const saved = loadSavedProgress();
-    this.levelNumber = saved.levelNumber;
+    const overrideLevel =
+      typeof data?.levelNumber === 'number' &&
+      Number.isFinite(data.levelNumber) &&
+      data.levelNumber >= 1
+        ? Math.floor(data.levelNumber)
+        : null;
+    this.levelNumber = overrideLevel ?? saved.levelNumber;
     this.upgrades = saved.upgrades;
     this.consumables = saved.consumables;
     this.tuning = this.bridge.getTuning();
@@ -1510,6 +1464,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
 
     this.syncVisualsFromPhysics(dt);
     this.updatePoseTimers(rawDt);
+    this.updateFloatingTexts(rawDt);
     this.updateShrapnel(dt);
     this.updateLitterBits(dt);
     this.updateStinkTrails(dt);
@@ -1524,6 +1479,21 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
 
     switch (this.phase) {
       case 'player_setup':
+        if (this.skippingPlayerTurn) {
+          if (!this.shouldAutoSkipPlayerTurn()) {
+            this.skippingPlayerTurn = false;
+            this.playerTurnSkipTimer = 0;
+            this.updateSetupBanner();
+            this.emitSnapshot();
+          } else {
+            this.playerTurnSkipTimer = Math.max(0, this.playerTurnSkipTimer - rawDt);
+            if (this.playerTurnSkipTimer <= 0) {
+              this.skippingPlayerTurn = false;
+              this.playerTurnSkipTimer = 0;
+              this.startEnemyTurn();
+            }
+          }
+        }
         break;
       case 'player_launching':
         this.updateLaunchingPhase(rawDt);
@@ -1576,7 +1546,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   // ---------------------------------------------------------------------------
 
   public toggleCompanionInQueue(id: CompanionId): void {
-    if (this.phase !== 'player_setup') {
+    if (this.phase !== 'player_setup' || this.skippingPlayerTurn) {
       return;
     }
     const comp = this.companions.get(id);
@@ -1641,7 +1611,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   }
 
   public nextPlanningStep(): void {
-    if (this.phase !== 'player_setup') {
+    if (this.phase !== 'player_setup' || this.skippingPlayerTurn) {
       return;
     }
     const next = getNextPlanningStep(this.planningStep, this.launchQueue.length);
@@ -1922,7 +1892,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   }
 
   public repeatLastTurn(): void {
-    if (this.phase !== 'player_setup' || !this.lastTurnMemory) {
+    if (this.phase !== 'player_setup' || this.skippingPlayerTurn || !this.lastTurnMemory) {
       return;
     }
 
@@ -1967,7 +1937,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
   }
 
   public yoloLaunch(): void {
-    if (this.phase !== 'player_setup') {
+    if (this.phase !== 'player_setup' || this.skippingPlayerTurn) {
       return;
     }
 
@@ -2078,11 +2048,18 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     this.emitSnapshot();
   }
 
-  public applyPreset(presetId: RoomPresetId): void {
+  public applyPreset(presetId: RoomPresetId, levelNumberOverride?: number): void {
+    if (
+      typeof levelNumberOverride === 'number' &&
+      Number.isFinite(levelNumberOverride) &&
+      levelNumberOverride >= 1
+    ) {
+      this.levelNumber = Math.floor(levelNumberOverride);
+    }
     if (presetId === 'dining_room') {
       this.tuning = { ...this.tuning, roomPreset: presetId };
       this.bridge.syncTuningFromScene(this.tuning);
-      this.bridge.requestPresetSwitch('dining_room');
+      this.bridge.requestPresetSwitch('dining_room', this.levelNumber);
       return;
     }
     this.tuning = { ...this.tuning, roomPreset: presetId };
@@ -2785,6 +2762,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     }
     this.sfx.playDiaperPull();
     this.pushLog("👶 Liv Liv's Dirty Diaper is FULL and ready to blast!");
+    this.cancelPlayerTurnAutoSkipIfActionable();
     this.emitSnapshot();
   }
 
@@ -2819,6 +2797,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     this.pushLog(
       `💥 Liv Liv's ${this.tuning.livLivBlowoutDamageMultiplier}× BLOWOUT special is FULLY CHARGED!`,
     );
+    this.cancelPlayerTurnAutoSkipIfActionable();
     this.emitSnapshot();
   }
 
@@ -2895,7 +2874,12 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     this.upgrades = createInitialUpgrades();
     this.consumables = createStarterConsumables();
     this.activeModifiers = createEmptyTurnModifiers();
-    clearProgressFromStorage();
+    clearSavedProgress();
+    this.tuning = {
+      ...this.tuning,
+      roomPreset: 'classic_bedroom',
+    };
+    this.bridge.syncTuningFromScene(this.tuning);
     this.rebuildBattle(true);
     this.pushLog('🔄 Progress reset to Level 1!');
     this.emitSnapshot();
@@ -3115,6 +3099,20 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     }
     this.activePowerUpPuffs.clear();
 
+    for (const entry of this.activeFloatingTexts) {
+      if (entry.label.scene) {
+        entry.label.destroy();
+      }
+    }
+    this.activeFloatingTexts.length = 0;
+
+    for (const fx of this.transientEffects) {
+      if (fx.scene) {
+        fx.destroy();
+      }
+    }
+    this.transientEffects.clear();
+
     if (this.activeHairball) {
       this.activeHairball.container.destroy(true);
       this.activeHairball = null;
@@ -3218,6 +3216,8 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     this.settleWatchdogElapsed = 0;
     this.enemyTurnElapsed = 0;
     this.superStinkTimeLeft = 0;
+    this.skippingPlayerTurn = false;
+    this.playerTurnSkipTimer = 0;
     this.pendingLaunchOrder = [];
     this.pendingLaunchIndex = 0;
     this.secondLaunchCountdown = 0;
@@ -6881,6 +6881,8 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     }
 
     this.phase = 'enemy_turn';
+    this.skippingPlayerTurn = false;
+    this.playerTurnSkipTimer = 0;
     this.enemyTurnElapsed = 0;
     this.hairballPendingFire = false;
     this.hairballWindupLeft = 0;
@@ -9638,7 +9640,17 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     }
 
     this.ensureDefaultTargetSelected();
-    this.updateSetupBanner();
+    if (this.shouldAutoSkipPlayerTurn()) {
+      this.skippingPlayerTurn = true;
+      this.playerTurnSkipTimer = PLAYER_TURN_SKIP_DELAY_SEC;
+      this.statusIcon = '⏭️';
+      this.statusBanner = 'Turn Skipped!';
+      this.pushLog('⏭️ Stinky & Pinky are resting and Liv Liv is still charging — skipping player turn!');
+    } else {
+      this.skippingPlayerTurn = false;
+      this.playerTurnSkipTimer = 0;
+      this.updateSetupBanner();
+    }
     this.emitSnapshot();
   }
 
@@ -11055,6 +11067,7 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
       '#ca8a04',
     );
     this.pushLog(message);
+    this.cancelPlayerTurnAutoSkipIfActionable();
   }
 
   private spawnPowerUpFloatAndPuff(
@@ -11986,6 +11999,8 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     }
 
     this.phase = outcome;
+    this.skippingPlayerTurn = false;
+    this.playerTurnSkipTimer = 0;
     this.waitingManualSecondLaunch = false;
     this.superStinkTimeLeft = 0;
     this.activeLaunchAnim = null;
@@ -12023,6 +12038,20 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
       }
     }
     this.activePowerUpPuffs.clear();
+
+    for (const entry of this.activeFloatingTexts) {
+      if (entry.label.scene) {
+        entry.label.destroy();
+      }
+    }
+    this.activeFloatingTexts.length = 0;
+
+    for (const fx of this.transientEffects) {
+      if (fx.scene) {
+        fx.destroy();
+      }
+    }
+    this.transientEffects.clear();
     this.actionFxGraphics?.clear();
     this.giraffePoseTimer = 0;
     this.drClawPoseTimer = 0;
@@ -12707,6 +12736,13 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     g.setPosition(x, y);
     g.setScale(0.35);
 
+    this.transientEffects.add(g);
+    const cleanup = (): void => {
+      this.transientEffects.delete(g);
+      if (g.scene) {
+        g.destroy();
+      }
+    };
     this.tweens.add({
       targets: g,
       scaleX: 2.1,
@@ -12714,7 +12750,8 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
       alpha: 0,
       duration: 360,
       ease: 'Cubic.easeOut',
-      onComplete: () => g.destroy(),
+      onComplete: cleanup,
+      onStop: cleanup,
     });
   }
 
@@ -12743,6 +12780,13 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
       g.lineBetween(mx, my, ex, ey);
     }
 
+    this.transientEffects.add(g);
+    const cleanup = (): void => {
+      this.transientEffects.delete(g);
+      if (g.scene) {
+        g.destroy();
+      }
+    };
     this.tweens.add({
       targets: g,
       alpha: 0,
@@ -12750,7 +12794,8 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
       scaleY: 1.08,
       duration: 540,
       ease: 'Quad.easeOut',
-      onComplete: () => g.destroy(),
+      onComplete: cleanup,
+      onStop: cleanup,
     });
   }
 
@@ -12761,13 +12806,15 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     color: string,
     fontSize = 20,
   ): void {
+    const safeX = Number.isFinite(x) ? x : this.currentWorldWidth * 0.5;
+    const safeY = Number.isFinite(y) ? y : FLOOR_Y * 0.5;
     const now = this.sceneElapsedSec;
     this.recentFloatingTexts = this.recentFloatingTexts.filter(
       (entry) => now - entry.timeSec <= FLOATING_TEXT_RECENT_WINDOW_SEC,
     );
 
-    const clampedX = clamp(x, 80, this.currentWorldWidth - 80);
-    let startY = clamp(y, 44, FLOOR_Y - 24);
+    const clampedX = clamp(safeX, 80, this.currentWorldWidth - 80);
+    let startY = clamp(safeY, 44, FLOOR_Y - 24);
 
     for (let nudge = 0; nudge < 4; nudge += 1) {
       const collides = this.recentFloatingTexts.some(
@@ -12797,21 +12844,46 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
 
     const targetY = Math.max(30, startY - FLOATING_TEXT_RISE_PX);
 
-    this.tweens.add({
-      targets: label,
-      y: targetY,
-      duration: FLOATING_TEXT_DURATION_MS,
-      ease: 'Cubic.easeOut',
+    this.activeFloatingTexts.push({
+      label,
+      startY,
+      targetY,
+      elapsedMs: 0,
     });
+  }
 
-    this.tweens.add({
-      targets: label,
-      alpha: 0,
-      delay: FLOATING_TEXT_HOLD_MS,
-      duration: FLOATING_TEXT_FADE_MS,
-      ease: 'Quad.easeIn',
-      onComplete: () => label.destroy(),
-    });
+  private updateFloatingTexts(rawDt: number): void {
+    if (this.activeFloatingTexts.length === 0) {
+      return;
+    }
+    const deltaMs = Math.max(0, rawDt * 1000);
+    for (let i = this.activeFloatingTexts.length - 1; i >= 0; i -= 1) {
+      const entry = this.activeFloatingTexts[i];
+      if (!entry.label.scene || !entry.label.active) {
+        this.activeFloatingTexts.splice(i, 1);
+        continue;
+      }
+
+      entry.elapsedMs += deltaMs;
+      if (entry.elapsedMs >= FLOATING_TEXT_DURATION_MS) {
+        entry.label.destroy();
+        this.activeFloatingTexts.splice(i, 1);
+        continue;
+      }
+
+      const riseT = clamp(entry.elapsedMs / FLOATING_TEXT_DURATION_MS, 0, 1);
+      const easedRise = 1 - Math.pow(1 - riseT, 3);
+      entry.label.setY(entry.startY + (entry.targetY - entry.startY) * easedRise);
+
+      if (entry.elapsedMs > FLOATING_TEXT_HOLD_MS) {
+        const fadeT = clamp(
+          (entry.elapsedMs - FLOATING_TEXT_HOLD_MS) / FLOATING_TEXT_FADE_MS,
+          0,
+          1,
+        );
+        entry.label.setAlpha(1 - fadeT * fadeT);
+      }
+    }
   }
 
   private flashContainer(container: Phaser.GameObjects.Container): void {
@@ -12965,8 +13037,37 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
     return computeLevelBossHp(baseHp, this.levelNumber);
   }
 
+  private shouldAutoSkipPlayerTurn(): boolean {
+    const livLivUnlocked = this.isLivLivCurrentlyUnlocked();
+    const states: PlayableTurnCompanionState[] = [];
+    for (const id of ['stinky', 'pinky', 'livliv'] as const) {
+      const comp = this.companions.get(id);
+      const unlocked = id === 'livliv' ? livLivUnlocked : true;
+      states.push({
+        id,
+        unlocked,
+        sittingOut: comp?.sittingOut ?? true,
+        hp: comp?.hp ?? 0,
+        canAct: id === 'livliv' ? this.isLivLivSelectable() : true,
+      });
+    }
+    return shouldSkipPlayerTurnNoActions(states);
+  }
+
+  private cancelPlayerTurnAutoSkipIfActionable(): void {
+    if (
+      this.phase === 'player_setup' &&
+      this.skippingPlayerTurn &&
+      !this.shouldAutoSkipPlayerTurn()
+    ) {
+      this.skippingPlayerTurn = false;
+      this.playerTurnSkipTimer = 0;
+      this.updateSetupBanner();
+    }
+  }
+
   private persistProgress(): void {
-    saveProgressToStorage({
+    saveProgress({
       levelNumber: this.levelNumber,
       upgrades: { ...this.upgrades },
       consumables: { ...this.consumables },
@@ -13497,7 +13598,14 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
         DEFAULT_POWER_VALUE,
       selectedTargetId: this.getSelectedTargetId(),
       targets,
-      canLaunch: this.phase === 'player_setup' && this.launchQueue.length > 0,
+      canLaunch:
+        this.phase === 'player_setup' &&
+        !this.skippingPlayerTurn &&
+        this.launchQueue.length > 0,
+      skippingPlayerTurn: this.skippingPlayerTurn,
+      skipPlayerTurnMessage: this.skippingPlayerTurn
+        ? 'Liv Liv is still charging! Skipping your turn...'
+        : undefined,
       waitingManualSecondLaunch: this.waitingManualSecondLaunch,
       manualSecondCompanionId: this.getManualSecondCompanionId(),
       canRepeatLastTurn: canRepeat,
@@ -13523,11 +13631,11 @@ export class BedroomScene extends Phaser.Scene implements PlayableGameScene {
 export function createGameController(parentEl: HTMLElement): {
   game: Phaser.Game;
   bridge: GiraffeGameController;
-  scene: BedroomScene;
+  scene: SideViewRoomScene;
 } {
   const bridge = new GiraffeGameController();
-  const scene = new BedroomScene(bridge);
-  const diningScene = new DiningRoomScene(bridge);
+  const scene = new SideViewRoomScene(bridge);
+  const thirdPersonScene = new ThirdPersonRoomScene(bridge);
 
   const game = new Phaser.Game({
     type: Phaser.AUTO,
@@ -13542,7 +13650,7 @@ export function createGameController(parentEl: HTMLElement): {
       width: WORLD_WIDTH,
       height: WORLD_HEIGHT,
     },
-    scene: [scene, diningScene],
+    scene: [scene, thirdPersonScene],
   });
 
   bridge.setGame(game);

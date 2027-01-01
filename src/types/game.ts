@@ -453,6 +453,8 @@ export interface GameSnapshot {
   selectedTargetId: string | null;
   targets: TargetInfo[];
   canLaunch: boolean;
+  skippingPlayerTurn?: boolean;
+  skipPlayerTurnMessage?: string;
   waitingManualSecondLaunch: boolean;
   manualSecondCompanionId: CompanionId | null;
   canRepeatLastTurn: boolean;

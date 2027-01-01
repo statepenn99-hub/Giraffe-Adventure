@@ -25,11 +25,10 @@
   --comic-orange: #f97316;
   --comic-sky: #38bdf8;
   --comic-skew: -9deg;
-  --comic-marker-grain: repeating-linear-gradient(
-    -45deg,
-    rgba(255, 255, 255, 0.18) 0 6px,
-    rgba(255, 255, 255, 0) 6px 13px
-  );
+  --comic-marker-grain:
+    radial-gradient(120% 75% at 22% 18%, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 58%),
+    radial-gradient(95% 80% at 84% 88%, rgba(15, 23, 42, 0.15) 0%, rgba(15, 23, 42, 0) 62%),
+    radial-gradient(70% 110% at 58% 35%, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 55%);
 
   --text-main: #0f172a;
   --text-muted: #334155;
